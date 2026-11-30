@@ -1,0 +1,13 @@
+# Credentials — never commit API keys
+auth/*.key
+auth/*.env
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Nested backup storage — not part of the project
+old versions/
+
+# Backup archives
+*.zip
