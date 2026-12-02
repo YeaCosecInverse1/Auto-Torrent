@@ -1,0 +1,125 @@
+"""Persistent validated settings stored atomically in database/settings.json."""
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from .core import atomic_write_text
+
+SETTINGS_SCHEMA_VERSION = 1
+
+
+@dataclass
+class Settings:
+    # Wave submission defaults (per approved user preferences: 55 uncached / 65 minutes)
+    max_uncached: int = 55
+    cooldown_minutes: int = 65
+    max_batches: int = 20
+    include_addons: bool = True
+    include_backups: bool = False
+    check_mylist: bool = True
+    precheck_cache: bool = True
+    submit_delay: float = 0.5
+    uncached_delay: float = 1.5
+
+    # Scraping & ranking defaults
+    source: str = "nyaa"  # "nyaa" or "prowlarr"
+    base_url: str = "https://nyaa.si"
+    prowlarr_url: str = "http://localhost:9696"
+    prowlarr_indexer_id: int | None = None
+    prowlarr_category: int = 7030
+    delay: float = 1.5
+    include_non_latin: bool = False
+    fetch_updates: str = "auto"       # "auto", "always", "never"
+    inspect_torrents: str = "auto"    # "auto", "always", "never"
+    max_torrent_inspect: int = 3
+
+    # Export defaults
+    bucket_mode: str = "editions"     # "editions" or "bw-color"
+    rank_mode: str = "coverage"       # "coverage" or "size"
+    max_addons: int = 25
+    approve_addons: bool = False
+    drop_single_partials: bool = False
+    low_seeders: int = 5
+    max_size_gb: float = 200.0
+    min_size_mb: float = 0.0
+    strict_seeds: bool = False
+    exclude_pdf: bool = False
+    minimal_magnet: bool = False
+    with_notes: bool = True
+    batches: bool = True
+    split_cached_batches: bool = True
+    batch_size: int = 40
+
+    # Key file paths (relative to Auto-Torrent mother folder — never stores raw tokens!)
+    torbox_key_file: str = "auth/torbox.key"
+    prowlarr_key_file: str = "auth/prowlarr.key"
+    default_manga_list: str = "lists/manga/manga-clean.txt"
+
+    def validate(self) -> None:
+        if not (1 <= int(self.max_uncached) <= 60):
+            raise ValueError("max_uncached must be between 1 and 60 (TorBox hourly uncached ceiling)")
+        if not (1 <= int(self.cooldown_minutes) <= 1440):
+            raise ValueError("cooldown_minutes must be between 1 and 1440")
+        if int(self.max_batches) < 1:
+            raise ValueError("max_batches must be >= 1")
+        if self.source not in ("nyaa", "prowlarr"):
+            raise ValueError("source must be 'nyaa' or 'prowlarr'")
+        if self.fetch_updates not in ("auto", "always", "never"):
+            raise ValueError("fetch_updates must be 'auto', 'always', or 'never'")
+        if self.inspect_torrents not in ("auto", "always", "never"):
+            raise ValueError("inspect_torrents must be 'auto', 'always', or 'never'")
+        if self.bucket_mode not in ("editions", "bw-color"):
+            raise ValueError("bucket_mode must be 'editions' or 'bw-color'")
+        if self.rank_mode not in ("coverage", "size"):
+            raise ValueError("rank_mode must be 'coverage' or 'size'")
+        if int(self.low_seeders) < 0:
+            raise ValueError("low_seeders must be >= 0")
+        if float(self.max_size_gb) < 0:
+            raise ValueError("max_size_gb must be >= 0")
+        if int(self.batch_size) < 1:
+            raise ValueError("batch_size must be >= 1")
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["schema_version"] = SETTINGS_SCHEMA_VERSION
+        return d
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Settings:
+        defaults = asdict(cls())
+        merged: dict[str, Any] = {}
+        for k, default_val in defaults.items():
+            if k in data and data[k] is not None:
+                merged[k] = data[k]
+            else:
+                merged[k] = default_val
+        obj = cls(**merged)
+        obj.validate()
+        return obj
+
+
+def load_settings(path: Path) -> Settings:
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return Settings.from_dict(raw)
+        except Exception:
+            pass
+    cfg = Settings()
+    save_settings(path, cfg)
+    return cfg
+
+
+def save_settings(path: Path, cfg: Settings) -> None:
+    cfg.validate()
+    atomic_write_text(path, json.dumps(cfg.to_dict(), indent=2) + "\n")
+
+
+def reset_settings(path: Path) -> Settings:
+    cfg = Settings()
+    save_settings(path, cfg)
+    return cfg
