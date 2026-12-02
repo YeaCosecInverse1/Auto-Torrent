@@ -333,10 +333,10 @@ def render_completed_markdown(completed: dict[str, dict[str, Any]]) -> str:
     if not records:
         lines.append("_(no completed downloads recorded yet)_")
         lines.append("")
-        return "\\n".join(lines)
+        return "\n".join(lines)
 
     for rec in records:
-        name = str(rec.get("name") or "Unknown").replace("\\n", " ").strip()
+        name = str(rec.get("name") or "Unknown").replace("\n", " ").strip()
         torrent_id = rec.get("torrent_id") or "Unknown"
         info_hash = str(rec.get("info_hash") or "")
         size_bytes = _safe_int(rec.get("size_bytes"), 0)
@@ -362,7 +362,7 @@ def render_completed_markdown(completed: dict[str, dict[str, Any]]) -> str:
         lines.append(f"Info hash: `{info_hash}`")
         lines.append("")
 
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 class TorBoxQueueSupervisor:
@@ -982,12 +982,28 @@ class TorBoxQueueSupervisor:
                     eligible_normal_active_count += 1
 
             if _is_protected_torrent(it):
+                protected_progress = _normalize_progress(it.get("progress"))
                 if it.get("download_finished") is True:
                     self._record_download_completion(ih, it, now=now)
-                elif _normalize_progress(it.get("progress")) < 0.999:
+                elif protected_progress >= 0.999:
+                    # The supervisor may start after a torrent is already
+                    # nearly finished. Begin observing it rather than losing it.
+                    tracking.setdefault(ih, {
+                        "torrent_id": _safe_int(it.get("id"), 0),
+                        "name": str(it.get("name") or ih[:10]),
+                        "size_bytes": _safe_int(it.get("size"), 0),
+                        "first_seen_epoch": now,
+                        "last_progress": protected_progress,
+                        "recent_speeds": [],
+                        "zero_speed_since": None,
+                        "long_eta_since": None,
+                        "excess_slow_since": None,
+                        "reannounced_stalled": False,
+                        "reannounced_slow": False,
+                    })
+                else:
                     tracking.pop(ih, None)
-                # At >=99.9%, retain tracking until TorBox explicitly confirms
-                # download_finished. A protected state alone is not completion.
+                # Protected state or 99.9% progress is not completion proof.
                 continue
 
             tid = _safe_int(it.get("id"), 0)
