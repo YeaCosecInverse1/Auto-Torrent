@@ -1,6 +1,0 @@
-magnet:?xt=urn:btih:5f0e1fdb1b4c67633d4ddca5352c690d6c5e3396&dn=The%20Tatami%20Galaxy&tr=http://nyaa.tracker.wf:7777/announce
-magnet:?xt=urn:btih:0f2967af4ba0772cddd737262b0ef15d2a496851&dn=The%20Night%20Is%20Short%2C%20Walk%20on%20Girl%20-%20Yoru%20wa%20Mijikashi%20Aruke%20yo%20Otome%20%5BYen%20Press%5D&tr=http://nyaa.tracker.wf:7777/announce
-magnet:?xt=urn:btih:31b0bdbd990d1ab0676a40f028e211ed345f676e&dn=%5BMangaHere%5D%20Steins%3BGate%200-14&tr=http://nyaa.tracker.wf:7777/announce
-magnet:?xt=urn:btih:7d43e8e7fe29833341320594bda78db66d96246b&dn=Kino%20No%20Tabi%20v18&tr=http://nyaa.tracker.wf:7777/announce
-magnet:?xt=urn:btih:bc95c449b69621dee062860b4afa40010fad3d81&dn=Vampire%20Knight%20-%20Memories%20v01-08%20%282017-2023%29%20%28Digital%29%20%28KG%20Manga%29&tr=http://nyaa.tracker.wf:7777/announce
-magnet:?xt=urn:btih:fa12cd447cda17a83583af7e8f383b3153529c19&dn=Wolf%20Children%20-%20Ame%20%26%20Yuki%20%282019%29%20%28Digital%29%20%28Ushi%29&tr=http://nyaa.tracker.wf:7777/announce

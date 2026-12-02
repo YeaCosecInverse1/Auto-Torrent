@@ -1,13 +1,34 @@
-# Credentials — never commit API keys
-auth/*.key
-auth/*.env
-
-# Python bytecode
+# Python bytecode and interpreter caches
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
 
-# Nested backup storage — not part of the project
-old versions/
+# Virtual environments
+.venv/
+venv/
+ENV/
 
-# Backup archives
-*.zip
+# Test, lint, type-check, and coverage artifacts
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Build/package output
+build/
+dist/
+*.egg-info/
+
+# Local environment files and credentials
+.env
+.env.*
+!.env.example
+auth/*.key
+auth/*.txt
+!auth/*.example
+
+# Intentionally NOT ignored:
+# cache/, database/, and lists/ contain this installation's operational
+# state, exports, and user data, which are kept in version control.
