@@ -206,6 +206,7 @@ def load_queue_state(state_path: Path) -> dict[str, Any]:
         "updated_epoch": int(time.time()),
         "active_tracking": {},
         "evicted": {},
+        "completed": {},
     }
     if state_path.is_file():
         try:
@@ -216,6 +217,8 @@ def load_queue_state(state_path: Path) -> dict[str, Any]:
                     default_state["active_tracking"] = {}
                 if not isinstance(default_state.get("evicted"), dict):
                     default_state["evicted"] = {}
+                if not isinstance(default_state.get("completed"), dict):
+                    default_state["completed"] = {}
         except Exception:
             pass
     return default_state
@@ -297,6 +300,71 @@ def render_stalled_markdown(evicted: dict[str, dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+
+def format_elapsed_duration(seconds: float | None) -> str:
+    total = max(0, int(seconds or 0))
+    days, total = divmod(total, 86400)
+    hours, total = divmod(total, 3600)
+    minutes, secs = divmod(total, 60)
+
+    if days:
+        return f"{days}d {hours}h {minutes}m"
+    if hours:
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m {secs}s"
+    return f"{secs}s"
+
+
+def render_completed_markdown(completed: dict[str, dict[str, Any]]) -> str:
+    records = [
+        rec for rec in completed.values()
+        if isinstance(rec, dict)
+    ]
+    records.sort(
+        key=lambda rec: _safe_int(rec.get("completed_epoch"), 0),
+        reverse=True,
+    )
+
+    lines = ["# Completed Downloads", "___", ""]
+    lines.append(f"Total completed: **{len(records)}**")
+    lines.append("")
+
+    if not records:
+        lines.append("_(no completed downloads recorded yet)_")
+        lines.append("")
+        return "\\n".join(lines)
+
+    for rec in records:
+        name = str(rec.get("name") or "Unknown").replace("\\n", " ").strip()
+        torrent_id = rec.get("torrent_id") or "Unknown"
+        info_hash = str(rec.get("info_hash") or "")
+        size_bytes = _safe_int(rec.get("size_bytes"), 0)
+        completed_epoch = _safe_int(rec.get("completed_epoch"), 0)
+        tracked_seconds = _safe_float(rec.get("tracked_seconds"), 0.0)
+        avg_speed_bps = _safe_float(rec.get("avg_speed_bps"), 0.0)
+
+        completed_at = (
+            time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(completed_epoch))
+            if completed_epoch else "Unknown"
+        )
+
+        lines.append(f"## {name}")
+        lines.append(
+            f"Torrent ID: #{torrent_id} | Size: {format_size_bytes(size_bytes)}"
+        )
+        lines.append(
+            f"Completed: {completed_at} | "
+            f"Supervisor-observed time: {format_elapsed_duration(tracked_seconds)}"
+        )
+        if avg_speed_bps > 0:
+            lines.append(f"Observed average speed: {format_speed_bps(avg_speed_bps)}")
+        lines.append(f"Info hash: `{info_hash}`")
+        lines.append("")
+
+    return "\\n".join(lines)
+
+
 class TorBoxQueueSupervisor:
     """Level-triggered TorBox queue supervisor with 1-Long / 2-Short ETA pool and Phase 3 Slow recovery."""
 
@@ -328,6 +396,7 @@ class TorBoxQueueSupervisor:
         self.state_path = db_dir / "queue_state.json"
         self.slow_path = db_dir / self.cfg.slow_filename
         self.stalled_path = db_dir / self.cfg.stalled_filename
+        self.completed_path = db_dir / "completed.md"
 
         self.trackers = load_trackers(trackers_path, seed_if_missing=True)
         self._manifest_cache: dict[str, dict[str, str]] = {}
@@ -435,10 +504,101 @@ class TorBoxQueueSupervisor:
             })
             atomic_write_text(self.progress_path, json.dumps(prog, indent=2) + "\n")
 
+    def _record_download_completion(
+        self,
+        info_hash: str,
+        item: dict[str, Any],
+        *,
+        now: float,
+    ) -> bool:
+        """Persist a completion only when TorBox explicitly confirms download_finished."""
+        if item.get("download_finished") is not True:
+            return False
+
+        completed = self._state.setdefault("completed", {})
+        tracking = self._state.setdefault("active_tracking", {})
+
+        if info_hash in completed:
+            tracking.pop(info_hash, None)
+            return False
+
+        tr = tracking.get(info_hash)
+        if not isinstance(tr, dict):
+            # Phase 3 recovery records can exist before the supervisor observes
+            # the recovered torrent in its active list.
+            evicted_rec = self._state.get("evicted", {}).get(info_hash)
+            if (
+                not isinstance(evicted_rec, dict)
+                or evicted_rec.get("category") != "slow"
+                or evicted_rec.get("status") != "recovering"
+            ):
+                return False
+            tr = evicted_rec
+
+        name = str(
+            item.get("name")
+            or tr.get("name")
+            or info_hash
+        ).strip()
+        torrent_id = item.get("id") or tr.get("torrent_id")
+
+        size_bytes = _safe_int(item.get("size"), 0)
+        if size_bytes <= 0:
+            size_bytes = _safe_int(tr.get("size_bytes"), 0)
+
+        first_seen = (
+            _safe_float(tr.get("first_seen_epoch"), 0.0)
+            or _safe_float(tr.get("recovery_started_epoch"), 0.0)
+            or _safe_float(tr.get("evicted_epoch"), now)
+        )
+        recent_speeds = tr.get("recent_speeds") or []
+        valid_speeds = [
+            _safe_float(speed, 0.0)
+            for speed in recent_speeds
+            if _safe_float(speed, 0.0) > 0
+        ]
+        avg_speed_bps = (
+            sum(valid_speeds) / len(valid_speeds)
+            if valid_speeds else 0.0
+        )
+
+        completed[info_hash] = {
+            "name": name,
+            "info_hash": info_hash,
+            "torrent_id": torrent_id,
+            "size_bytes": size_bytes,
+            "progress": _normalize_progress(item.get("progress")),
+            "first_seen_epoch": int(first_seen),
+            "completed_epoch": int(now),
+            "tracked_seconds": max(0.0, now - first_seen),
+            "avg_speed_bps": round(avg_speed_bps, 2),
+            "verification": "download_finished",
+        }
+
+        tracking.pop(info_hash, None)
+        self._persist_state_and_reports(write_reports=True)
+        self._record_progress_event(
+            info_hash,
+            "download_completed",
+            name=name,
+            torrent_id=torrent_id,
+        )
+        self._log(
+            f"  [download-completed] #{torrent_id or '?'} {name} | "
+            f"{format_size_bytes(size_bytes)} | verified by TorBox"
+        )
+        return True
+
     def _persist_state_and_reports(self, *, write_reports: bool = True) -> None:
         with self.runtime.state_lock:
             save_queue_state(self.state_path, self._state, now_epoch=self._now())
             if write_reports:
+                completed = self._state.get("completed", {})
+                if completed or self.completed_path.is_file():
+                    atomic_write_text(
+                        self.completed_path,
+                        render_completed_markdown(completed),
+                    )
                 evicted = self._state.get("evicted", {})
                 has_slow = any(isinstance(r, dict) and r.get("category") == "slow" for r in evicted.values())
                 has_stalled = any(isinstance(r, dict) and r.get("category") == "stalled" for r in evicted.values())
@@ -716,6 +876,18 @@ class TorBoxQueueSupervisor:
             if ih:
                 active_by_hash[ih] = it
 
+        fresh_mylist_by_hash: dict[str, dict[str, Any]] | None = None
+
+        def get_fresh_mylist_by_hash() -> dict[str, dict[str, Any]]:
+            nonlocal fresh_mylist_by_hash
+            if fresh_mylist_by_hash is None:
+                fresh_mylist_by_hash = {}
+                for item in self.client.get_mylist(bypass_cache=True):
+                    item_hash = normalize_info_hash(str(item.get("hash") or ""))
+                    if item_hash:
+                        fresh_mylist_by_hash[item_hash] = item
+            return fresh_mylist_by_hash
+
         completed_phase3 = 0
         for ih, rec in list(evicted_map.items()):
             if not isinstance(rec, dict) or rec.get("category") != "slow" or rec.get("status") != "recovering":
@@ -723,28 +895,58 @@ class TorBoxQueueSupervisor:
             cur_it = active_by_hash.get(ih)
             if cur_it is not None:
                 rec["recovery_seen_active"] = True
-                if _is_protected_torrent(cur_it):
+                if cur_it.get("download_finished") is True:
+                    self._record_download_completion(ih, cur_it, now=now)
                     rec["status"] = "completed"
                     rec["completed_epoch"] = int(now)
                     completed_phase3 += 1
                     tracking.pop(ih, None)
                     self._persist_state_and_reports(write_reports=True)
                     self._record_progress_event(ih, "slow_recovered", name=str(rec.get("name") or ""), torrent_id=cur_it.get("id"))
-                    self._log(f"  [phase3-completed] {rec.get('name', ih)} finished!")
+                    self._log(f"  [phase3-completed] {rec.get('name', ih)} finished (verified)!")
             else:
                 started_ep = _safe_float(rec.get("recovery_started_epoch"), 0.0)
                 if rec.get("recovery_seen_active") or (started_ep > 0 and (now - started_ep) >= 5.0):
-                    rec["status"] = "completed"
-                    rec["completed_epoch"] = int(now)
-                    completed_phase3 += 1
-                    tracking.pop(ih, None)
-                    self._persist_state_and_reports(write_reports=True)
-                    self._record_progress_event(ih, "slow_recovered", name=str(rec.get("name") or ""), torrent_id=rec.get("torrent_id"))
-                    self._log(f"  [phase3-completed] {rec.get('name', ih)} finished!")
+                    fresh_item = get_fresh_mylist_by_hash().get(ih)
+                    if fresh_item and fresh_item.get("download_finished") is True:
+                        self._record_download_completion(ih, fresh_item, now=now)
+                        rec["status"] = "completed"
+                        rec["completed_epoch"] = int(now)
+                        completed_phase3 += 1
+                        tracking.pop(ih, None)
+                        self._persist_state_and_reports(write_reports=True)
+                        self._record_progress_event(ih, "slow_recovered", name=str(rec.get("name") or ""), torrent_id=fresh_item.get("id") or rec.get("torrent_id"))
+                        self._log(f"  [phase3-completed] {rec.get('name', ih)} finished (verified)!")
+                    elif fresh_item is None:
+                        rec["status"] = "missing"
+                        rec["missing_epoch"] = int(now)
+                        rec["missing_reason"] = "Torrent no longer appears in TorBox; completion was not verified."
+                        tracking.pop(ih, None)
+                        self._persist_state_and_reports(write_reports=True)
+                        self._log(
+                            f"  [phase3-missing] {rec.get('name', ih)} disappeared from TorBox "
+                            "without a verified completion; not counted as completed."
+                        )
 
-        for old_ih in list(tracking.keys()):
-            if old_ih not in active_by_hash:
-                tracking.pop(old_ih, None)
+        missing_tracking = [
+            ih for ih in list(tracking.keys())
+            if ih not in active_by_hash
+        ]
+        if missing_tracking:
+            all_by_hash = get_fresh_mylist_by_hash()
+            for ih in missing_tracking:
+                item = all_by_hash.get(ih)
+
+                if item and item.get("download_finished") is True:
+                    self._record_download_completion(ih, item, now=now)
+                    continue
+
+                # Keep 99.9% torrents under observation until TorBox confirms
+                # download_finished. Other inactive items are no longer tracked.
+                if item and _normalize_progress(item.get("progress")) >= 0.999:
+                    continue
+
+                tracking.pop(ih, None)
 
         evicted_stalled_count = 0
         evicted_slow_count = 0
@@ -780,7 +982,12 @@ class TorBoxQueueSupervisor:
                     eligible_normal_active_count += 1
 
             if _is_protected_torrent(it):
-                tracking.pop(ih, None)
+                if it.get("download_finished") is True:
+                    self._record_download_completion(ih, it, now=now)
+                elif _normalize_progress(it.get("progress")) < 0.999:
+                    tracking.pop(ih, None)
+                # At >=99.9%, retain tracking until TorBox explicitly confirms
+                # download_finished. A protected state alone is not completion.
                 continue
 
             tid = _safe_int(it.get("id"), 0)
