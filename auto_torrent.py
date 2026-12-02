@@ -11,6 +11,7 @@ from modules.core import resolve_secret
 from modules.dashboard import run_dashboard
 from modules.migrate import import_legacy_manga_output
 from modules.paths import AutoTorrentPaths
+from modules.queue_supervisor import QueueConfig, load_queue_state, run_standalone_queue_supervisor
 from modules.registry import discover_plugins
 from modules.review import (
     approve_matching_reviews,
@@ -19,8 +20,33 @@ from modules.review import (
     interactive_review_session,
     summarize_reviews,
 )
-from modules.settings import load_settings, reset_settings, save_settings
+from modules.settings import Settings, load_settings, reset_settings, save_settings
 from modules.torbox import run_submit_waves
+
+
+def build_queue_config(cfg: Settings, **overrides: object) -> QueueConfig:
+    def pick(name: str, default_val: object) -> object:
+        v = overrides.get(name)
+        return default_val if v is None else v
+
+    return QueueConfig(
+        target_active_slots=int(pick("target_active_slots", cfg.target_active_slots)),
+        max_long_eta_slots=int(pick("max_long_eta_slots", cfg.max_long_eta_slots)),
+        torbox_seed_mode=int(pick("torbox_seed_mode", cfg.torbox_seed_mode)),
+        poll_seconds=float(pick("poll_seconds", cfg.queue_poll_seconds)),
+        stalled_timeout_minutes=float(pick("stalled_timeout_minutes", cfg.stalled_timeout_minutes)),
+        slow_timeout_minutes=float(pick("slow_timeout_minutes", cfg.slow_timeout_minutes)),
+        slow_warmup_minutes=float(pick("slow_warmup_minutes", cfg.slow_warmup_minutes)),
+        long_eta_minutes=float(pick("long_eta_minutes", cfg.long_eta_minutes)),
+        max_single_long_eta_minutes=float(pick("max_single_long_eta_minutes", cfg.max_single_long_eta_minutes)),
+        min_speed_kib=int(pick("min_speed_kib", cfg.min_speed_kib)),
+        slow_ignore_above_progress=float(pick("slow_ignore_above_progress", cfg.slow_ignore_above_progress)),
+        slow_recovery_stalled_minutes=float(pick("slow_recovery_stalled_minutes", cfg.slow_recovery_stalled_minutes)),
+        scope=str(pick("scope", cfg.queue_scope)),
+        recover_slow_after_drain=bool(pick("recover_slow_after_drain", cfg.recover_slow_after_drain)),
+        slow_filename=str(pick("slow_filename", cfg.slow_filename)),
+        stalled_filename=str(pick("stalled_filename", cfg.stalled_filename)),
+    )
 
 
 def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
@@ -31,29 +57,44 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     ap.add_argument("--base-dir", default=None, help="Override Auto-Torrent mother folder path")
     sub = ap.add_subparsers(dest="cmd")
 
-    # dashboard (default if no cmd provided)
     p_dash = sub.add_parser("dashboard", help="Launch interactive terminal dashboard")
     p_dash.add_argument("--media", choices=plugin_names, default="manga")
 
-    # status
     p_stat = sub.add_parser("status", help="Show live database & queue status")
     p_stat.add_argument("--media", choices=plugin_names, default="manga")
 
-    # doctor
     p_doc = sub.add_parser("doctor", help="Check Nyaa RSS, Prowlarr, and TorBox connectivity")
     p_doc.add_argument("--media", choices=plugin_names, default="manga")
 
-    # migrate
     p_mig = sub.add_parser("migrate", help="Non-destructively import old Manga Finder/OutPut into database/manga/")
     p_mig.add_argument("source_dir", help="Path to old OutPut folder")
     p_mig.add_argument("--media", choices=plugin_names, default="manga")
 
-    # settings
     p_set = sub.add_parser("settings", help="Show, update, or reset database/settings.json")
     p_set.add_argument("--set", dest="pairs", action="append", default=[], help="key=value (repeatable)")
     p_set.add_argument("--reset", action="store_true", help="Reset all settings to defaults (55/65m)")
 
-    # manga (and future plugin namespaces)
+    p_q = sub.add_parser("queue", help="TorBox 3-slot ETA-pool queue supervisor (force-start, Slow/Stalled eviction & Phase 3 recovery)")
+    qsub = p_q.add_subparsers(dest="qaction", required=True)
+
+    p_qs = qsub.add_parser("status", help="Show saved queue supervisor state (slow.md / stalled.md counts)")
+    p_qs.add_argument("--media", choices=plugin_names, default="manga")
+
+    p_qr = qsub.add_parser("run", help="Run standalone TorBox queue supervisor & Phase 3 Slow recovery")
+    p_qr.add_argument("--media", choices=plugin_names, default="manga")
+    p_qr.add_argument("-o", "--output", default=None)
+    p_qr.add_argument("--execute", action="store_true", help="Perform live force-starts/deletes (default: dry-run)")
+    p_qr.add_argument("--max-active", type=int, default=None, help="Max concurrent active downloads (default: 3)")
+    p_qr.add_argument("--max-long-eta", type=int, default=None, help="Max concurrent Long-ETA slots (default: 1)")
+    p_qr.add_argument("--long-eta-min", type=float, default=None, help="ETA cutoff in minutes separating Short vs Long (default: 30)")
+    p_qr.add_argument("--stalled-min", type=float, default=None, help="Minutes at 0 B/s before Stalled eviction (default: 5)")
+    p_qr.add_argument("--slow-min", type=float, default=None, help="Minutes in excess Long-ETA before Slow eviction (default: 5)")
+    p_qr.add_argument("--min-speed-kib", type=int, default=None, help="Floor speed KiB/s for ultra-slow guard (default: 256)")
+    p_qr.add_argument("--poll-seconds", type=float, default=None, help="Poll interval seconds (default: 60)")
+    p_qr.add_argument("--all-account", action="store_true", help="Manage ALL torrents on TorBox account (default: managed-only)")
+    p_qr.add_argument("--no-recover-slow", dest="recover_slow", action="store_false", default=None, help="Disable Phase 3 Slow recovery")
+    p_qr.add_argument("--torbox-key-file", default=None)
+
     p_media = sub.add_parser("manga", help="Manga module commands (fetch, export, run, review, submit)")
     msub = p_media.add_subparsers(dest="action", required=True)
 
@@ -96,7 +137,7 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_rev.add_argument("--approve", action="store_true", help="Batch-approve matching rows")
     p_rev.add_argument("--interactive", action="store_true", help="Review item-by-item interactively")
 
-    p_s = msub.add_parser("submit", help="Smart TorBox submitter (account+cache first, 55/65m repeating waves)")
+    p_s = msub.add_parser("submit", help="Smart TorBox submitter (account+cache first, 55/65m repeating waves + parallel Queue Supervisor)")
     p_s.add_argument("-o", "--output", default=None)
     p_s.add_argument("--execute", action="store_true", help="Actually submit to TorBox (default: dry-run)")
     p_s.add_argument("--repeat", action="store_true", help="Repeat waves automatically with cooldown until 0 left")
@@ -111,6 +152,12 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_s.add_argument("--no-mylist", dest="check_mylist", action="store_false")
     p_s.add_argument("--submit-delay", type=float, default=None)
     p_s.add_argument("--uncached-delay", type=float, default=None)
+    p_s.add_argument("--manage-queue", dest="manage_queue", action="store_true", default=None, help="Run parallel 3-slot ETA Queue Supervisor")
+    p_s.add_argument("--no-manage-queue", dest="manage_queue", action="store_false", help="Disable parallel Queue Supervisor")
+    p_s.add_argument("--drain-queue", dest="drain_queue", action="store_true", default=None, help="After all waves finish, keep draining queue + Phase 3 Slow recovery")
+    p_s.add_argument("--no-drain-queue", dest="drain_queue", action="store_false", help="Exit once waves finish without draining remaining queue")
+    p_s.add_argument("--no-recover-slow", dest="recover_slow", action="store_false", default=None, help="Skip Phase 3 Slow recovery after normal drain")
+    p_s.add_argument("--all-account", action="store_true", help="Manage ALL TorBox account torrents (default: managed-only)")
     p_s.add_argument("--torbox-key-file", default=None)
 
     return ap
@@ -166,9 +213,64 @@ def main(argv: list[str] | None = None) -> int:
                 val = raw_v.strip()
             setattr(cfg, k, val)
         if args.pairs:
-            save_settings(paths.settings_path, cfg)
+            try:
+                save_settings(paths.settings_path, cfg)
+            except ValueError as exc:
+                print(f"Error: invalid setting value: {exc}", file=sys.stderr)
+                return 2
         print(json.dumps(cfg.to_dict(), indent=2))
         return 0
+
+    if args.cmd == "queue":
+        db_dir = Path(args.output).expanduser().resolve() if getattr(args, "output", None) else paths.media_db_dir(args.media)
+        if args.qaction == "status":
+            st = load_queue_state(db_dir / "queue_state.json")
+            evicted = st.get("evicted", {})
+            slow_pending = sum(1 for r in evicted.values() if isinstance(r, dict) and r.get("category") == "slow" and r.get("status") == "pending")
+            slow_recovering = sum(1 for r in evicted.values() if isinstance(r, dict) and r.get("category") == "slow" and r.get("status") == "recovering")
+            slow_done = sum(1 for r in evicted.values() if isinstance(r, dict) and r.get("category") == "slow" and r.get("status") == "completed")
+            stalled_cnt = sum(1 for r in evicted.values() if isinstance(r, dict) and r.get("category") == "stalled")
+            print(json.dumps({
+                "media": args.media,
+                "active_tracked": len(st.get("active_tracking", {})),
+                "slow_pending": slow_pending,
+                "slow_recovering": slow_recovering,
+                "slow_completed": slow_done,
+                "stalled_total": stalled_cnt,
+                "slow_file": str(db_dir / cfg.slow_filename),
+                "stalled_file": str(db_dir / cfg.stalled_filename),
+                "trackers_file": str(paths.resolve_rel(cfg.trackers_file) or paths.trackers_path),
+            }, indent=2))
+            return 0
+
+        if args.qaction == "run":
+            key_file = args.torbox_key_file or cfg.torbox_key_file
+            tkey = ""
+            if args.execute:
+                tkey = resolve_secret("TORBOX_API_KEY", key_file, base_dir=paths.base_dir)
+            qcfg = build_queue_config(
+                cfg,
+                target_active_slots=args.max_active,
+                max_long_eta_slots=args.max_long_eta,
+                long_eta_minutes=args.long_eta_min,
+                stalled_timeout_minutes=args.stalled_min,
+                slow_timeout_minutes=args.slow_min,
+                min_speed_kib=args.min_speed_kib,
+                poll_seconds=args.poll_seconds,
+                scope="all" if args.all_account else cfg.queue_scope,
+                recover_slow_after_drain=args.recover_slow,
+            )
+            return run_standalone_queue_supervisor(
+                db_dir,
+                lock_path=paths.queue_lock_path(),
+                log_dir=paths.logs_dir,
+                trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
+                torbox_key=tkey,
+                cfg=qcfg,
+                execute=args.execute,
+                include_addons=cfg.include_addons,
+                include_backups=cfg.include_backups,
+            )
 
     if args.cmd == "manga":
         plugin = reg.get("manga")
@@ -228,6 +330,13 @@ def main(argv: list[str] | None = None) -> int:
             tkey = ""
             if args.execute:
                 tkey = resolve_secret("TORBOX_API_KEY", key_file, base_dir=paths.base_dir)
+            manage_q = cfg.manage_queue_during_cooldown if args.manage_queue is None else args.manage_queue
+            drain_q = cfg.drain_queue_after_waves if args.drain_queue is None else args.drain_queue
+            qcfg = build_queue_config(
+                cfg,
+                scope="all" if args.all_account else cfg.queue_scope,
+                recover_slow_after_drain=args.recover_slow,
+            )
             return run_submit_waves(
                 db_dir,
                 lock_path=paths.media_lock_path("manga", "submit"),
@@ -245,6 +354,12 @@ def main(argv: list[str] | None = None) -> int:
                 precheck_cache=cfg.precheck_cache,
                 submit_delay=cfg.submit_delay if args.submit_delay is None else args.submit_delay,
                 uncached_delay=cfg.uncached_delay if args.uncached_delay is None else args.uncached_delay,
+                torbox_seed_mode=cfg.torbox_seed_mode,
+                manage_queue=manage_q,
+                drain_queue=drain_q,
+                queue_config=qcfg,
+                queue_lock_path=paths.queue_lock_path(),
+                trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
             )
 
     return 2

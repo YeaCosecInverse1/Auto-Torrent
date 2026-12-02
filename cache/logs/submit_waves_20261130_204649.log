@@ -1,0 +1,35 @@
+[2026-11-30 20:46:49] 
+=== Wave #1 | eligible=29 | mode=smart | max_uncached=55 | cooldown=65m ===
+[2026-11-30 20:46:52]   [mylist] Loaded 396 hashes currently in TorBox account.
+[2026-11-30 20:47:26]   [queue-phase] 29 uncached item(s) waiting; queuing up to 55 sequentially...
+[2026-11-30 20:47:26]   [queued] The Boxer (bw:standard) -> id=None (1/55)
+[2026-11-30 20:47:28]   [queued] The Fable (bw:standard) -> id=None (2/55)
+[2026-11-30 20:47:30]   [queued] The Gamer - Season 1-4 (bw:standard) -> id=None (3/55)
+[2026-11-30 20:47:33]   [queued] The Horizon (bw:standard) -> id=None (4/55)
+[2026-11-30 20:47:36]   [queued] The Killer's Shopping List (bw:standard) -> id=None (5/55)
+[2026-11-30 20:47:37]   [queued] The Spirits I Saved Adore Me in This Life Too (bw:standard) -> id=None (6/55)
+[2026-11-30 20:47:40]   [queued] The Way of the Househusband (color:standard) -> id=None (7/55)
+[2026-11-30 20:47:42]   [queued] Tobaku Datenroku Kaiji One Poker Hen (bw:standard) -> id=None (8/55)
+[2026-11-30 20:47:44]   [queued] Tomodachi Game (bw:standard) -> id=None (9/55)
+[2026-11-30 20:47:46]   [queued] Tonikaku Cawaii (bw:standard) -> id=None (10/55)
+[2026-11-30 20:47:48]   [queued] Tower of God (bw:standard) -> id=None (11/55)
+[2026-11-30 20:47:51]   [queued] Tsurezure Children (bw:standard) -> id=None (12/55)
+[2026-11-30 20:47:53]   [queued] Viral Hit (bw:standard) -> id=None (13/55)
+[2026-11-30 20:47:56]   [queued] Weak Hero (bw:standard) -> id=None (14/55)
+[2026-11-30 20:47:58]   [queued] Whale Star The Gyeongseong Mermaid (bw:standard) -> id=None (15/55)
+[2026-11-30 20:48:00]   [queued] You Got Me, Sempai! (bw:standard) -> id=None (16/55)
+[2026-11-30 20:48:02]   [queued] xxxHOLiC (bw:standard) -> id=None (17/55)
+[2026-11-30 20:48:04]   [queued] Ping Pong (bw:standard) -> id=None (18/55)
+[2026-11-30 20:48:06]   [queued] Blood Alone (bw:standard) -> id=None (19/55)
+[2026-11-30 20:48:08]   [queued] NOiSE (bw:standard) -> id=None (20/55)
+[2026-11-30 20:48:10]   [queued] Aposimz (bw:standard) -> id=None (21/55)
+[2026-11-30 20:48:13]   [queued] Aposimz (bw:standard) -> id=None (22/55)
+[2026-11-30 20:48:15]   [queued] Abara (bw:standard) -> id=None (23/55)
+[2026-11-30 20:48:17]   [queued] Cells at Work! (bw:standard) -> id=None (24/55)
+[2026-11-30 20:48:19]   [queued] Hunter x Hunter (bw:standard) -> id=None (25/55)
+[2026-11-30 20:48:21]   [queued] Hunter x Hunter (bw:standard) -> id=None (26/55)
+[2026-11-30 20:48:23]   [queued] Barefoot Gen (bw:standard) -> id=None (27/55)
+[2026-11-30 20:48:25]   [queued] The Manga Guide to Physics (bw:standard) -> id=None (28/55)
+[2026-11-30 20:48:27]   [queued] Wolf Children (bw:standard) -> id=None (29/55)
+[2026-11-30 20:48:29] Wave #1 summary: cached_added=0, uncached_queued=29, in_account=0, other=0 | remaining=0
+[2026-11-30 20:48:29] Submit finished: cached_added=0, uncached_queued=29, in_account=0, other=0

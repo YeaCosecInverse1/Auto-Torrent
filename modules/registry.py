@@ -59,7 +59,20 @@ class PluginRegistry:
 def discover_plugins(modules_dir: Path | None = None) -> PluginRegistry:
     """Discover all media modules exposing `PLUGIN` inside modules/."""
     reg = PluginRegistry()
-    skip = {"__init__", "paths", "settings", "core", "bencode", "torbox", "registry", "review", "migrate", "dashboard"}
+    skip = {
+        "__init__",
+        "paths",
+        "settings",
+        "core",
+        "bencode",
+        "torbox",
+        "registry",
+        "review",
+        "migrate",
+        "dashboard",
+        "queue_supervisor",
+        "trackers",
+    }
     target_dir = modules_dir or Path(__file__).resolve().parent
     for pyfile in sorted(target_dir.glob("*.py")):
         stem = pyfile.stem

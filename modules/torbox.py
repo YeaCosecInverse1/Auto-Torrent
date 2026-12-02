@@ -1,10 +1,12 @@
-"""TorBox API client and smart repeating cache-first wave submitter (55/65m)."""
+"""TorBox API client and smart repeating cache-first wave submitter (55/65m) with parallel Queue Supervisor."""
 from __future__ import annotations
 
 import csv
 import json
 import sys
+import threading
 import time
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
@@ -21,8 +23,28 @@ from .core import (
     normalize_info_hash,
     parse_retry_after,
 )
+from .queue_supervisor import QueueConfig, QueueRuntime, TorBoxQueueSupervisor
 
 TORBOX_BASE_URL = "https://api.torbox.app/v1/api"
+
+
+class TorBoxRateLimitError(RuntimeError):
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+class TorBoxAuthError(RuntimeError):
+    """Raised on HTTP 401/403 authentication or plan restriction errors."""
+
+
+COMPLETED_PROGRESS_STATUSES = frozenset({
+    "submitted",
+    "already_in_account",
+    "evicted_slow",
+    "evicted_stalled",
+    "slow_recovered",
+})
 
 
 def encode_multipart_form(fields: list[tuple[str, str]]) -> tuple[bytes, str]:
@@ -38,6 +60,80 @@ def encode_multipart_form(fields: list[tuple[str, str]]) -> tuple[bytes, str]:
         )
     chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def _classify_control_response(
+    status: int,
+    raw: bytes,
+    resp_headers: dict[str, str],
+) -> dict[str, Any]:
+    retry_after = parse_retry_after(resp_headers)
+    try:
+        payload = json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
+    except json.JSONDecodeError:
+        payload = {
+            "success": False,
+            "error": f"INVALID_JSON_HTTP_{status}",
+            "detail": raw[:200].decode("utf-8", errors="replace"),
+        }
+
+    error_code = str(payload.get("error") or "")
+    detail = str(payload.get("detail") or "")
+    data = payload.get("data")
+
+    if status in (200, 201) and payload.get("success"):
+        return {
+            "outcome": "ok",
+            "http_status": status,
+            "data": data,
+            "detail": detail,
+            "error": "",
+            "retry_after": None,
+        }
+    if status == 429 or "RATE_LIMIT" in error_code.upper() or "rate limit" in detail.casefold():
+        return {
+            "outcome": "rate_limited",
+            "http_status": status,
+            "data": data,
+            "detail": detail,
+            "error": error_code or "HTTP_429",
+            "retry_after": retry_after,
+        }
+    if status in (401, 403) or error_code in ("PLAN_RESTRICTED_FEATURE", "AUTH_ERROR", "BAD_TOKEN"):
+        return {
+            "outcome": "permanent_error",
+            "http_status": status,
+            "data": data,
+            "detail": detail,
+            "error": error_code or f"HTTP_{status}",
+            "retry_after": None,
+        }
+    if status == 404 or error_code in ("DOWNLOAD_NOT_FOUND", "QUEUED_NOT_FOUND", "NOT_FOUND"):
+        return {
+            "outcome": "not_found",
+            "http_status": status,
+            "data": data,
+            "detail": detail,
+            "error": error_code or "HTTP_404",
+            "retry_after": None,
+        }
+    if error_code in ("ACTIVE_LIMIT", "QUEUE_LIMIT", "DOWNLOAD_LIMIT") or "active limit" in detail.casefold():
+        return {
+            "outcome": "active_limit",
+            "http_status": status,
+            "data": data,
+            "detail": detail,
+            "error": error_code or "ACTIVE_LIMIT",
+            "retry_after": retry_after,
+        }
+    return {
+        "outcome": "error",
+        "http_status": status,
+        "data": data,
+        "detail": detail,
+        "error": error_code or f"HTTP_{status}",
+        "retry_after": None,
+    }
 
 
 class TorBoxClient:
@@ -148,19 +244,132 @@ class TorBoxClient:
         cached_map, _ = self.check_cached_with_files(hashes, list_files=False, chunk_size=chunk_size)
         return cached_map
 
-    def get_mylist_hashes(self) -> set[str]:
-        req = urllib.request.Request(f"{self.base_url}/torrents/mylist", headers=self._auth_headers())
-        status, body, _ = http_request_with_retry(req, timeout=self.timeout)
-        if status != 200:
-            raise RuntimeError(f"TorBox mylist HTTP {status}")
-        payload = json.loads(body.decode("utf-8", errors="replace"))
-        data = payload.get("data") or []
+    def get_mylist(
+        self,
+        *,
+        active: bool = False,
+        bypass_cache: bool = False,
+        include_files: bool = False,
+        limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        del include_files
+        page_size = max(1, min(1000, int(limit)))
+        offset = 0
+        items: list[dict[str, Any]] = []
+        for _page in range(50):
+            params: list[tuple[str, str]] = [("offset", str(offset)), ("limit", str(page_size))]
+            if active:
+                params.append(("active", "true"))
+            if bypass_cache:
+                params.append(("bypass_cache", "true"))
+            url = f"{self.base_url}/torrents/mylist?{urllib.parse.urlencode(params)}"
+            req = urllib.request.Request(url, headers=self._auth_headers())
+            status, body, resp_headers = http_request_with_retry(req, timeout=self.timeout)
+            if status == 429:
+                raise TorBoxRateLimitError("TorBox mylist HTTP 429", retry_after=parse_retry_after(resp_headers))
+            if status in (401, 403):
+                raise TorBoxAuthError(f"TorBox mylist HTTP {status}")
+            if status != 200:
+                raise RuntimeError(f"TorBox mylist HTTP {status}")
+            payload = json.loads(body.decode("utf-8", errors="replace"))
+            data = payload.get("data")
+            if not isinstance(data, list) or not data:
+                break
+            items.extend(x for x in data if isinstance(x, dict))
+            if len(data) < page_size:
+                break
+            offset += page_size
+        return items
+
+    def get_mylist_hashes(self, *, bypass_cache: bool = False) -> set[str]:
         out: set[str] = set()
-        if isinstance(data, list):
-            for item in data:
-                if isinstance(item, dict) and item.get("hash"):
-                    out.add(str(item["hash"]).lower())
+        for item in self.get_mylist(active=False, bypass_cache=bypass_cache):
+            h = item.get("hash")
+            if h:
+                out.add(str(h).lower())
         return out
+
+    def get_queued(
+        self,
+        *,
+        bypass_cache: bool = True,
+        limit: int = 1000,
+        queue_type: str = "torrent",
+    ) -> list[dict[str, Any]]:
+        page_size = max(1, min(1000, int(limit)))
+        offset = 0
+        items: list[dict[str, Any]] = []
+        for _page in range(50):
+            params: list[tuple[str, str]] = [
+                ("type", queue_type),
+                ("offset", str(offset)),
+                ("limit", str(page_size)),
+            ]
+            if bypass_cache:
+                params.append(("bypass_cache", "true"))
+            url = f"{self.base_url}/queued/getqueued?{urllib.parse.urlencode(params)}"
+            req = urllib.request.Request(url, headers=self._auth_headers())
+            status, body, resp_headers = http_request_with_retry(req, timeout=self.timeout)
+            if status == 429:
+                raise TorBoxRateLimitError("TorBox getqueued HTTP 429", retry_after=parse_retry_after(resp_headers))
+            if status in (401, 403):
+                raise TorBoxAuthError(f"TorBox getqueued HTTP {status}")
+            if status != 200:
+                raise RuntimeError(f"TorBox getqueued HTTP {status}")
+            payload = json.loads(body.decode("utf-8", errors="replace"))
+            data = payload.get("data")
+            if not isinstance(data, list) or not data:
+                break
+            items.extend(x for x in data if isinstance(x, dict))
+            if len(data) < page_size:
+                break
+            offset += page_size
+        return items
+
+    def control_queued(self, queued_id: int, operation: str = "start") -> dict[str, Any]:
+        op = (operation or "").strip().lower()
+        if op not in ("start", "delete"):
+            raise ValueError(f"Unsupported controlqueued operation: {operation!r}")
+        body = json.dumps({"operation": op, "queued_id": int(queued_id)}).encode("utf-8")
+        headers = {**self._auth_headers(), "Content-Type": "application/json"}
+        req = urllib.request.Request(
+            f"{self.base_url}/queued/controlqueued",
+            data=body,
+            headers=headers,
+            method="POST",
+        )
+        status, raw, resp_headers = http_request_with_retry(req, timeout=self.timeout, retry_on_5xx=False)
+        return _classify_control_response(status, raw, resp_headers)
+
+    def control_torrent(self, torrent_id: int, operation: str) -> dict[str, Any]:
+        op = (operation or "").strip().lower()
+        if op not in ("reannounce", "delete", "resume"):
+            raise ValueError(f"Unsupported controltorrent operation: {operation!r}")
+        body = json.dumps({"operation": op, "torrent_id": int(torrent_id)}).encode("utf-8")
+        headers = {**self._auth_headers(), "Content-Type": "application/json"}
+        req = urllib.request.Request(
+            f"{self.base_url}/torrents/controltorrent",
+            data=body,
+            headers=headers,
+            method="POST",
+        )
+        status, raw, resp_headers = http_request_with_retry(req, timeout=self.timeout, retry_on_5xx=False)
+        return _classify_control_response(status, raw, resp_headers)
+
+    def export_magnet(self, torrent_id: int) -> str | None:
+        qs = urllib.parse.urlencode({"torrent_id": int(torrent_id), "type": "magnet"})
+        req = urllib.request.Request(f"{self.base_url}/torrents/exportdata?{qs}", headers=self._auth_headers())
+        status, raw, _ = http_request_with_retry(req, timeout=self.timeout, max_retries=1)
+        if status != 200 or not raw:
+            return None
+        try:
+            payload = json.loads(raw.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            return None
+        data = payload.get("data")
+        if payload.get("success") and isinstance(data, str) and data.strip().lower().startswith("magnet:?"):
+            return data.strip()
+        return None
 
     def create_torrent(
         self,
@@ -171,7 +380,6 @@ class TorBoxClient:
         as_queued: bool = False,
         seed: int | None = None,
     ) -> dict[str, Any]:
-        # Hard guard: pairing add_only_if_cached + as_queued consumes TorBox's 60/hr uncached quota.
         if add_only_if_cached and as_queued:
             raise ValueError("Refusing to send add_only_if_cached=true together with as_queued=true")
 
@@ -193,7 +401,6 @@ class TorBoxClient:
             headers=headers,
             method="POST",
         )
-        # Retry POST createtorrent ONLY on short 429s (<=30s), never on 5xx
         status, raw, resp_headers = http_request_with_retry(req, timeout=self.timeout, retry_on_5xx=False)
         retry_after = parse_retry_after(resp_headers)
         try:
@@ -280,10 +487,6 @@ class TorBoxClient:
         }
 
 
-# ---------------------------------------------------------------------------
-# Progress & Eligibility Helpers
-# ---------------------------------------------------------------------------
-
 def load_progress(prog_path: Path, source_hint: str = "") -> dict[str, Any]:
     prog: dict[str, Any] = {
         "version": "1.0.0",
@@ -307,7 +510,7 @@ def extract_completed_hashes(prog: dict[str, Any]) -> set[str]:
     for item in prog.get("submitted", []):
         if isinstance(item, str):
             done.add(item.lower())
-        elif isinstance(item, dict) and item.get("status") in ("submitted", "already_in_account"):
+        elif isinstance(item, dict) and item.get("status") in COMPLETED_PROGRESS_STATUSES:
             h = str(item.get("info_hash", "")).lower()
             if h:
                 done.add(h)
@@ -348,10 +551,6 @@ def load_eligible_rows(
     return eligible, prog
 
 
-# ---------------------------------------------------------------------------
-# Smart Repeating Wave Submitter
-# ---------------------------------------------------------------------------
-
 def run_submit_waves(
     db_dir: Path,
     *,
@@ -370,16 +569,15 @@ def run_submit_waves(
     precheck_cache: bool = True,
     submit_delay: float = 0.5,
     uncached_delay: float = 1.5,
+    torbox_seed_mode: int | None = None,
+    manage_queue: bool = False,
+    drain_queue: bool = False,
+    queue_config: QueueConfig | None = None,
+    queue_lock_path: Path | None = None,
+    trackers_path: Path | None = None,
     sleep_fn=time.sleep,
     client: TorBoxClient | None = None,
 ) -> int:
-    """Execute dry-run, single-shot, or repeating cache-first TorBox submission waves.
-
-    In smart / both / queue-uncached (with precheck_cache=True):
-      Every wave refreshes live TorBox mylist -> grabs all newly cached torrents (0 slots)
-      -> updates remaining uncached queue -> submits up to max_uncached sequentially
-      -> sleeps cooldown_minutes on repeat until eligible == 0.
-    """
     manifest_path = db_dir / "manifest.csv"
     prog_path = db_dir / "progress.json"
     if not manifest_path.is_file():
@@ -394,8 +592,9 @@ def run_submit_waves(
         cached_est = sum(1 for r in eligible if (r.get("cached") or "").strip() == "True")
         uncached_est = len(eligible) - cached_est
         waves_est = (uncached_est + max_uncached - 1) // max_uncached if uncached_est > 0 else 0
+        q_tag = "ON (parallel)" if manage_queue else "OFF"
         print(
-            f"=== DRY RUN (no requests sent) | mode={mode} | repeat={repeat} | "
+            f"=== DRY RUN (no requests sent) | mode={mode} | repeat={repeat} | queue_supervisor={q_tag} | "
             f"eligible={len(eligible)} (est cached={cached_est}, uncached={uncached_est}, "
             f"est waves @ {max_uncached}/wave = {waves_est}) ==="
         )
@@ -422,31 +621,104 @@ def run_submit_waves(
         logger.log(f"[BLOCKED] {exc}")
         return 3
 
+    queue_lock: PidLock | None = None
+    runtime: QueueRuntime | None = None
+    worker_thread: threading.Thread | None = None
+    worker_rc: list[int] = [0]
+
+    if manage_queue:
+        qlock_target = queue_lock_path or (lock_path.parent / "torbox_queue.lock")
+        try:
+            queue_lock = PidLock(qlock_target)
+            queue_lock.acquire()
+        except LockConflictError as exc:
+            lock.release()
+            logger.log(f"[BLOCKED] {exc}")
+            return 3
+
+        runtime = QueueRuntime(submitter_managed=True)
+        qcfg = queue_config or QueueConfig()
+        if torbox_seed_mode is not None:
+            qcfg.torbox_seed_mode = int(torbox_seed_mode)
+
+        sup = TorBoxQueueSupervisor(
+            db_dir,
+            client,
+            cfg=qcfg,
+            trackers_path=trackers_path,
+            logger=logger,
+            runtime=runtime,
+            include_addons=include_addons,
+            include_backups=include_backups,
+            sleep_fn=sleep_fn,
+        )
+
+        def _worker_entry() -> None:
+            try:
+                worker_rc[0] = sup.run_loop(execute=True, drain_after_submitter=drain_queue)
+            except Exception as exc:
+                worker_rc[0] = 1
+                runtime.request_stop(fatal_error=f"Queue supervisor crashed: {type(exc).__name__}: {exc}")
+                logger.log(f"[queue-CRASH] {type(exc).__name__}: {exc}")
+
+        logger.log(
+            f"[parallel] Starting Queue Supervisor worker alongside Wave Submitter "
+            f"(slots={qcfg.target_active_slots}, max_long_eta={qcfg.max_long_eta_slots}, "
+            f"long_eta>{qcfg.long_eta_minutes:g}m, stalled={qcfg.stalled_timeout_minutes:g}m, "
+            f"slow={qcfg.slow_timeout_minutes:g}m, drain={drain_queue}, phase3={qcfg.recover_slow_after_drain})"
+        )
+        worker_thread = threading.Thread(target=_worker_entry, name="TorBoxQueueSupervisor", daemon=False)
+        worker_thread.start()
+
     total_cached = 0
     total_uncached = 0
     total_in_account = 0
     total_other = 0
     zero_progress_waves = 0
+    submitter_completed_all = False
+    final_rc = 0
+
+    def _wait_worker_join(*, wait_for_drain: bool) -> None:
+        if worker_thread is None or runtime is None:
+            return
+        if not wait_for_drain:
+            runtime.request_stop()
+        while worker_thread.is_alive():
+            worker_thread.join(timeout=0.5)
 
     try:
         wave = 0
         while True:
+            if runtime is not None and runtime.stop_event.is_set():
+                if runtime.fatal_error:
+                    logger.log(f"[HALT] Stopping submitter due to supervisor fatal error: {runtime.fatal_error}")
+                    final_rc = 1
+                break
+
             wave += 1
-            eligible, prog = load_eligible_rows(
-                manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
-            )
+            if runtime is not None:
+                with runtime.state_lock:
+                    eligible, prog = load_eligible_rows(
+                        manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
+                    )
+            else:
+                eligible, prog = load_eligible_rows(
+                    manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
+                )
+
             if not eligible:
+                submitter_completed_all = True
                 logger.log(
                     f"All eligible torrents finished! "
                     f"(Totals: cached={total_cached}, uncached_queued={total_uncached}, "
                     f"already_in_account={total_in_account}, other={total_other})"
                 )
-                return 0
+                break
 
             prog["submission_enabled"] = True
 
             def record_progress(row: dict[str, str], status: str, mode_used: str, res: dict[str, Any] | None = None) -> None:
-                prog.setdefault("submitted", []).append({
+                entry = {
                     "info_hash": row["info_hash"].lower(),
                     "manga": row.get("manga", ""),
                     "bucket": row.get("bucket", ""),
@@ -457,15 +729,22 @@ def run_submit_waves(
                     "torrent_id": (res or {}).get("torrent_id"),
                     "error": (res or {}).get("error", ""),
                     "epoch": int(time.time()),
-                })
-                atomic_write_text(prog_path, json.dumps(prog, indent=2) + "\n")
+                }
+                if runtime is not None:
+                    with runtime.state_lock:
+                        fresh = load_progress(prog_path, str(manifest_path))
+                        fresh["submission_enabled"] = True
+                        fresh.setdefault("submitted", []).append(entry)
+                        atomic_write_text(prog_path, json.dumps(fresh, indent=2) + "\n")
+                else:
+                    prog.setdefault("submitted", []).append(entry)
+                    atomic_write_text(prog_path, json.dumps(prog, indent=2) + "\n")
 
             logger.log(
                 f"\n=== Wave #{wave} | eligible={len(eligible)} | mode={mode} | "
                 f"max_uncached={max_uncached} | cooldown={cooldown_minutes}m ==="
             )
 
-            # Step 1: Refresh live TorBox account list before EVERY wave
             account_hashes: set[str] = set()
             if check_mylist:
                 try:
@@ -482,10 +761,11 @@ def run_submit_waves(
             retry_after_hint: float | None = None
             uncached_queue: list[dict[str, str]] = []
 
-            # Step 2: Always sweep in-account + cached-only first (0 active slots, 0 hourly uncached quota)
             run_cache_sweep = mode in ("cached-only", "both", "smart") or (mode == "queue-uncached" and precheck_cache)
             if run_cache_sweep:
                 for r in eligible:
+                    if runtime is not None and runtime.stop_event.is_set():
+                        break
                     h = r["info_hash"].lower()
                     label = r.get("manga") or r.get("title") or h[:10]
                     if h in account_hashes:
@@ -510,11 +790,16 @@ def run_submit_waves(
                     elif outcome == "rate_limited":
                         hit_transient_limit = True
                         retry_after_hint = res.get("retry_after")
+                        if runtime is not None:
+                            runtime.note_rate_limit(retry_after_hint)
                         logger.log(f"  [rate-limited] TorBox returned {res['error']} during cache sweep; pausing wave cleanly.")
                         break
                     elif outcome == "permanent_error":
                         logger.log(f"  [HALT: permanent_error] {res['error']} {res['detail']}")
-                        return 1
+                        if runtime is not None:
+                            runtime.request_stop(fatal_error=f"{res['error']} {res['detail']}")
+                        final_rc = 1
+                        break
                     else:
                         wave_other += 1
                         record_progress(r, outcome, "cached-only", res)
@@ -530,10 +815,14 @@ def run_submit_waves(
                     else:
                         uncached_queue.append(r)
 
-            # Step 3: Sequential Uncached Queue (strictly capped at max_uncached per wave)
+            if final_rc != 0:
+                break
+
             if mode in ("queue-uncached", "both", "smart") and uncached_queue and not hit_transient_limit:
                 logger.log(f"  [queue-phase] {len(uncached_queue)} uncached item(s) waiting; queuing up to {max_uncached} sequentially...")
                 for r in uncached_queue:
+                    if runtime is not None and runtime.stop_event.is_set():
+                        break
                     if wave_uncached >= max_uncached:
                         logger.log(f"  [wave-cap] Reached --max-uncached={max_uncached} for Wave #{wave}.")
                         break
@@ -544,7 +833,13 @@ def run_submit_waves(
                         wave_in_account += 1
                         continue
 
-                    res = client.create_torrent(r["magnet"], name=r["title"], add_only_if_cached=False, as_queued=True)
+                    res = client.create_torrent(
+                        r["magnet"],
+                        name=r["title"],
+                        add_only_if_cached=False,
+                        as_queued=True,
+                        seed=torbox_seed_mode,
+                    )
                     outcome = res["outcome"]
                     if outcome == "submitted":
                         wave_uncached += 1
@@ -552,9 +847,10 @@ def run_submit_waves(
                         record_progress(r, "submitted", "queue-uncached", res)
                         logger.log(f"  [queued] {label} ({r.get('bucket', '')}) -> id={res['torrent_id']} ({wave_uncached}/{max_uncached})")
                     elif outcome in ("rate_limited", "active_limit"):
-                        # IMPORTANT: Do NOT mark this torrent done/failed — leave it at the head of next wave!
                         hit_transient_limit = True
                         retry_after_hint = res.get("retry_after")
+                        if outcome == "rate_limited" and runtime is not None:
+                            runtime.note_rate_limit(retry_after_hint)
                         logger.log(
                             f"  [{outcome}] Stopped Wave #{wave} cleanly on {label}: "
                             f"{res['error']} {res['detail']} (will retry first next wave)."
@@ -562,7 +858,10 @@ def run_submit_waves(
                         break
                     elif outcome == "permanent_error":
                         logger.log(f"  [HALT: permanent_error] {res['error']} {res['detail']}")
-                        return 1
+                        if runtime is not None:
+                            runtime.request_stop(fatal_error=f"{res['error']} {res['detail']}")
+                        final_rc = 1
+                        break
                     else:
                         wave_other += 1
                         record_progress(r, outcome, "queue-uncached", res)
@@ -571,34 +870,43 @@ def run_submit_waves(
                     if uncached_delay > 0 and wave_uncached < max_uncached:
                         sleep_fn(uncached_delay)
 
+            if final_rc != 0:
+                break
+
             total_cached += wave_cached
             total_uncached += wave_uncached
             total_in_account += wave_in_account
             total_other += wave_other
 
-            remaining_rows, _ = load_eligible_rows(
-                manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
-            )
+            if runtime is not None:
+                with runtime.state_lock:
+                    remaining_rows, _ = load_eligible_rows(
+                        manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
+                    )
+            else:
+                remaining_rows, _ = load_eligible_rows(
+                    manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
+                )
             logger.log(
                 f"Wave #{wave} summary: cached_added={wave_cached}, uncached_queued={wave_uncached}, "
                 f"in_account={wave_in_account}, other={wave_other} | remaining={len(remaining_rows)}"
             )
 
             if mode == "cached-only" or not remaining_rows:
+                submitter_completed_all = not remaining_rows
                 logger.log(
                     f"Submit finished: cached_added={total_cached}, uncached_queued={total_uncached}, "
                     f"in_account={total_in_account}, other={total_other}"
                 )
-                return 0
+                break
 
             if not repeat:
                 logger.log(
                     f"Single wave complete ({len(remaining_rows)} remaining). "
                     f"Re-run with --repeat to auto-wait {cooldown_minutes}m between waves."
                 )
-                return 0
+                break
 
-            # Circuit breaker against endless zero-progress loops
             if wave_cached == 0 and wave_uncached == 0 and wave_in_account == 0:
                 zero_progress_waves += 1
                 if zero_progress_waves >= 2:
@@ -606,15 +914,14 @@ def run_submit_waves(
                         f"Stopped repeat loop after {zero_progress_waves} consecutive zero-progress waves "
                         f"({len(remaining_rows)} still remaining). Check TorBox queue/account status."
                     )
-                    return 0
+                    break
             else:
                 zero_progress_waves = 0
 
             if wave >= max_batches:
                 logger.log(f"Stopped at --max-batches={max_batches} ({len(remaining_rows)} remaining).")
-                return 0
+                break
 
-            # Compute polite cooldown wait (default 65m, honoring larger Retry-After up to 2h)
             base_wait = float(cooldown_minutes) * 60.0
             if retry_after_hint is not None and retry_after_hint > base_wait:
                 wait_sec = min(retry_after_hint, 7200.0)
@@ -622,16 +929,49 @@ def run_submit_waves(
                 wait_sec = base_wait
 
             wake_str = time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime(time.time() + wait_sec))
-            logger.log(
-                f"Sleeping {wait_sec / 60.0:.1f} min -> Wave #{wave + 1} at {wake_str} "
-                f"({len(remaining_rows)} remaining; press Ctrl+C anytime to stop safely)..."
-            )
-            interruptible_sleep(wait_sec, sleep_fn=sleep_fn)
+            if runtime is not None:
+                logger.log(
+                    f"Submitter cooling down {wait_sec / 60.0:.1f} min -> Wave #{wave + 1} at {wake_str} "
+                    f"({len(remaining_rows)} remaining; parallel Queue Supervisor remains active — Ctrl+C to stop)..."
+                )
+                if runtime.wait_interruptible(wait_sec, sleep_fn=sleep_fn):
+                    if runtime.fatal_error:
+                        final_rc = 1
+                    break
+            else:
+                logger.log(
+                    f"Sleeping {wait_sec / 60.0:.1f} min -> Wave #{wave + 1} at {wake_str} "
+                    f"({len(remaining_rows)} remaining; press Ctrl+C anytime to stop safely)..."
+                )
+                interruptible_sleep(wait_sec, sleep_fn=sleep_fn)
+
+        if runtime is not None and worker_thread is not None:
+            runtime.mark_submitter_done(completed_all=submitter_completed_all)
+            should_drain = bool(drain_queue and final_rc == 0 and submitter_completed_all)
+            if should_drain and worker_thread.is_alive():
+                logger.log(
+                    "[parallel] All submit waves finished! Waiting for Queue Supervisor to finish "
+                    "draining queued downloads & Phase 3 Slow recovery (press Ctrl+C anytime to stop)..."
+                )
+            _wait_worker_join(wait_for_drain=should_drain)
+            if final_rc == 0 and worker_rc[0] != 0:
+                final_rc = worker_rc[0]
+
+        return final_rc
     except KeyboardInterrupt:
+        if runtime is not None:
+            runtime.mark_submitter_done(completed_all=False)
+            runtime.request_stop()
+            _wait_worker_join(wait_for_drain=False)
         logger.log(
             f"\nInterrupted by user. Progress saved atomically to {prog_path} "
             f"(totals so far: cached={total_cached}, uncached_queued={total_uncached})."
         )
         return 130
     finally:
+        if runtime is not None and worker_thread is not None and worker_thread.is_alive():
+            runtime.request_stop()
+            worker_thread.join(timeout=5.0)
+        if queue_lock is not None:
+            queue_lock.release()
         lock.release()

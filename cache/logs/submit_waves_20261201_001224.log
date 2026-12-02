@@ -1,0 +1,9 @@
+[2026-12-01 00:12:24] 
+=== Wave #1 | eligible=3 | mode=smart | max_uncached=55 | cooldown=65m ===
+[2026-12-01 00:12:27]   [mylist] Loaded 429 hashes currently in TorBox account.
+[2026-12-01 00:12:27]   [skip-in-account] Boruto - Two Blue Vortex (bw:standard)
+[2026-12-01 00:12:27]   [skip-in-account] My Happy Marriage (bw:standard)
+[2026-12-01 00:12:28]   [queue-phase] 1 uncached item(s) waiting; queuing up to 55 sequentially...
+[2026-12-01 00:12:29]   [queued] The Angel Next Door Spoils Me Rotten (bw:standard) -> id=None (1/55)
+[2026-12-01 00:12:30] Wave #1 summary: cached_added=0, uncached_queued=1, in_account=2, other=0 | remaining=0
+[2026-12-01 00:12:30] Submit finished: cached_added=0, uncached_queued=1, in_account=2, other=0

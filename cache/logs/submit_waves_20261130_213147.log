@@ -1,0 +1,18 @@
+[2026-11-30 21:31:47] 
+=== Wave #1 | eligible=12 | mode=smart | max_uncached=55 | cooldown=65m ===
+[2026-11-30 21:31:50]   [mylist] Loaded 399 hashes currently in TorBox account.
+[2026-11-30 21:31:50]   [skip-in-account] A Returner's Magic Should Be Special (bw:standard)
+[2026-11-30 21:31:55]   [skip-in-account] SSS-Class Revival Hunter (bw:standard)
+[2026-11-30 21:31:55]   [skip-in-account] Villains Are Destined to Die (bw:standard)
+[2026-11-30 21:31:55]   [cached-added] Oregairu (bw:standard) -> id=160028447
+[2026-11-30 21:31:56]   [cached-added] Death Note (bw:standard) -> id=160028459
+[2026-11-30 21:31:58]   [cached-added] Death Note (color:standard) -> id=160028473
+[2026-11-30 21:32:02]   [queue-phase] 6 uncached item(s) waiting; queuing up to 55 sequentially...
+[2026-11-30 21:32:03]   [queued] Fullmetal Alchemist (bw:standard) -> id=None (1/55)
+[2026-11-30 21:32:05]   [queued] Gantz (bw:standard) -> id=None (2/55)
+[2026-11-30 21:32:07]   [queued] Mushishi (bw:standard) -> id=None (3/55)
+[2026-11-30 21:32:09]   [queued] Parasyte (bw:standard) -> id=None (4/55)
+[2026-11-30 21:32:11]   [queued] Planetes (bw:standard) -> id=None (5/55)
+[2026-11-30 21:32:14]   [queued] Rurouni Kenshin (bw:standard) -> id=None (6/55)
+[2026-11-30 21:32:15] Wave #1 summary: cached_added=3, uncached_queued=6, in_account=3, other=0 | remaining=0
+[2026-11-30 21:32:15] Submit finished: cached_added=3, uncached_queued=6, in_account=3, other=0

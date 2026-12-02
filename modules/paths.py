@@ -13,7 +13,6 @@ class AutoTorrentPaths:
     def discover(cls, base_dir: str | Path | None = None) -> AutoTorrentPaths:
         if base_dir is not None:
             return cls(Path(base_dir).expanduser().resolve())
-        # Default: parent of modules/
         return cls(Path(__file__).resolve().parent.parent)
 
     @property
@@ -52,6 +51,10 @@ class AutoTorrentPaths:
     def settings_path(self) -> Path:
         return self.db_dir / "settings.json"
 
+    @property
+    def trackers_path(self) -> Path:
+        return self.db_dir / "trackers.txt"
+
     def media_list_dir(self, media: str) -> Path:
         return self.lists_dir / media
 
@@ -60,6 +63,9 @@ class AutoTorrentPaths:
 
     def media_lock_path(self, media: str, action: str = "submit") -> Path:
         return self.locks_dir / f"{media}_{action}.lock"
+
+    def queue_lock_path(self) -> Path:
+        return self.locks_dir / "torbox_queue.lock"
 
     def resolve_rel(self, rel_or_abs: str | None) -> Path | None:
         if not rel_or_abs:

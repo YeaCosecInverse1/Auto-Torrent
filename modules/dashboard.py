@@ -1,7 +1,6 @@
 """Interactive terminal dashboard, fresh-batch wizard, settings editor, and workflow guide."""
 from __future__ import annotations
 
-import shutil
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -9,6 +8,7 @@ from typing import Any, Callable
 from .core import resolve_secret
 from .migrate import import_legacy_manga_output
 from .paths import AutoTorrentPaths
+from .queue_supervisor import QueueConfig, load_queue_state, run_standalone_queue_supervisor
 from .registry import PluginRegistry
 from .review import (
     approve_matching_reviews,
@@ -19,6 +19,27 @@ from .review import (
 )
 from .settings import Settings, load_settings, reset_settings, save_settings
 from .torbox import run_submit_waves
+
+
+def _queue_cfg_from_settings(cfg: Settings) -> QueueConfig:
+    return QueueConfig(
+        target_active_slots=cfg.target_active_slots,
+        max_long_eta_slots=cfg.max_long_eta_slots,
+        torbox_seed_mode=cfg.torbox_seed_mode,
+        poll_seconds=float(cfg.queue_poll_seconds),
+        stalled_timeout_minutes=cfg.stalled_timeout_minutes,
+        slow_timeout_minutes=cfg.slow_timeout_minutes,
+        slow_warmup_minutes=cfg.slow_warmup_minutes,
+        long_eta_minutes=cfg.long_eta_minutes,
+        max_single_long_eta_minutes=cfg.max_single_long_eta_minutes,
+        min_speed_kib=cfg.min_speed_kib,
+        slow_ignore_above_progress=cfg.slow_ignore_above_progress,
+        slow_recovery_stalled_minutes=cfg.slow_recovery_stalled_minutes,
+        scope=cfg.queue_scope,
+        recover_slow_after_drain=cfg.recover_slow_after_drain,
+        slow_filename=cfg.slow_filename,
+        stalled_filename=cfg.stalled_filename,
+    )
 
 
 def _greeting() -> str:
@@ -77,6 +98,10 @@ def _pick_list_file(paths: AutoTorrentPaths, media: str, default_rel: str, input
 def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: str, cfg: Settings) -> None:
     plugin = reg.get(active_media)
     st = plugin.status(paths, cfg)
+    qst = load_queue_state(paths.media_db_dir(active_media) / "queue_state.json")
+    evicted = qst.get("evicted", {})
+    slow_pending = sum(1 for r in evicted.values() if isinstance(r, dict) and r.get("category") == "slow" and r.get("status") == "pending")
+    stalled_cnt = sum(1 for r in evicted.values() if isinstance(r, dict) and r.get("category") == "stalled")
 
     tb_key_status = "MISSING (put key in auth/torbox.key)"
     try:
@@ -87,7 +112,7 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
 
     line = "=" * 72
     print(f"\n{line}")
-    print(f"  {_greeting()}! Welcome to Auto-Torrent v1.0")
+    print(f"  {_greeting()}! Welcome to Auto-Torrent v1.1")
     print(f"  Mother Folder : {paths.base_dir}")
     print(f"  Active Module : {plugin.display_name}  |  Loaded plugins: {', '.join(reg.names())}")
     print(f"  TorBox Auth   : {tb_key_status}")
@@ -100,6 +125,11 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
         f"  Queue Ready    : {st['remaining_cached']} cached (instant) + "
         f"{st['remaining_uncached']} uncached (~{st['estimated_waves']} wave(s) @ "
         f"{cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown)"
+    )
+    print(
+        f"  ETA Supervisor : {'ON' if cfg.manage_queue_during_cooldown else 'OFF'} | "
+        f"slots={cfg.target_active_slots} (max_long={cfg.max_long_eta_slots}, >{cfg.long_eta_minutes:g}m) | "
+        f"stalled={cfg.stalled_timeout_minutes:g}m | slow_pending={slow_pending} | stalled={stalled_cnt}"
     )
     print(
         f"  Active Rules   : rank={cfg.rank_mode} | buckets={cfg.bucket_mode} | "
@@ -130,17 +160,22 @@ def _show_workflow_guide(paths: AutoTorrentPaths, cfg: Settings) -> None:
 4. Triage any `review` items with Option [4] Review & Triage Queue
    (e.g., approve cached trailing updates like Chainsaw Man v21-22).
 
-5. Launch Smart Wave Submit (Option [5] or unattended inside tmux):
+5. Launch Smart Wave Submit + Parallel Queue Supervisor (Option [5] or tmux):
      tmux new -s autotorrent
      cd "{paths.base_dir}"
      ./start.sh manga submit --execute --repeat
 
-   What `--repeat` does automatically on EVERY wave:
-     a) Refreshes live TorBox `mylist` -> skips anything already in account
-     b) Runs `cached-only` sweep first -> grabs newly cached hits (0 slots!)
-     c) Rebuilds remaining uncached queue -> submits up to {cfg.max_uncached} sequentially
-     d) Sleeps {cfg.cooldown_minutes} minutes (shows exact wake-up clock, Ctrl+C safe)
-     e) Repeats automatically until 0 torrents remain!
+   What `--repeat` now does in PARALLEL:
+     a) Wave Thread: Refreshes `mylist` -> grabs cached (0 slots) -> queues up to {cfg.max_uncached}
+        uncached (`seed={cfg.torbox_seed_mode}`) -> wakes right on its {cfg.cooldown_minutes}m cooldown clock.
+     b) Queue Thread: Continuously keeps {cfg.target_active_slots} active downloads ({cfg.max_long_eta_slots} Long-ETA >{cfg.long_eta_minutes:g}m
+        + {cfg.target_active_slots - cfg.max_long_eta_slots} Short-ETA), enriches Slow/Stalled magnets with trackers into
+        `{cfg.slow_filename}` & `{cfg.stalled_filename}` BEFORE deleting, and promotes replacements.
+     c) Phase 3 (strictly after ALL waves & normal queued downloads finish):
+        Automatically works through `{cfg.slow_filename}` quickest-ETA -> slowest!
+
+   Run Queue Supervisor standalone anytime:
+     ./start.sh queue run --execute
 ========================================================================
 """)
 
@@ -163,6 +198,20 @@ def _settings_menu(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[s
         ("uncached_delay", "Seconds delay between TorBox uncached posts", "float"),
         ("torbox_key_file", "TorBox API key path", "str"),
         ("default_manga_list", "Default manga list path", "str"),
+        ("manage_queue_during_cooldown", "Parallel Queue Supervisor during submit", "bool"),
+        ("drain_queue_after_waves", "Drain remaining TorBox queue after final wave", "bool"),
+        ("recover_slow_after_drain", "Phase 3: auto-start slow.md quickest-ETA first", "bool"),
+        ("target_active_slots", "Max active TorBox downloads (Essential=3)", "int"),
+        ("max_long_eta_slots", "Max Long-ETA downloads kept active (default=1)", "int"),
+        ("long_eta_minutes", "ETA cutoff (min) for Short vs Long-ETA pool", "float"),
+        ("max_single_long_eta_minutes", "Hard ETA guard (min) for sole Long slot (0=off)", "float"),
+        ("min_speed_kib", "Floor speed KiB/s for ultra-slow guard", "int"),
+        ("stalled_timeout_minutes", "Minutes at 0 B/s before Stalled eviction", "float"),
+        ("slow_timeout_minutes", "Minutes in excess Long-ETA before Slow eviction", "float"),
+        ("slow_warmup_minutes", "Warmup grace (min) before Slow evaluation", "float"),
+        ("queue_poll_seconds", "Queue supervisor poll interval (seconds)", "int"),
+        ("torbox_seed_mode", "TorBox seed mode (1=auto, 2=seed, 3=no-seed)", "int"),
+        ("queue_scope", "Supervisor scope (managed / all)", "str"),
     ]
 
     while True:
@@ -261,10 +310,10 @@ def run_dashboard(
         print("  2. Fetch / Update Metadata   (Search Nyaa/Prowlarr + TorBox file-tree cache)")
         print("  3. Export & Rank Offline     (3-Tier Waterfall -> magnets.md, manifest.csv, batches)")
         print("  4. Review & Triage Queue     (Inspect & approve review items safely)")
-        print(f"  5. Smart TorBox Submitter    (Account+Cache first -> {cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown)")
+        print(f"  5. Smart TorBox Submitter    (Waves {cfg.max_uncached}/{cfg.cooldown_minutes}m + Parallel 3-Slot Queue Supervisor)")
         print("  6. Import Legacy OutPut      (Copy existing Manga Finder/OutPut non-destructively)")
         print("  7. Doctor & Cache Tools      (Test Nyaa/Prowlarr/TorBox; inspect/clear cache)")
-        print("  8. Settings Menu             (Change defaults: 55/65m, rank mode, addons, keys)")
+        print("  8. Settings Menu             (Waves, ETA-pool slots, Slow/Stalled timers, keys)")
         print("  9. Workflow Guide & Examples (Fresh batch walkthrough + tmux overnight command)")
         print("  0. Exit")
 
@@ -290,7 +339,6 @@ def run_dashboard(
                 continue
             if _confirm("Open Review & Triage before dry-run?", False, input_fn=input_fn):
                 _review_menu(paths, active_media, input_fn)
-            # Dry-run preview first
             run_submit_waves(
                 paths.media_db_dir(active_media),
                 lock_path=paths.media_lock_path(active_media),
@@ -302,9 +350,10 @@ def run_dashboard(
                 cooldown_minutes=cfg.cooldown_minutes,
                 include_addons=cfg.include_addons,
                 include_backups=cfg.include_backups,
+                manage_queue=cfg.manage_queue_during_cooldown,
             )
             if _confirm(
-                f"Start live repeating wave submit ({cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown)?",
+                f"Start live repeating wave submit ({cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown, parallel queue={'ON' if cfg.manage_queue_during_cooldown else 'OFF'})?",
                 False,
                 input_fn=input_fn,
             ):
@@ -326,6 +375,12 @@ def run_dashboard(
                     precheck_cache=cfg.precheck_cache,
                     submit_delay=cfg.submit_delay,
                     uncached_delay=cfg.uncached_delay,
+                    torbox_seed_mode=cfg.torbox_seed_mode,
+                    manage_queue=cfg.manage_queue_during_cooldown,
+                    drain_queue=cfg.drain_queue_after_waves,
+                    queue_config=_queue_cfg_from_settings(cfg),
+                    queue_lock_path=paths.queue_lock_path(),
+                    trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
                 )
 
         elif choice == "2":
@@ -345,17 +400,45 @@ def run_dashboard(
             _review_menu(paths, active_media, input_fn)
 
         elif choice == "5":
-            print("\n=== Smart TorBox Submitter ===")
+            print("\n=== Smart TorBox Submitter & Queue Supervisor ===")
             print("  a. Dry-run preview (sends nothing)")
-            print(f"  b. Smart Wave Loop (--repeat: mylist + cached-only -> {cfg.max_uncached} uncached -> wait {cfg.cooldown_minutes}m)")
+            print(f"  b. Smart Wave Loop + Parallel Queue Supervisor ({cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown, {cfg.target_active_slots}-slot ETA pool)")
             print("  c. Single-shot Cached-Only sweep (0 slots, 0 hourly quota)")
             print(f"  d. Single-shot Wave (mylist + cached-only -> up to {cfg.max_uncached} uncached, no sleep)")
-            sub = _prompt("Choose [a/b/c/d]", "a", input_fn=input_fn).lower()
-            if sub not in ("a", "b", "c", "d"):
+            print(f"  e. Standalone Queue Supervisor (force-start {cfg.target_active_slots} slots, Slow/Stalled -> {cfg.slow_filename}/{cfg.stalled_filename}, Phase 3)")
+            sub = _prompt("Choose [a/b/c/d/e]", "a", input_fn=input_fn).lower()
+            if sub not in ("a", "b", "c", "d", "e"):
                 continue
+
+            if sub == "e":
+                try:
+                    tkey = resolve_secret("TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir)
+                except FileNotFoundError as exc:
+                    print(f"Error: {exc}")
+                    continue
+                live = _confirm(
+                    f"Run LIVE Queue Supervisor? (No = dry-run inspect; scope={cfg.queue_scope}, slots={cfg.target_active_slots})",
+                    False,
+                    input_fn=input_fn,
+                )
+                run_standalone_queue_supervisor(
+                    paths.media_db_dir(active_media),
+                    lock_path=paths.queue_lock_path(),
+                    log_dir=paths.logs_dir,
+                    trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
+                    torbox_key=tkey,
+                    cfg=_queue_cfg_from_settings(cfg),
+                    execute=live,
+                    include_addons=cfg.include_addons,
+                    include_backups=cfg.include_backups,
+                )
+                continue
+
             execute = sub != "a"
             repeat = sub == "b"
             mode = "cached-only" if sub == "c" else "smart"
+            manage_q = cfg.manage_queue_during_cooldown if sub == "b" else False
+            drain_q = cfg.drain_queue_after_waves if sub == "b" else False
             tkey = ""
             if execute:
                 try:
@@ -363,7 +446,11 @@ def run_dashboard(
                 except FileNotFoundError as exc:
                     print(f"Error: {exc}")
                     continue
-                if not _confirm(f"Confirm LIVE TorBox submission (mode={mode}, repeat={repeat})?", False, input_fn=input_fn):
+                if not _confirm(
+                    f"Confirm LIVE TorBox submission (mode={mode}, repeat={repeat}, parallel_queue={manage_q})?",
+                    False,
+                    input_fn=input_fn,
+                ):
                     continue
             run_submit_waves(
                 paths.media_db_dir(active_media),
@@ -382,6 +469,12 @@ def run_dashboard(
                 precheck_cache=cfg.precheck_cache,
                 submit_delay=cfg.submit_delay,
                 uncached_delay=cfg.uncached_delay,
+                torbox_seed_mode=cfg.torbox_seed_mode,
+                manage_queue=manage_q,
+                drain_queue=drain_q,
+                queue_config=_queue_cfg_from_settings(cfg),
+                queue_lock_path=paths.queue_lock_path(),
+                trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
             )
 
         elif choice == "6":
