@@ -13,3 +13,9 @@ old\ versions/
 
 # Backup archives
 *.zip
+
+# Phase 1 staging + local backups (generated artifacts, not source)
+database/manga/_staging_migration.sqlite3
+database/manga/_staging_migration.sqlite3-wal
+database/manga/_staging_migration.sqlite3-shm
+database/_backups/
