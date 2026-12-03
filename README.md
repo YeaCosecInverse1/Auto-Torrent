@@ -1,450 +1,527 @@
 # Auto-Torrent
 
-A modular, standard-library-only Python application for collecting and reviewing manga torrent candidates, exporting magnet batches, and managing submissions and downloads through TorBox.
+Auto-Torrent is a terminal application for finding, reviewing, organising, and
+submitting manga torrent candidates through TorBox.
 
-It provides an interactive terminal dashboard and a command-line interface. The current workflow is centred on manga, while the plugin registry is designed to support additional media modules.
+It is designed to be safe for everyday use:
 
-## What it does
+- the friendly dashboard is the normal starting point;
+- discovery and submission previews do not change TorBox;
+- live TorBox actions require a separate confirmation;
+- local databases, caches, credentials, and reports stay on your machine;
+- interrupted work can usually resume from saved progress.
 
-- **Find candidates:** the original manga workflow fetches Nyaa.si RSS results or uses configured Prowlarr. The additive `discover` command searches multiple public indexes and compares candidates across them.
-- **Validate and rank:** normalizes aliases and release titles, checks volume/chapter coverage, applies configurable quality filters, and can inspect torrent file trees. The intelligence workflow separately ranks English confidence, quality signals, swarm health, and series coverage.
-- **Keep durable state:** stores candidate data, submission history, manifests, audit output, and batch exports under `database/`. The manga acquisition catalogue keeps series, editions, coverage, magnets, cache/account/tag state, and future Google Drive rename/path history in SQLite, with JSON and Markdown exports.
-- **Prepare exports:** produces magnets, a CSV manifest, an audit report, and separate cached/uncached batches.
-- **Submit safely:** defaults to dry-run; live TorBox submission requires the explicit `--execute` flag.
-- **Manage the TorBox queue:** optionally runs a parallel ETA-aware supervisor that monitors active downloads, manages slow or stalled items, and records verified completions.
-- **Update code without replacing user data:** the included updater synchronizes project code and the README while preserving the local database, lists, credentials, and cache.
+> **New here?** Start with [`./start.sh`](#first-launch). You do not need to
+> type Python commands.
 
-## Requirements
+---
 
-- Python **3.10 or newer**
-- Bash, when using `start.sh`
-- Network access for Nyaa/Prowlarr and TorBox operations
-- A TorBox API key for live TorBox operations
-- A running, reachable Prowlarr instance only when Prowlarr is selected as the search source
+## 1. What the application does
 
-The Python application uses the Python standard library. No third-party Python packages or `pip install` step are required.
+Auto-Torrent has four main jobs:
 
-## Project layout
+1. **Find candidates** from Nyaa, Tokyo Toshokan, optional Sukebei, and optional
+   Prowlarr indexers.
+2. **Inspect and rank candidates** using title aliases, language signals,
+   chapter/volume coverage, quality hints, seeders, and torrent file lists.
+3. **Let you review the plan** before anything is submitted.
+4. **Manage TorBox work** in cache-first waves, with optional queue supervision
+   for slow or stalled items.
 
-| Path | Purpose |
+The project also includes a separate **Discovery Intelligence** workflow. It
+can compare sources, estimate manga volume/chapter coverage, produce a
+reviewable `selected_plan.csv`, and update the local acquisition catalogue.
+Discovery does not download media and does not submit torrents.
+
+### Important terms
+
+| Term | Meaning |
 | --- | --- |
-| `auto_torrent.py` | Main CLI entrypoint and command routing |
-| `start.sh` | Checks Python, creates required directories, protects local key-file permissions, and launches the app |
-| `update.py` | Code-only updater for the GitHub `main` branch |
-| `modules/manga.py` | Manga search, candidate validation, coverage analysis, and export plugin |
-| `modules/torbox.py` | TorBox API client, progress handling, and cache-first wave submitter |
-| `modules/queue_supervisor.py` | ETA-pool queue supervision, slow/stalled handling, recovery, and completion reporting |
-| `modules/trackers.py` | Tracker-list loading and magnet enrichment |
-| `modules/intelligence.py` | Cross-indexer anime/manga discovery, AniList matching, SeaDex references, English/quality/swarm scoring, and coverage planning |
-| `modules/catalogue.py` | Persistent SQLite manga acquisition catalogue, JSON/Markdown exports, TorBox state, event history, and future GD-2-GD destination fields |
-| `modules/bencode.py` | Bencode parser and torrent file-tree inspection/cache |
-| `modules/core.py` | Shared HTTP, hashing, atomic I/O, logging, and lock utilities |
-| `modules/dashboard.py` | Interactive terminal dashboard |
-| `modules/registry.py` | Media plugin contract and discovery |
-| `modules/settings.py` | Validated settings and defaults |
-| `modules/paths.py` | Project-relative path resolution |
-| `modules/review.py` | Manifest review and safe approval helpers |
-| `modules/migrate.py` | Non-destructive import from the legacy Manga Finder output |
-| `tests/test_intelligence.py` | Offline tests for parsing, evidence confidence, selection, caching, and discovery outputs |
-| `lists/` | Input lists, grouped by media type |
-| `auth/` | Local API-key files; ignored by Git |
-| `database/` | Persistent settings, manga state, reports, manifests, progress, and batch exports |
-| `cache/` | Torrent metadata cache, lock files, and operational logs |
+| Candidate | A possible torrent returned by a source |
+| Manifest | The older manga workflow's CSV of approved/review items |
+| Selected plan | The newer discovery workflow's ranked, reviewable plan |
+| Cached | TorBox can provide the torrent without using an uncached submission slot |
+| Uncached | The torrent must be submitted to TorBox and may wait in a wave |
+| Info-hash | The stable torrent identity used for exact matching |
+| Manga tag | A per-account TorBox label; it is not a global cache label |
 
-The intelligence workflow stores HTTP-response metadata in `database/discovery/responses.sqlite3` and parsed torrent file lists in `cache/intelligence-torrent-files/`. Both contain metadata only; the discovery command does not download media payloads.
+---
 
-### Important data locations
+## 2. Requirements
 
-The manga workflow uses these paths under `database/manga/`:
+- Linux or another Unix-like system with Bash
+- Python 3.10 or newer installed on the machine
+- Network access for the sources you choose
+- A TorBox API key for live TorBox actions
+- Prowlarr only if you choose to use Prowlarr
 
-- `state/candidates.json`: fetched and enriched candidate state.
-- `manifest.csv`: reviewed/exportable candidate records.
-- `audit.csv`: export and selection audit data.
-- `magnets.md`: generated magnet list.
-- `batches/cached/` and `batches/uncached/`: generated batch exports.
-- `progress.json`: submission progress and history.
-- `manga_catalogue.sqlite3`: authoritative acquisition catalogue (series, editions, coverage, info-hashes, magnets, source/cache/account/tag state, submission history, and reserved GD-2-GD fields).
-- `manga_catalogue.json` and `manga_catalogue.md`: regenerated readable exports of the catalogue.
-- `discovery_submit/`: plan-fingerprinted manifests and independent resume journals for direct submission from the intelligence plan.
-- `tag_sync/`: account-wide TorBox tag reconciliation reports.
-- `queue_state.json`: queue supervisor state.
-- `slow.md`, `stalled.md`, and `completed.md`: supervisor reports.
+No Python packages are required. The application uses the Python standard
+library.
 
-The torrent file-tree cache is stored in `cache/torrents/`; logs are stored in `cache/logs/`; lock files are stored in `cache/locks/`.
+---
 
-**These are operational data, not disposable source-code clutter.** The repository intentionally retains its existing `cache/`, `database/`, and batch-export contents. The root `.gitignore` does not ignore those directories.
+## 3. First launch
 
-## Installation
-
-Clone the repository:
-
-```bash
-git clone https://github.com/YeaCosecInverse1/Auto-Torrent.git
-cd Auto-Torrent
-```
-
-Or extract the repository into your preferred directory. The application discovers its base directory from the location of `auto_torrent.py`; you do not have to install it at a fixed path.
-
-## Credentials
-
-Create the TorBox key file:
-
-```bash
-mkdir -p auth
-chmod 700 auth
-nano auth/torbox.key
-chmod 600 auth/torbox.key
-```
-
-Put only the TorBox API key in `auth/torbox.key`. Do not commit API keys or paste them into issue reports.
-
-The application can also read the TorBox key from the `TORBOX_API_KEY` environment variable. The configured default key-file path is `auth/torbox.key`.
-
-Prowlarr is optional. When using it, configure the Prowlarr URL and indexer settings in the application settings, then store its API key in `auth/prowlarr.key` or provide it through the `PROWLARR_API_KEY` environment variable. Keep the `auth/` directory private.
-
-## First launch
-
-Start the interactive dashboard:
+From the project directory:
 
 ```bash
 chmod +x start.sh
 ./start.sh
 ```
 
-The launcher creates the standard runtime directories if they are missing and restricts permissions on `auth/` and local key files. Running the Python entrypoint directly is also supported:
+The launcher:
+
+- checks that Python is available and new enough;
+- creates missing runtime directories;
+- protects local credential permissions;
+- opens the organised dashboard.
+
+To see launcher commands:
 
 ```bash
-./start.sh
+./start.sh help
 ```
 
-The application creates or validates `database/settings.json` on startup. Settings can be edited from the dashboard or through the CLI.
+### The dashboard
 
-## Common commands
+The dashboard is grouped into:
 
-Run all operations through `./start.sh`; it validates the runtime, protects credentials,
-and launches the organised dashboard or requested workflow.
+- **Workflow** — fetch, export, review, and submit;
+- **System** — doctor checks, settings, and operating guidance;
+- **Intelligence & Catalogue** — manga/anime discovery, acquisition state,
+  tag reconciliation, and selected-plan submission.
 
-| Command | Purpose |
+The banner shows useful status before every menu:
+
+- credential readiness;
+- fetched and submitted counts;
+- catalogue counts;
+- items waiting for review;
+- queue capacity and recovery records;
+- warnings and problems that need attention.
+
+---
+
+## 4. Recommended manga workflow
+
+This is the normal beginner-friendly sequence.
+
+### Step 1 — Choose your manga list
+
+Select **Fresh Batch Wizard** in the dashboard. It shows every list under
+`lists/manga/` and marks the configured default.
+
+Your complete list can be `lists/manga/list.md`; a smaller curated list can be
+used instead. Auto-Torrent does not silently replace your list.
+
+### Step 2 — Fetch candidates
+
+The wizard searches the configured source and can inspect TorBox cache state and
+torrent file trees. It saves progress while it works.
+
+If you press `Ctrl+C`, the current progress is saved. Run the wizard again and
+choose resume rather than starting over.
+
+### Step 3 — Export and rank
+
+Export creates:
+
+- `magnets.md`;
+- `manifest.csv`;
+- an audit report;
+- cached and uncached batch files.
+
+### Step 4 — Review
+
+Open **Review & Triage Queue**. Check the title, language, edition, coverage,
+seeders, and review reason. Approve only releases you really want.
+
+### Step 5 — Preview submission
+
+Choose the TorBox submitter's dry-run option. Dry-run sends no submission
+requests.
+
+### Step 6 — Submit only after checking
+
+Choose live submission only after reviewing the preview. The dashboard asks for
+confirmation again before changing TorBox.
+
+---
+
+## 5. Discovery Intelligence
+
+Discovery is useful when you want a more detailed cross-source plan.
+
+From the dashboard choose **Discovery Intelligence**. It asks:
+
+1. `manga` or `anime`;
+2. whether to include optional Sukebei results;
+3. whether to use configured Prowlarr indexers;
+4. whether to start the read-only scan.
+
+The strict native-source choice is:
+
+```text
+Nyaa + Tokyo Toshokan
+```
+
+The direct launcher also works:
+
+```bash
+./start.sh discover
+```
+
+For an explicit manga scan without optional sources:
+
+```bash
+./start.sh discover manga --no-sukebei --no-prowlarr
+```
+
+For a direct anime scan:
+
+```bash
+./start.sh discover anime
+```
+
+### Discovery output
+
+Results are written under:
+
+```text
+database/discovery/manga/
+database/discovery/anime/
+```
+
+Important files:
+
+| File | Purpose |
 | --- | --- |
-| `./start.sh` | Open the interactive dashboard |
-| `./start.sh status` | Show media/database status |
-| `./start.sh doctor` | Check configured search and TorBox connectivity |
-| `./start.sh settings` | Display current settings |
-| `./start.sh manga fetch` | Fetch candidates into the manga state database |
-| `./start.sh manga export` | Export the saved candidates without fetching again |
-| `./start.sh manga run` | Fetch candidates, then export |
-| `./start.sh discover` | Choose manga or anime, then run read-only discovery |
-| `./start.sh manga review` | Review or approve manifest rows |
-| `./start.sh manga submit` | Preview TorBox submissions (dry-run by default) |
-| `./start.sh manga submit --execute` | Submit the approved legacy manifest live |
-| `./start.sh manga submit --from-discovery-plan --execute` | Submit the reviewed intelligence plan live |
-| `./start.sh manga catalogue status` | Show acquisition catalogue counts |
-| `./start.sh manga catalogue export-json` | Regenerate JSON and Markdown snapshots |
-| `./start.sh manga tag-sync database/discovery/manga/selected_plan.csv` | Preview tag reconciliation |
-| `./start.sh queue status` | Show saved queue-supervisor status |
-| `./start.sh queue run` | Preview standalone queue-supervisor actions |
+| `REPORT.md` | Human-readable results, warnings, and decisions |
+| `selected_plan.csv` | Ranked reviewable acquisition plan |
+| `candidates.csv` | Merged candidates and source evidence |
+| `coverage.csv` | Coverage and denominator information |
+| `missing_units.csv` | Missing chapters, volumes, or episodes |
+| `source_health.csv` | Source success, errors, result counts, and cache hits |
+| `manifest.csv` | Review-only candidate export |
+| `scan_state.json` | Full resumable scan state |
+| `scan_progress.json` | Small live progress/status file |
 
-A different input list or output directory can be supplied using the command's supported positional argument or `-o/--output` option. Run a command with `--help` to see its available options.
+Discovery resumes completed titles only when the list and options still match.
+`--refresh` refreshes HTTP metadata while keeping parsed torrent file trees.
+`--no-resume` starts a fresh scan and preserves the previous state as a backup.
 
-### Fetch and export
+### How to read coverage
 
-The default manga list is `lists/manga/manga-clean.txt`.
+- **Strong evidence** means structured metadata or a torrent file list supports
+  the coverage claim.
+- **Title-only evidence** means the release name claims coverage but the files
+  were not confirmed.
+- **Unknown / observed-only** means no trustworthy denominator was available.
+
+Coverage is helpful evidence, not a guarantee that every file is perfect or
+that every special, bonus, regional edition, or extra is included.
+
+---
+
+## 6. TorBox submission
+
+The normal submit command is a dry-run:
 
 ```bash
-./start.sh manga fetch
-./start.sh manga export
+./start.sh manga submit
 ```
 
-The combined workflow is:
+Live submission requires `--execute`:
 
 ```bash
-./start.sh manga run
-```
-
-Exporting operates on the saved candidate state. Review the generated manifest and batch files before submitting anything.
-
-### Cross-indexer discovery and quality/completeness planning
-
-The `discover` workflow is read-only. It searches public metadata/indexer interfaces, compares matching info-hashes, estimates catalogue coverage, and writes a reviewable acquisition plan. It does **not** download media, submit torrents to TorBox, or delete anything.
-
-Examples:
-
-```bash
-# Anime (uses lists/anime/anime-clean.txt by default)
-./start.sh discover
-
-# Manga (uses the configured manga list)
-./start.sh discover
-
-# Supply a custom list, include language-unknown candidates for manual review,
-# or force fresh HTTP metadata while retaining the parsed torrent-file cache.
-python3 auto_torrent.py discover anime lists/anime/anime-clean.txt --include-unknown-language
-python3 auto_torrent.py discover anime --refresh
-
-# Ignore saved title checkpoints without clearing the HTTP-response cache.
-# The previous scan_state.json is backed up before a fresh scan.
-python3 auto_torrent.py discover anime --no-resume
-```
-
-Supported sources and their intended roles:
-
-| Source | Main role | Important limitation |
-| --- | --- | --- |
-| Nyaa.si | English-translated anime/manga discovery and swarm snapshot | RSS search is bounded; category membership is a language clue, not content verification |
-| Sukebei (nyaa.net / nyaa.si fallback) | Supplementary art-anime and manga discovery | Language is not assumed; results are manual-review candidates unless English is established |
-| Tokyo Toshokan | Broader anime/manga discovery | HTML layout and seed counts can vary; verify on the source page |
-| nekoBT | Anime metadata, episode IDs, English audio/subtitle/fansub fields, and torrent health | API availability/rate limits can reduce results; partial errors are reported |
-| AnimeTosho | Supplementary anime cross-check | It omits most torrents above 16 GiB and some large remuxes; absence is not evidence no better release exists |
-| SeaDex | Curated high-quality anime release reference | It is not a torrent host or live swarm-health source; SeaDex-only hashes do not enter the acquisition manifest until a tracker result matches them |
-| Prowlarr (optional) | Adds configured indexers as another discovery bridge | Requires a local reachable Prowlarr instance and API key; duplicates are merged by info-hash |
-| AniList | Title/alias matching and known episode/chapter/volume denominator | A weak title match does not define the denominator; ongoing series can change |
-
-Generated files are saved under `database/discovery/anime/` or `database/discovery/manga/`:
-
-- `REPORT.md`: human-readable per-series status, warnings, quality references, and selected plan.
-- `coverage.csv` and `missing_units.csv`: catalogue denominator, explicit missing units, and separate strong-evidence vs title-only counts.
-- `candidates.csv`: merged unique candidates and the source indexers that returned each hash.
-- `selected_plan.csv`: ranked set-cover plan balancing quality signals and additional episode/volume/chapter coverage.
-- `manifest.csv` and `magnets.md`: selected **review-only** candidates. Every row starts with `approved=review` and `verified=false`.
-- `source_health.csv`: per-source success, errors, result counts, and cache hits.
-- `scan_state.json`: full structured scan state, saved after each completed title.
-- `scan_progress.json`: small live status file with completed/total titles, current title, stage, and last update time.
-
-By default the scanner resumes completed titles only when the input-list SHA-256 and all scan options still match. It keeps the completed per-title results and continues unfinished titles. `--refresh` clears HTTP response cache and forces a complete fresh scan; parsed torrent file trees remain cached. `--no-resume` forces a fresh scan without clearing HTTP responses. In both fresh-scan cases, the previous state is preserved as a timestamped backup.
-
-**Read the coverage status carefully:** `catalogue-complete-strong-evidence` means all known denominator units are represented by structured tracker metadata or the `.torrent` file list. `title-claimed-complete-needs-file-list-check` means the release titles claim complete coverage but the file list has not confirmed every unit. If AniList cannot be matched confidently or the total count is unknown, the report says `unknown / observed-only`; it does not invent a percentage. This still cannot prove that downloaded media bytes are intact or that every OVA, special, recap, movie, or regional edition is included.
-
-Quality ranking is deliberately multi-signal: SeaDex curation when matched, English confidence, release source/format/resolution/audio tags, OTL/MTL and softsub/hardsub signals where nekoBT exposes them, trusted status, swarm health, cross-indexer confirmation, and coverage gained. File size is not treated as visual quality. These are transparent signals, not a guarantee that a particular encode or manga scan is objectively best. Manga scan quality often needs visual/manual inspection because metadata alone cannot reliably measure it.
-
-Seed counts are time-sensitive tracker snapshots. The default minimum is 2 seeders; change it with `--min-seeders`. Unknown-language candidates are excluded from the default acquisition plan; use `--include-unknown-language` only when you are willing to review them manually. `--refresh` clears cached HTTP responses but keeps parsed torrent file-tree metadata, so repeated scans remain efficient without treating old seed counts as current.
-
-The `manifest.csv` is a review artifact, not automatic approval. Review it and the source pages before using the existing TorBox submitter. The discovery workflow never calls the submitter itself.
-
-### Persistent manga acquisition catalogue
-
-Every completed `discover manga` scan updates an authoritative SQLite database and regenerates readable JSON/Markdown snapshots:
-
-- `database/manga/manga_catalogue.sqlite3` — authoritative series/release records and append-only events.
-- `database/manga/manga_catalogue.json` — machine-readable series → edition → release records, including magnets, coverage, discovery found/not-found state, TorBox shared-cache/account/tag state, acquisition results, and recent events.
-- `database/manga/manga_catalogue.md` — human-readable view.
-
-The TorBox tag-sync process refreshes existing account membership (including cached/completed items), actual tag state, and shared-cache status for known hashes not in the account. `manga submit --from-discovery-plan` submits the exact English-verified selected-plan hashes and journals those acquisition results. The `manga` tag is intended as the keep-label for the later TorBox-2-GD stage; untagged items are not automatically deleted.
-
-The catalogue also reserves GD-2-GD fields for the original torrent title, renamed filename, final Google Drive path, and completion status. The current build does not invent those values; future GD-2-GD integration can populate them by info-hash through `modules.catalogue.update_gd2gd_record()`.
-
-See [`MANGA_CATALOGUE.md`](MANGA_CATALOGUE.md) for the JSON shape, status meanings, exact workflow, and planned GD-2-GD integration point.
-
-Run the offline tests from the project directory:
-
-```bash
-python3 -m unittest discover -v
-```
-
-### TorBox `manga` tag reconciliation
-
-The submitter now applies the TorBox tag `manga` to each newly submitted manga torrent, whether the item was already cached on TorBox or queued as an uncached torrent. When an approved hash is already present in your account, the submitter also ensures that the existing account item has the `manga` tag. Tag failures are warnings (not transfer failures) and can be repaired by running `tag-sync` later.
-
-Backfill the tag across torrents already in your TorBox account:
-
-```bash
-# Preview using database/manga/manifest.csv; only rows with approved=yes match.
-python3 auto_torrent.py manga tag-sync
-
-# Or preview against the intelligence planner's selected set.
-python3 auto_torrent.py manga tag-sync database/discovery/manga/selected_plan.csv
-```
-
-The command fetches the full torrent list from your account, including cached and completed items, and matches by exact BitTorrent info-hash only. It does not fuzzy-match titles or sizes. For `selected_plan.csv`, only `language=english_verified` rows are accepted by default; `--allow-english-likely` also accepts `english_likely`. For an approved `manifest.csv`, only `approved=yes` rows are used. Discovery's review-only `manifest.csv` starts with `approved=review`, so use `selected_plan.csv` or explicitly approve the manifest rows first.
-
-The default mode is read-only. It writes four reports under `database/manga/tag_sync/` (or `--report-dir`): `torbox_manga_tag_audit.csv` (full inventory), `torbox_manga_keep.csv` (exact selected matches), `torbox_not_in_current_selection.csv` (cleanup review), and `torbox_selected_missing_from_account.csv` (selected hashes not yet in your account). Review them before applying changes:
-
-```bash
-# Preview a full-set reconciliation, including removal of stale manga labels.
-python3 auto_torrent.py manga tag-sync database/discovery/manga/selected_plan.csv --remove-stale-manga-tag
-
-# Apply only the exact-hash adds/removals shown by the preview.
-python3 auto_torrent.py manga tag-sync database/discovery/manga/selected_plan.csv --remove-stale-manga-tag --execute
-```
-
-`--remove-stale-manga-tag` removes only the `manga` tag from account torrents whose hashes are absent from the supplied selection. Other tags, item names, alternative hashes, and Airlock status are preserved. Without that option, existing `manga` tags on non-selected items are left unchanged. The command refuses to run if the selection contains zero eligible hashes, preventing an empty/wrong manifest from stripping the label from the whole account.
-
-**No torrents are deleted by tag-sync.** After reconciliation, use the TorBox dashboard's `manga` tag filter to keep the selected set visible. The untagged report is a review list, not automatic deletion authorization. The TorBox tag belongs to your account's download item: it does not label the shared/global TorBox cache or another user's copy. A globally cached torrent must first be added to your own TorBox account before it can receive your tag.
-
-The edit endpoint is a replacing update, so the API client fetches the current item and includes its existing name, tag array, alternative hashes and Airlock status in every tag-only update. If those fields cannot be read, the script refuses to send a partial update. Tagging is sequential and rate-conscious; a failed tag is reported and can be retried with `tag-sync`.
-
-### TorBox wave submission
-
-A plain submit command is a **dry-run**:
-
-```bash
-python3 auto_torrent.py manga submit
-```
-
-The default smart mode checks the TorBox account and cache first, then handles uncached submissions in waves. Default settings are **55 uncached items per wave** and a **65-minute cooldown**; the values can be changed in `database/settings.json` or through the settings interface.
-
-To submit live:
-
-```bash
-python3 auto_torrent.py manga submit --execute
+./start.sh manga submit --execute
 ```
 
 To repeat waves automatically:
 
 ```bash
-python3 auto_torrent.py manga submit --execute --repeat
+./start.sh manga submit --execute --repeat
 ```
 
-A repeating submission can run for an extended period. Use a persistent terminal session such as `tmux` on a server, and stop it deliberately with `Ctrl+C` when needed.
+Default wave settings are usually:
 
-### Queue supervisor
+- up to 55 uncached torrents per wave;
+- 65 minutes between waves;
+- cached items handled first;
+- progress stored in a resume journal.
 
-The default queue policy targets up to three active downloads, with at most one Long-ETA slot. It monitors progress, identifies slow or stalled items, manages the queue, and supports a later recovery phase. During wave submission, the supervisor can run alongside the submitter; it can also be started separately.
-
-Preview the standalone supervisor:
+For the newer discovery plan, preview first:
 
 ```bash
-python3 auto_torrent.py queue run
+./start.sh manga submit --from-discovery-plan
 ```
 
-Apply live queue actions:
+Then submit the reviewed English-verified plan:
 
 ```bash
-python3 auto_torrent.py queue run --execute
+./start.sh manga submit --from-discovery-plan --execute
 ```
 
-**Caution:** live queue supervision can force-start or remove torrents from the TorBox account as part of queue management. The default scope is managed torrents. The `--all-account` option expands management to the entire account; do not use it casually.
+The discovery plan and the older approved manifest are different selection
+files. Do not assume that one is a replacement for the other.
 
-## Settings
+For long-running work, use a persistent terminal session such as `tmux`.
 
-Settings are stored in `database/settings.json` and validated when loaded or saved. Important settings include:
+---
 
-- Search source: `nyaa` or `prowlarr`
-- Nyaa/Prowlarr connection and indexer configuration
-- Torrent inspection and candidate filters
-- Export ranking, bucket, and batch-size preferences
-- TorBox wave size and cooldown
-- Queue capacity, ETA thresholds, speed floor, and slow/stalled timeouts
-- Credential-file paths and the default manga input list
+## 7. Queue supervisor
 
-Use the dashboard settings menu or pass one or more `--set key=value` arguments. For example:
+The queue supervisor helps manage active TorBox downloads. It can:
+
+- maintain the configured number of active slots;
+- separate short and long ETA items;
+- identify stalled or unusually slow items;
+- record recovery information;
+- promote replacements where policy allows.
+
+Preview actions:
 
 ```bash
-python3 auto_torrent.py settings --set source=nyaa --set batch_size=40
+./start.sh queue run --dry-run
 ```
 
-To restore application defaults:
+Run live queue actions:
 
 ```bash
-python3 auto_torrent.py settings --reset
+./start.sh queue run
 ```
 
-## Importing legacy Manga Finder data
+The default scope is managed torrents. Be careful with `--all-account`, which
+expands management to the entire TorBox account.
 
-The migration command copies recognized data from an existing Manga Finder `OutPut` directory into `database/manga/`. It is designed to be non-destructive and does not delete the source directory.
+Queue operations can force-start or remove torrents according to the configured
+policy. Always read the preview before enabling live queue management.
+
+---
+
+## 8. Manga tag reconciliation
+
+The `manga` tag is an account-level label. It does not tag TorBox's global
+cache, and no torrent is deleted by tag-sync.
+
+Preview the current discovery selection:
 
 ```bash
-python3 auto_torrent.py migrate "/path/to/Manga Finder/OutPut"
+./start.sh manga tag-sync database/discovery/manga/selected_plan.csv
 ```
 
-Inspect the destination after migration before starting a new fetch or export.
-
-
-## Interactive dashboard additions (v2.2.1)
-
-The existing legacy menu remains available as options 1–9. The dashboard now also exposes the intelligence/acquisition workflow directly:
-
-- **10. Discovery Intelligence:** read-only cross-indexer manga search; updates `selected_plan.csv` and the acquisition catalogue.
-- **11. Acquisition Catalogue:** display SQLite counts and optionally regenerate JSON/Markdown snapshots.
-- **12. TorBox Manga Tag Sync:** always previews first; live changes require a second explicit confirmation. It adds/removes only the `manga` tag and never deletes torrents.
-- **13. Submit Current Selection:** previews the English-verified discovery plan first; live TorBox submission requires a second explicit confirmation.
-
-The dashboard banner reports `v2.2.1` and shows acquisition-catalogue counts separately from the older fetch/submit database counters.
-
-## Updating an existing installation
-
-From inside the local project directory:
+Preview stale-label cleanup:
 
 ```bash
-python3 update.py --check
-python3 update.py
+./start.sh manga tag-sync \
+  database/discovery/manga/selected_plan.csv \
+  --remove-stale-manga-tag
 ```
 
-The updater downloads the latest `main` branch and synchronizes only the project README, launcher/entrypoint/updater files, and top-level Python modules in `modules/`. Before replacing a local code file, it creates a backup under `cache/update-backups/`.
-
-It deliberately preserves `auth/`, `database/`, `lists/`, and `cache/`, and does not delete local-only files. Restart Auto-Torrent after an update so a running process loads the new code.
-
-## Tests
-
-The repository includes an offline `unittest` suite:
+Apply only after reviewing the generated reports:
 
 ```bash
-python3 -m unittest discover -v
+./start.sh manga tag-sync \
+  database/discovery/manga/selected_plan.csv \
+  --remove-stale-manga-tag \
+  --execute
 ```
 
-The suite is intended for local regression checks. Live TorBox operations are not required to run it.
+Matching uses exact normalized info-hashes, not fuzzy title or size matching.
+Other TorBox tags are preserved. An empty or invalid selection is refused.
 
-## Adding another media plugin
+---
 
-The registry discovers plugin modules in `modules/`. A plugin should:
+## 9. Credentials
 
-1. Implement the `MediaPlugin` contract from `modules/registry.py`.
-2. Provide a module-level `PLUGIN` instance of that class.
-3. Use the shared paths, settings, core helpers, and service modules where appropriate.
-
-Do not put duplicate entrypoints, scratch copies, or development snapshots in `modules/`: discovery imports candidate Python files from that directory.
-
-## Operational safety
-
-- Submission and queue commands are dry-run unless `--execute` is supplied.
-- Review `manifest.csv` and generated batch exports before live submission.
-- Keep `auth/` private and never commit API keys.
-- Back up `database/` before bulk imports, migrations, or manual edits.
-- Treat `database/` and `cache/` as valuable application state. Do not delete them as part of source-code cleanup.
-
-## TorBox manga-tag workflow
-
-The `manga` tag is a **per-account-download label**, not a tag on TorBox's shared/global cache. A torrent that is already in your TorBox account—including an item in `cached` or `completed` state—can be tagged. A globally cached torrent that has not yet been added to your account has no account item to tag; it appears in the `selected_missing_from_account` report until you add it.
-
-### 1. Reconcile everything already in your TorBox account
-
-Use the current intelligence selection as the source of truth:
+Create the private credential directory and key file:
 
 ```bash
-# Preview only. Fetches the complete account list, including cached/completed items.
-python3 auto_torrent.py manga tag-sync database/discovery/manga/selected_plan.csv --remove-stale-manga-tag
+mkdir -p auth
+chmod 700 auth
 ```
 
-Inspect the report files under `database/manga/tag_sync/`. In particular:
+Put only the TorBox key in:
 
-- `torbox_manga_keep.csv`: account torrents whose exact info-hash is in the current selected plan.
-- `torbox_not_in_current_selection.csv`: account torrents that are not selected by the current plan. Existing `manga` tags are proposed for removal; untagged items remain untouched.
-- `torbox_selected_missing_from_account.csv`: selected hashes not currently added to your TorBox account. These cannot be tagged until added.
-- `torbox_manga_tag_audit.csv`: full per-item actions and errors.
+```text
+auth/torbox.key
+```
 
-If the preview is correct, apply it:
+The launcher protects key-file permissions. Credentials are ignored by Git and
+must never be pasted into tickets, logs, or chat.
+
+Prowlarr is optional. If enabled, provide its key in:
+
+```text
+auth/prowlarr.key
+```
+
+The application can also use `TORBOX_API_KEY` and `PROWLARR_API_KEY`
+environment variables.
+
+---
+
+## 10. Settings
+
+Open the dashboard and choose **Settings**. Important settings include:
+
+- default manga list;
+- Nyaa or Prowlarr source;
+- ranking and edition-bucketing mode;
+- wave size and cooldown;
+- add-on and backup inclusion;
+- queue slot limits;
+- long-ETA and stalled/slow thresholds;
+- TorBox seed mode;
+- credential paths.
+
+The settings file is local runtime state:
+
+```text
+database/settings.json
+```
+
+It is intentionally not committed to the project repository.
+
+Useful shell commands:
 
 ```bash
-python3 auto_torrent.py manga tag-sync database/discovery/manga/selected_plan.csv --remove-stale-manga-tag --execute
+./start.sh settings
+./start.sh settings --set source=nyaa
+./start.sh settings --reset
 ```
 
-This uses **exact normalized torrent info-hashes**, not titles, names, or file sizes. It adds `manga` to selected account items and removes only the `manga` tag from non-selected account items. Other tags are retained. It does not delete, remove, or alter torrent payloads.
+---
 
-By default, a discovery `selected_plan.csv` accepts `language=english_verified` entries only. To include `english_likely` candidates, add `--allow-english-likely` to both the preview and live commands. Add-on roles follow the `include_addons` setting; backup candidates are excluded unless you pass `--include-backups`. The command refuses to make changes if the selection contains zero eligible hashes.
+## 11. Project data and privacy
 
-### 2. Automatically tag new live submissions
+The following directories are local-only and ignored by Git:
+
+| Directory | Contents |
+| --- | --- |
+| `auth/` | API keys and private credentials |
+| `database/` | Settings, manifests, progress, reports, catalogue, and scan state |
+| `cache/` | Torrent metadata, HTTP cache, locks, and logs |
+| `Context/` | Local operator/reference documents |
+
+These directories are important application state. They are not disposable
+source-code clutter and should be backed up separately.
+
+The repository contains the application code, launcher, lists, and tests. It
+does not require your personal database or credentials to be committed.
+
+### Important local files
+
+Under `database/manga/` you may see:
+
+- `state/candidates.json` — fetched candidate state;
+- `manifest.csv` — review/submission manifest;
+- `progress.json` — submission progress;
+- `manga_catalogue.sqlite3` — authoritative acquisition catalogue;
+- `manga_catalogue.json` and `.md` — readable catalogue exports;
+- `queue_state.json` — queue supervisor state;
+- `slow.md`, `stalled.md`, and `completed.md` — queue reports;
+- `tag_sync/` — tag reconciliation reports.
+
+---
+
+## 12. Health checks and troubleshooting
+
+Run the doctor:
 
 ```bash
-# Preview the approved manga submission manifest. This is the default and makes no TorBox changes.
-python3 auto_torrent.py manga submit
-
-# Explicitly submit live. Successfully added cached and uncached items are tagged `manga`.
-python3 auto_torrent.py manga submit --execute
+./start.sh doctor
 ```
 
-The live submitter also checks whether an approved hash is already in your account. When `database/discovery/manga/selected_plan.csv` exists, it is the strict auto-tag gate: only exact hashes in that plan with `language=english_verified` receive `manga`, including already-in-account items. An approved legacy-manifest torrent outside the current discovery plan can still be submitted, but it remains untagged. If the discovery plan is absent, the submitter falls back to the approved manifest for compatibility; if the plan exists but is empty or malformed, auto-tagging fails closed. If TorBox has not exposed a just-added item yet, or the tag request fails, the submission log records a `tag-pending` warning so the account-wide `tag-sync` command can repair it later.
+It checks configured source connectivity, TorBox authentication, and local
+cache information.
 
-**Keep the two selection files straight:** `database/manga/manifest.csv` is the existing submitter's approved submission manifest (`approved=yes`). `database/discovery/manga/selected_plan.csv` is the new intelligence planner's selected plan. They are different files. For an account-wide cleanup based on the new quality/language standards, use `selected_plan.csv` in the `tag-sync` command above. Before a live `manga submit --execute`, ensure the approved submission manifest contains only releases you actually intend to submit.
+### “TorBox key is missing”
 
-### 3. TorBox API edit safety
+Create `auth/torbox.key`, put only the key inside it, and run the doctor again.
 
-TorBox's edit endpoint replaces editable item metadata. The client includes the current item name, all existing tags, alternative hashes, and Airlock state when changing tags; it refuses to send a partial edit if required metadata is missing. The edit applies to your account item and does not edit the shared cached database or another user's item.
+### “No current discovery plan”
+
+Run Discovery Intelligence first, allow it to finish, and inspect:
+
+```text
+database/discovery/manga/selected_plan.csv
+```
+
+Live selected-plan submission intentionally refuses to continue without this
+file.
+
+### A scan stopped or was interrupted
+
+Run the same workflow again and accept resume. Progress is saved per title.
+Do not delete `database/discovery/` or `database/manga/state/`.
+
+### Results include unrelated tracker entries
+
+Public trackers are mixed-content services. Keep the selected media mode
+correct, use the source controls, inspect file-tree evidence, and trust only
+the candidates that survive the planner and manual review.
+
+### A source is unavailable
+
+The scan records source health and continues where possible. A source failure
+does not prove that no release exists. Retry later or run the doctor.
+
+---
+
+## 13. Importing older Manga Finder data
+
+The current project preserves existing local state. Legacy imports should be
+performed through the dashboard's **Import Legacy Data** option when available.
+The import workflow is designed to copy recognised data without deleting the
+source directory.
+
+Back up `database/` before a large import or migration.
+
+---
+
+## 14. Developer information
+
+### Main files
+
+| Path | Responsibility |
+| --- | --- |
+| `start.sh` | User-facing launcher and runtime checks |
+| `auto_torrent.py` | Command routing |
+| `modules/dashboard.py` | Interactive dashboard |
+| `modules/manga.py` | Manga fetching, validation, review, and export |
+| `modules/intelligence.py` | Cross-source discovery and planning |
+| `modules/torbox.py` | TorBox API and submission workflow |
+| `modules/queue_supervisor.py` | ETA-aware queue management |
+| `modules/catalogue.py` | Persistent acquisition catalogue |
+| `modules/review.py` | Review and approval helpers |
+| `modules/registry.py` | Media plugin discovery |
+| `modules/core.py` | Shared HTTP, hashing, logging, and atomic I/O |
+| `tests/` | Offline regression tests |
+| `lists/` | User input lists |
+
+The media registry can discover future plugins under `modules/`. A plugin
+implements the `MediaPlugin` contract and exposes a module-level `PLUGIN`
+object.
+
+### Testing
+
+The project includes an offline `unittest` suite. It uses temporary data and
+mocked clients; it does not require live TorBox changes. Developers can run the
+suite from the project directory with the standard Python test runner.
+
+---
+
+## 15. Safety rules
+
+1. Start with `./start.sh`.
+2. Keep credentials private.
+3. Treat `database/` and `cache/` as valuable local state.
+4. Use dry-run before every unfamiliar live action.
+5. Review manifests, plans, reports, and exact hashes.
+6. Do not use `--all-account` casually.
+7. Never assume a tracker category proves language or content.
+8. Stop and investigate warnings instead of bypassing them.
+
+Auto-Torrent is deliberately review-first: finding a torrent is not the same as
+approving it, and approving it is not the same as submitting it.
