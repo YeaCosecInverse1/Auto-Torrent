@@ -123,15 +123,16 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
     except FileNotFoundError:
         pass
 
-    line = "=" * 72
+    line = "=" * 88
     print(f"\n{line}")
-    print(f"  {_greeting()}! Welcome to Auto-Torrent v2.2.1")
-    print(f"  Mother Folder : {paths.base_dir}")
-    print(f"  Active Module : {plugin.display_name}  |  Loaded plugins: {', '.join(reg.names())}")
-    print(f"  TorBox Auth   : {tb_key_status}")
-    print("-" * 72)
+    print(f"  {_greeting()} — Welcome to Auto-Torrent v2.2.1 | CONTROL CENTER")
+    print(f"  Workspace     : {paths.base_dir}")
+    print(f"  Active module : {plugin.display_name}  |  Available: {', '.join(reg.names())}")
+    print(f"  TorBox auth   : {tb_key_status}")
+    print("-" * 88)
+    print("  [STATUS]")
     print(
-        f"  Database ({active_media}): {st['fetched_series']} series fetched | "
+        f"  Database ({active_media}) : {st['fetched_series']} series fetched | "
         f"{st['submitted_done']} submitted/in-account | {st['review_waiting']} in review"
     )
     if active_media == "manga":
@@ -146,23 +147,37 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
                     f"{cat.get('in_account', 0)} in TorBox"
                 )
             else:
-                print("  Acquisition DB : not initialized (run option 10: Discovery Intelligence)")
+                print("  Acquisition DB : not initialized (run Discovery Intelligence first)")
         except Exception as exc:
-            print(f"  Acquisition DB : status unavailable ({type(exc).__name__}: {exc})")
+            print(f"  Acquisition DB : unavailable ({type(exc).__name__}: {exc})")
     print(
-        f"  Queue Ready    : {st['remaining_cached']} cached (instant) + "
+        f"  Queue ready         : {st['remaining_cached']} cached (instant) + "
         f"{st['remaining_uncached']} uncached (~{st['estimated_waves']} wave(s) @ "
         f"{cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown)"
     )
     print(
-        f"  ETA Supervisor : {'ON' if cfg.manage_queue_during_cooldown else 'OFF'} | "
+        f"  ETA supervisor      : {'ON' if cfg.manage_queue_during_cooldown else 'OFF'} | "
         f"slots={cfg.target_active_slots} (max_long={cfg.max_long_eta_slots}, >{cfg.long_eta_minutes:g}m) | "
         f"stalled={cfg.stalled_timeout_minutes:g}m | slow_pending={slow_pending} | stalled={stalled_cnt}"
     )
     print(
-        f"  Active Rules   : rank={cfg.rank_mode} | buckets={cfg.bucket_mode} | "
+        f"  Active rules        : rank={cfg.rank_mode} | buckets={cfg.bucket_mode} | "
         f"addons={'ON' if cfg.include_addons else 'OFF'} | cache_files={st['torrent_cache_entries']}"
     )
+    print("-" * 88)
+    print("  [NOTICES]")
+    if "MISSING" in tb_key_status:
+        print("  [PROBLEM] TorBox key is missing; live TorBox actions are unavailable.")
+    elif st["remaining_cached"] or st["remaining_uncached"]:
+        print(f"  [INFO]    {st['remaining_cached'] + st['remaining_uncached']} approved item(s) are ready for submission.")
+    else:
+        print("  [INFO]    No approved items are currently waiting for submission.")
+    if st["review_waiting"]:
+        print(f"  [WARNING] {st['review_waiting']} manifest item(s) still require review.")
+    if not st.get("lists"):
+        print("  [PROBLEM] No manga input lists were found under lists/.")
+    if slow_pending or stalled_cnt:
+        print(f"  [WARNING] Queue recovery records: {slow_pending} slow pending, {stalled_cnt} stalled.")
     print(line)
 
 
@@ -182,8 +197,8 @@ def _show_workflow_guide(paths: AutoTorrentPaths, cfg: Settings) -> None:
      {paths.auth_dir}/torbox.key   (chmod 600, auto-enforced by start.sh)
 
 3. Run Option [1] Fresh Batch Wizard (or CLI):
-     python3 auto_torrent.py manga fetch lists/manga/my-new-list.txt --resume
-     python3 auto_torrent.py manga export
+      ./start.sh manga fetch lists/manga/my-new-list.txt --resume
+      ./start.sh manga export
 
 4. Triage any `review` items with Option [4] Review & Triage Queue
    (e.g., approve cached trailing updates like Chainsaw Man v21-22).
@@ -331,7 +346,7 @@ def _run_cli(paths: AutoTorrentPaths, *args: str) -> int:
         print(f"CLI entrypoint not found: {entrypoint}")
         return 2
     command = [sys.executable, str(entrypoint), *args]
-    print("\n$ " + " ".join(command), flush=True)
+    print("\n$ ./start.sh " + " ".join(args), flush=True)
     try:
         completed = subprocess.run(command, cwd=paths.base_dir, check=False)
     except OSError as exc:
@@ -353,19 +368,22 @@ def run_dashboard(
 
     while True:
         _print_banner(paths, reg, active_media, cfg)
-        print("  1. Fresh Batch Wizard        (List -> Fetch -> Export -> Review -> Wave Submit)")
-        print("  2. Fetch / Update Metadata   (Search Nyaa/Prowlarr + TorBox file-tree cache)")
-        print("  3. Export & Rank Offline     (3-Tier Waterfall -> magnets.md, manifest.csv, batches)")
-        print("  4. Review & Triage Queue     (Inspect & approve review items safely)")
-        print(f"  5. Smart TorBox Submitter    (Waves {cfg.max_uncached}/{cfg.cooldown_minutes}m + Parallel 3-Slot Queue Supervisor)")
-        print("  6. Import Legacy OutPut      (Copy existing Manga Finder/OutPut non-destructively)")
-        print("  7. Doctor & Cache Tools      (Test Nyaa/Prowlarr/TorBox; inspect/clear cache)")
-        print("  8. Settings Menu             (Waves, ETA-pool slots, Slow/Stalled timers, keys)")
-        print("  9. Workflow Guide & Examples (Fresh batch walkthrough + tmux overnight command)")
-        print(" 10. Discovery Intelligence    (Cross-indexer search -> quality/coverage plan -> catalogue)")
-        print(" 11. Acquisition Catalogue    (Show series/releases/tag state; refresh JSON/Markdown)")
-        print(" 12. TorBox Manga Tag Sync    (Preview first; add/remove only the manga tag)")
-        print(" 13. Submit Current Selection (Preview first; live submit requires confirmation)")
+        print("  [WORKFLOW]")
+        print("   1  Fresh Batch Wizard        List -> fetch -> export -> review -> submit")
+        print("   2  Fetch / Update Metadata   Search sources and inspect cached file trees")
+        print("   3  Export & Rank Offline     Build magnets, manifest, audit and batches")
+        print("   4  Review & Triage Queue     Approve or reject candidates safely")
+        print(f"   5  TorBox Submitter          Dry-run, waves and queue supervision ({cfg.max_uncached}/{cfg.cooldown_minutes}m)")
+        print("   6  Import Legacy Data        Preserve old Manga Finder output")
+        print("  [SYSTEM]")
+        print("   7  Doctor & Cache Tools      Connectivity, health and cache maintenance")
+        print("   8  Settings                  Waves, ETA pool, timers and key paths")
+        print("   9  Workflow Guide            Guided operating instructions")
+        print("  [INTELLIGENCE & CATALOGUE]")
+        print("  10. Discovery Intelligence    Choose manga/anime; build a reviewable plan")
+        print("  11. Acquisition Catalogue     Counts, lineage and JSON/Markdown snapshots")
+        print("  12. TorBox Manga Tag Sync     Preview first; tag-only reconciliation")
+        print("  13. Submit Current Selection  Preview first; explicit live confirmation")
         print("  0. Exit")
 
         choice = _prompt("\nSelect action", "0", input_fn=input_fn)
@@ -547,11 +565,16 @@ def run_dashboard(
             _show_workflow_guide(paths, cfg)
 
         elif choice == "10":
-            print("\n=== Discovery Intelligence (read-only) ===")
+            print("\n=== Discovery Intelligence (READ-ONLY) ===")
             print("This searches configured public sources and updates local discovery reports/catalogue.")
             print("It does NOT submit torrents to TorBox or download torrent payloads.")
-            if _confirm("Start manga discovery now?", True, input_fn=input_fn):
-                _run_cli(paths, "discover", "manga")
+            discovery_media = _prompt("Media type (manga/anime)", "manga", input_fn=input_fn).casefold()
+            if discovery_media not in ("manga", "anime"):
+                print("[PROBLEM] Choose exactly manga or anime.")
+                continue
+            print(f"[INFO] Selected media: {discovery_media}")
+            if _confirm(f"Start {discovery_media} discovery now?", True, input_fn=input_fn):
+                _run_cli(paths, "discover", discovery_media)
 
         elif choice == "11":
             print("\n=== Manga Acquisition Catalogue ===")
