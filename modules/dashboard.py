@@ -81,12 +81,13 @@ def _pick_list_file(paths: AutoTorrentPaths, media: str, default_rel: str, input
         if p.is_file() and p.suffix.lower() in (".txt", ".md") and p.name.lower() != "readme.txt"
     ) if list_dir.is_dir() else []
 
+    default_path = paths.resolve_rel(default_rel)
     print(f"\nAvailable lists in {list_dir}:")
     for i, f in enumerate(files, 1):
-        print(f"  {i}. {f.name}")
+        marker = " (configured default)" if default_path and f.resolve() == default_path else ""
+        print(f"  {i}. {f.name}{marker}")
     print("  Or type a custom file path.")
 
-    default_path = paths.resolve_rel(default_rel)
     default_index = next(
         (i for i, candidate in enumerate(files, 1) if default_path and candidate.resolve() == default_path),
         None,
@@ -573,8 +574,25 @@ def run_dashboard(
                 print("[PROBLEM] Choose exactly manga or anime.")
                 continue
             print(f"[INFO] Selected media: {discovery_media}")
+            include_sukebei = _confirm(
+                "Include Sukebei supplementary results?", False, input_fn=input_fn
+            )
+            use_prowlarr = _confirm(
+                "Use configured Prowlarr indexers?", False, input_fn=input_fn
+            )
+            source_policy = ["Nyaa", "Tokyo Toshokan"]
+            if include_sukebei:
+                source_policy.append("Sukebei")
+            if use_prowlarr:
+                source_policy.append("Prowlarr")
+            print(f"[INFO] Sources: {', '.join(source_policy)}")
             if _confirm(f"Start {discovery_media} discovery now?", True, input_fn=input_fn):
-                _run_cli(paths, "discover", discovery_media)
+                discovery_args = ["discover", discovery_media]
+                if not include_sukebei:
+                    discovery_args.append("--no-sukebei")
+                if not use_prowlarr:
+                    discovery_args.append("--no-prowlarr")
+                _run_cli(paths, *discovery_args)
 
         elif choice == "11":
             print("\n=== Manga Acquisition Catalogue ===")
