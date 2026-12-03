@@ -67,6 +67,20 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="Check Nyaa RSS, Prowlarr, and TorBox connectivity")
     p_doc.add_argument("--media", choices=plugin_names, default="manga")
 
+    p_dis = sub.add_parser("discover", help="Cross-indexer quality/completeness intelligence (read-only discovery)")
+    p_dis.add_argument("media", choices=("anime", "manga"), help="Media type to discover")
+    p_dis.add_argument("list_path", nargs="?", default=None, help="List path; defaults to the built-in anime/manga list")
+    p_dis.add_argument("--no-sukebei", dest="include_sukebei", action="store_false", default=True, help="Skip Sukebei (included by default as a supplementary source)")
+    p_dis.add_argument("--no-prowlarr", dest="use_prowlarr", action="store_false", default=True, help="Do not query configured Prowlarr indexers")
+    p_dis.add_argument("--prowlarr-key-file", default=None, help="Override Prowlarr API-key file")
+    p_dis.add_argument("--queries", type=int, default=3, help="Maximum title aliases searched per entry (default: 3)")
+    p_dis.add_argument("--min-seeders", type=int, default=2, help="Minimum public seeders unless TorBox-cached (default: 2)")
+    p_dis.add_argument("--max-inspect", type=int, default=5, help="Maximum torrent file trees inspected per title (0-25; default: 5)")
+    p_dis.add_argument("--include-unknown-language", action="store_true", help="Include language-unknown candidates as manual-review suggestions")
+    p_dis.add_argument("--refresh", action="store_true", help="Clear cached source responses and rescan every title; keeps parsed torrent file-tree cache")
+    p_dis.add_argument("--no-resume", dest="resume", action="store_false", default=True, help="Ignore saved per-title checkpoints and rescan all titles (old state is backed up)")
+    p_dis.add_argument("--timeout", type=int, default=20, help="Per-request network timeout in seconds (default: 20)")
+
     p_mig = sub.add_parser("migrate", help="Non-destructively import old Manga Finder/OutPut into database/manga/")
     p_mig.add_argument("source_dir", help="Path to old OutPut folder")
     p_mig.add_argument("--media", choices=plugin_names, default="manga")
@@ -97,7 +111,7 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_qr.add_argument("--no-recover-slow", dest="recover_slow", action="store_false", default=None, help="Disable Phase 3 Slow recovery")
     p_qr.add_argument("--torbox-key-file", default=None)
 
-    p_media = sub.add_parser("manga", help="Manga module commands (fetch, export, run, review, submit)")
+    p_media = sub.add_parser("manga", help="Manga module commands (fetch, export, run, review, submit, tag-sync, catalogue)")
     msub = p_media.add_subparsers(dest="action", required=True)
 
     p_f = msub.add_parser("fetch", help="Fetch candidates into database/manga/state/candidates.json")
@@ -142,8 +156,8 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
 
     p_s = msub.add_parser("submit", help="Smart TorBox submitter (account+cache first, 55/65m repeating waves + parallel Queue Supervisor)")
     p_s.add_argument("-o", "--output", default=None)
-    p_s.add_argument("--execute", dest="execute", action="store_true", default=True, help="Submit live to TorBox (default: live)")
-    p_s.add_argument("--dry-run", dest="execute", action="store_false", help="Preview eligible submissions without contacting TorBox")
+    p_s.add_argument("--execute", dest="execute", action="store_true", default=False, help="Submit live to TorBox and auto-tag newly added manga torrents")
+    p_s.add_argument("--dry-run", dest="execute", action="store_false", help="Preview eligible submissions without contacting TorBox (default)")
     p_s.add_argument("--repeat", action="store_true", help="Repeat waves automatically with cooldown until 0 left")
     p_s.add_argument("--mode", choices=("smart", "both", "cached-only", "queue-uncached"), default="smart")
     p_s.add_argument("--max-uncached", type=int, default=None, help="Uncached cap per wave (default from settings: 55)")
@@ -162,7 +176,34 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_s.add_argument("--no-drain-queue", dest="drain_queue", action="store_false", help="Exit once waves finish without draining remaining queue")
     p_s.add_argument("--no-recover-slow", dest="recover_slow", action="store_false", default=None, help="Skip Phase 3 Slow recovery after normal drain")
     p_s.add_argument("--all-account", action="store_true", help="Manage ALL TorBox account torrents (default: managed-only)")
+    p_s.add_argument("--from-discovery-plan", action="store_true", help="Submit directly from current discovery selected_plan.csv (English-verified only; separate resumable progress journal)")
     p_s.add_argument("--torbox-key-file", default=None)
+
+    p_tag = msub.add_parser(
+        "tag-sync",
+        help="Reconcile the TorBox 'manga' tag against an approved manga selection (dry-run by default)",
+    )
+    p_tag.add_argument(
+        "selection_file", nargs="?", default=None,
+        help="Approved manifest.csv or discovery selected_plan.csv (default: database/manga/manifest.csv)",
+    )
+    p_tag.add_argument("--tag", default="manga", help="TorBox tag to add (default: manga)")
+    p_tag.add_argument("--execute", action="store_true", help="Apply tag changes live; without this flag, only preview")
+    p_tag.add_argument("--remove-stale-manga-tag", action="store_true", help="Also remove only the 'manga' tag from account torrents not in the current selection (dry-run first)")
+    p_tag.add_argument("--report-dir", default=None, help="Directory for the CSV audit report (default: database/manga/tag_sync)")
+    p_tag.add_argument("--include-addons", dest="include_addons", action="store_true", default=None)
+    p_tag.add_argument("--no-addons", dest="include_addons", action="store_false")
+    p_tag.add_argument("--include-backups", dest="include_backups", action="store_true", default=None)
+    p_tag.add_argument("--allow-english-likely", action="store_true", help="For selected_plan.csv, also accept english_likely (default requires english_verified)")
+    p_tag.add_argument("--no-cache-check", dest="check_cache", action="store_false", default=True, help="Skip refreshing shared TorBox cache state in the catalogue")
+    p_tag.add_argument("--torbox-key-file", default=None)
+
+    p_cat = msub.add_parser("catalogue", help="Persistent manga discovery/acquisition catalogue (SQLite + JSON)")
+    catsub = p_cat.add_subparsers(dest="catalogue_action", required=True)
+    p_cat_sync = catsub.add_parser("sync", help="Import the latest discovery scan_state.json into manga_catalogue.sqlite3 and JSON")
+    p_cat_sync.add_argument("--media", choices=("manga",), default="manga")
+    p_cat_status = catsub.add_parser("status", help="Show counts and paths for the persistent manga catalogue")
+    p_cat_export = catsub.add_parser("export-json", help="Regenerate the readable JSON snapshot from SQLite")
 
     return ap
 
@@ -179,6 +220,78 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd is None or args.cmd == "dashboard":
         media = getattr(args, "media", "manga")
         return run_dashboard(paths, reg, active_media=media)
+
+    if args.cmd == "discover":
+        from modules.intelligence import DiscoveryEngine
+
+        if args.queries < 1 or args.queries > 10:
+            print("Error: --queries must be between 1 and 10.", file=sys.stderr)
+            return 2
+        if args.min_seeders < 0:
+            print("Error: --min-seeders must be >= 0.", file=sys.stderr)
+            return 2
+        if args.max_inspect < 0 or args.max_inspect > 25:
+            print("Error: --max-inspect must be between 0 and 25.", file=sys.stderr)
+            return 2
+        if args.timeout < 3 or args.timeout > 120:
+            print("Error: --timeout must be between 3 and 120 seconds.", file=sys.stderr)
+            return 2
+
+        if args.list_path:
+            list_path = paths.resolve_rel(args.list_path)
+        elif args.media == "anime":
+            list_path = paths.media_list_dir("anime") / "anime-clean.txt"
+        else:
+            list_path = paths.resolve_rel(cfg.default_manga_list) or (paths.media_list_dir("manga") / "manga-clean.txt")
+        if list_path is None or not list_path.is_file():
+            print(f"Error: discovery list not found: {list_path}", file=sys.stderr)
+            return 2
+
+        prowlarr_key = ""
+        if args.use_prowlarr:
+            try:
+                prowlarr_key = resolve_secret("PROWLARR_API_KEY", args.prowlarr_key_file or cfg.prowlarr_key_file, base_dir=paths.base_dir)
+            except FileNotFoundError:
+                print("[INFO] Prowlarr key not found; native tracker sources will still be searched.", flush=True)
+
+        print("Auto-Torrent Intelligence — read-only discovery", flush=True)
+        print(f"Media: {args.media} | List: {list_path}", flush=True)
+        print("Sources: Nyaa, Tokyo Toshokan, Sukebei" + (", nekoBT, AnimeTosho, SeaDex" if args.media == "anime" else "") + (", configured Prowlarr indexers" if prowlarr_key else ""), flush=True)
+        print("No downloads are submitted and no torrent content is downloaded by this command.", flush=True)
+        try:
+            engine = DiscoveryEngine(paths.base_dir, timeout=args.timeout)
+            if args.refresh:
+                print("[CACHE] Clearing cached HTTP responses only; verified torrent file trees remain cached.", flush=True)
+                engine.clear_response_cache()
+            out_dir = engine.scan(
+                list_path, args.media,
+                include_sukebei=args.include_sukebei,
+                use_prowlarr=args.use_prowlarr,
+                prowlarr_url=cfg.prowlarr_url,
+                prowlarr_key=prowlarr_key,
+                max_queries_per_entry=args.queries,
+                min_seeders=args.min_seeders,
+                max_inspect=args.max_inspect,
+                include_unknown_language=args.include_unknown_language,
+                resume=(args.resume and not args.refresh),
+            )
+        except Exception as exc:
+            print(f"[FATAL] Discovery did not complete: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
+        if args.media == "manga":
+            try:
+                from modules.catalogue import sync_from_discovery
+                cat_stats = sync_from_discovery(paths.base_dir, "manga")
+                print(f"\n[CATALOGUE] SQLite/JSON updated: {cat_stats}", flush=True)
+                print(f"[CATALOGUE] {paths.media_db_dir('manga') / 'manga_catalogue.sqlite3'}")
+                print(f"[CATALOGUE] {paths.media_db_dir('manga') / 'manga_catalogue.json'}")
+            except Exception as cat_exc:
+                print(f"[WARN CATALOGUE] Discovery finished, but catalogue sync failed: {type(cat_exc).__name__}: {cat_exc}", file=sys.stderr)
+        print("\nReview these outputs:")
+        for name in ("REPORT.md", "coverage.csv", "selected_plan.csv", "candidates.csv", "manifest.csv", "source_health.csv", "missing_units.csv"):
+            print(f"  {out_dir / name}")
+        print("\nNothing has been submitted to TorBox. Review and approve candidates separately.")
+        return 0
 
     if args.cmd == "status":
         st = reg.get(args.media).status(paths, cfg)
@@ -289,6 +402,35 @@ def main(argv: list[str] | None = None) -> int:
         plugin = reg.get("manga")
         db_dir = Path(args.output).expanduser().resolve() if getattr(args, "output", None) else paths.media_db_dir("manga")
 
+        if args.action == "catalogue":
+            from modules.catalogue import export_json, status_summary, sync_from_discovery
+            catalogue_db = db_dir / "manga_catalogue.sqlite3"
+            if args.catalogue_action == "sync":
+                try:
+                    stats = sync_from_discovery(paths.base_dir, "manga")
+                except Exception as exc:
+                    print(f"Catalogue sync failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                    return 2
+                print(json.dumps({
+                    "sync": stats,
+                    "sqlite": str(catalogue_db),
+                    "json": str(catalogue_db.with_suffix(".json")),
+                    "status": status_summary(catalogue_db),
+                }, ensure_ascii=False, indent=2))
+                return 0
+            if args.catalogue_action == "status":
+                print(json.dumps(status_summary(catalogue_db), ensure_ascii=False, indent=2))
+                if catalogue_db.exists():
+                    print(f"JSON snapshot: {catalogue_db.with_suffix('.json')}")
+                return 0
+            if args.catalogue_action == "export-json":
+                if not catalogue_db.exists():
+                    print(f"Catalogue not found: {catalogue_db}. Run `manga catalogue sync` first.", file=sys.stderr)
+                    return 2
+                target = export_json(catalogue_db)
+                print(f"JSON snapshot refreshed: {target}")
+                return 0
+
         if args.action in ("fetch", "run"):
             lp = paths.resolve_rel(args.manga_list or cfg.default_manga_list)
             assert lp is not None
@@ -338,6 +480,44 @@ def main(argv: list[str] | None = None) -> int:
                     print(" ", format_review_row(row))
             return 0
 
+        if args.action == "tag-sync":
+            from modules.tagging import run_manga_tag_sync
+
+            key_file = args.torbox_key_file or cfg.torbox_key_file
+            try:
+                tkey = resolve_secret("TORBOX_API_KEY", key_file, base_dir=paths.base_dir)
+            except FileNotFoundError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 2
+
+            current_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
+            default_selection = current_plan if current_plan.is_file() else (db_dir / "manifest.csv")
+            selection_file = (
+                paths.resolve_rel(args.selection_file)
+                if args.selection_file else default_selection
+            )
+            if selection_file is None:
+                print("Error: selection file path could not be resolved.", file=sys.stderr)
+                return 2
+            report_dir = paths.resolve_rel(args.report_dir) if args.report_dir else (db_dir / "tag_sync")
+            assert report_dir is not None
+            include_addons = cfg.include_addons if args.include_addons is None else args.include_addons
+            include_backups = cfg.include_backups if args.include_backups is None else args.include_backups
+            return run_manga_tag_sync(
+                selection_file=selection_file,
+                output_dir=report_dir,
+                torbox_key=tkey,
+                tag_name=args.tag,
+                execute=args.execute,
+                include_addons=include_addons,
+                include_backups=include_backups,
+                allow_english_likely=args.allow_english_likely,
+                remove_stale_tag=args.remove_stale_manga_tag,
+                catalogue_db_path=db_dir / "manga_catalogue.sqlite3",
+                base_dir=paths.base_dir,
+                check_shared_cache=args.check_cache,
+            )
+
         if args.action == "submit":
             key_file = args.torbox_key_file or cfg.torbox_key_file
             tkey = ""
@@ -354,6 +534,15 @@ def main(argv: list[str] | None = None) -> int:
                 scope="all" if args.all_account else cfg.queue_scope,
                 recover_slow_after_drain=args.recover_slow,
             )
+            manifest_override = None
+            progress_override = None
+            if args.from_discovery_plan:
+                try:
+                    from modules.torbox import materialize_discovery_submit_plan
+                    manifest_override, progress_override, _planned_count = materialize_discovery_submit_plan(db_dir)
+                except Exception as exc:
+                    print(f"[discovery-submit] Refusing to submit: {type(exc).__name__}: {exc}", file=sys.stderr)
+                    return 2
             return run_submit_waves(
                 db_dir,
                 lock_path=paths.media_lock_path("manga", "submit"),
@@ -377,6 +566,8 @@ def main(argv: list[str] | None = None) -> int:
                 queue_config=qcfg,
                 queue_lock_path=paths.queue_lock_path(),
                 trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
+                manifest_path_override=manifest_override,
+                progress_path_override=progress_override,
             )
 
     return 2

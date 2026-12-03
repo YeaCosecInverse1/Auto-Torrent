@@ -72,6 +72,7 @@ def discover_plugins(modules_dir: Path | None = None) -> PluginRegistry:
         "dashboard",
         "queue_supervisor",
         "trackers",
+        "intelligence",
     }
     target_dir = modules_dir or Path(__file__).resolve().parent
     for pyfile in sorted(target_dir.glob("*.py")):

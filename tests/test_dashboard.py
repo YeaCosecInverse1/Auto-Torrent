@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import io
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from modules.dashboard import run_dashboard
+from modules.paths import AutoTorrentPaths
+
+
+class _Plugin:
+    display_name = "Manga"
+
+    def status(self, paths, cfg):
+        return {
+            "fetched_series": 0,
+            "submitted_done": 0,
+            "review_waiting": 0,
+            "remaining_cached": 0,
+            "remaining_uncached": 0,
+            "estimated_waves": 0,
+            "torrent_cache_entries": 0,
+        }
+
+
+class _Registry:
+    def get(self, name):
+        return _Plugin()
+
+    def names(self):
+        return ["manga"]
+
+
+class DashboardTests(unittest.TestCase):
+    def test_dashboard_identifies_v221_and_exposes_new_workflows(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                run_dashboard(paths, _Registry(), input_fn=lambda _prompt: "0")
+            rendered = output.getvalue()
+            self.assertIn("Welcome to Auto-Torrent v2.2.1", rendered)
+            self.assertIn("10. Discovery Intelligence", rendered)
+            self.assertIn("11. Acquisition Catalogue", rendered)
+            self.assertIn("12. TorBox Manga Tag Sync", rendered)
+            self.assertIn("13. Submit Current Selection", rendered)
+            self.assertIn("Acquisition DB : not initialized", rendered)
+
+
+if __name__ == "__main__":
+    unittest.main()

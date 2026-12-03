@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import sys
 import threading
@@ -45,6 +46,42 @@ COMPLETED_PROGRESS_STATUSES = frozenset({
     "evicted_stalled",
     "slow_recovered",
 })
+
+
+def load_auto_tag_selection(
+    db_dir: Path,
+    *,
+    include_addons: bool = True,
+    include_backups: bool = False,
+) -> tuple[set[str] | None, Path]:
+    """Load discovery selected hashes as the live submitter's manga-tag gate.
+
+    None means no discovery plan exists, so the approved legacy manifest is
+    the compatibility fallback. An existing but empty plan returns an empty
+    set; a malformed plan raises so the caller can fail closed.
+    """
+    plan_path = db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
+    if not plan_path.is_file():
+        return None, plan_path
+
+    with plan_path.open("r", newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        fields = set(reader.fieldnames or [])
+        if "info_hash" not in fields:
+            raise ValueError(f"Current discovery plan has no info_hash column: {plan_path}")
+        selected: set[str] = set()
+        for row in reader:
+            if (row.get("language") or "unknown").strip().casefold() != "english_verified":
+                continue
+            role = (row.get("role") or "primary").strip()
+            if role in ("addon_range", "addon_single") and not include_addons:
+                continue
+            if role == "backup_high_seeders" and not include_backups:
+                continue
+            info_hash = normalize_info_hash(row.get("info_hash", ""))
+            if info_hash:
+                selected.add(info_hash)
+    return selected, plan_path
 
 
 def encode_multipart_form(fields: list[tuple[str, str]]) -> tuple[bytes, str]:
@@ -252,7 +289,6 @@ class TorBoxClient:
         include_files: bool = False,
         limit: int = 1000,
     ) -> list[dict[str, Any]]:
-        del include_files
         page_size = max(1, min(1000, int(limit)))
         offset = 0
         items: list[dict[str, Any]] = []
@@ -262,6 +298,8 @@ class TorBoxClient:
                 params.append(("active", "true"))
             if bypass_cache:
                 params.append(("bypass_cache", "true"))
+            if not include_files:
+                params.append(("files", "false"))
             url = f"{self.base_url}/torrents/mylist?{urllib.parse.urlencode(params)}"
             req = urllib.request.Request(url, headers=self._auth_headers())
             status, body, resp_headers = http_request_with_retry(req, timeout=self.timeout)
@@ -288,6 +326,145 @@ class TorBoxClient:
             if h:
                 out.add(str(h).lower())
         return out
+
+    def get_torrent_by_id(self, torrent_id: int, *, bypass_cache: bool = True) -> dict[str, Any]:
+        """Fetch one owned torrent item, including editable metadata needed for a safe PUT."""
+        params = {"id": str(int(torrent_id))}
+        if bypass_cache:
+            params["bypass_cache"] = "true"
+        url = f"{self.base_url}/torrents/mylist?{urllib.parse.urlencode(params)}"
+        req = urllib.request.Request(url, headers=self._auth_headers())
+        status, raw, resp_headers = http_request_with_retry(req, timeout=self.timeout)
+        if status == 429:
+            raise TorBoxRateLimitError("TorBox get torrent HTTP 429", retry_after=parse_retry_after(resp_headers))
+        if status in (401, 403):
+            raise TorBoxAuthError(f"TorBox get torrent HTTP {status}")
+        if status != 200:
+            raise RuntimeError(f"TorBox get torrent HTTP {status}")
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
+        item = payload.get("data")
+        if not payload.get("success") or not isinstance(item, dict):
+            raise RuntimeError(f"TorBox did not return torrent {torrent_id}: {payload.get('detail', '')}")
+        return item
+
+    def set_torrent_tags(self, item: dict[str, Any], tags: list[str] | tuple[str, ...]) -> dict[str, Any]:
+        """Set a torrent's complete tag array while preserving all other editable metadata."""
+        torrent_id = item.get("id") or item.get("torrent_id")
+        if not isinstance(torrent_id, int) or torrent_id <= 0:
+            raise ValueError("Torrent item has no valid owned torrent ID")
+
+        normalized_tags: list[str] = []
+        seen: set[str] = set()
+        for raw_tag in tags:
+            tag = str(raw_tag).strip()
+            if not tag:
+                continue
+            if len(tag) >= 200:
+                raise ValueError(f"Tag is too long for TorBox: {tag[:40]!r}")
+            key = tag.casefold()
+            if key not in seen:
+                normalized_tags.append(tag)
+                seen.add(key)
+
+        current_tags = item.get("tags")
+        if current_tags is None:
+            current_tags = []
+        if not isinstance(current_tags, list) or any(not isinstance(x, str) for x in current_tags):
+            raise ValueError(f"Torrent {torrent_id} has an unreadable tags field; refusing to overwrite it")
+        if normalized_tags == current_tags:
+            return {"changed": False, "torrent_id": torrent_id, "tags": current_tags, "detail": "Tags already match"}
+
+        # TorBox documents PUT /torrents/edittorrent as replacing the editable
+        # item. Include current metadata so name, alternate hashes and Airlock
+        # state survive a tag-only change.
+        required_fields = ("name", "alternative_hashes", "airlocked")
+        missing = [field for field in required_fields if field not in item]
+        if missing:
+            raise ValueError(
+                f"Torrent {torrent_id} is missing editable fields {missing}; refusing a partial metadata update"
+            )
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"Torrent {torrent_id} has no valid name; refusing to edit")
+        alt_hashes = item.get("alternative_hashes")
+        if alt_hashes is None:
+            alt_hashes = []
+        if not isinstance(alt_hashes, list):
+            raise ValueError(f"Torrent {torrent_id} has unreadable alternative_hashes; refusing to edit")
+
+        body_obj = {
+            "torrent_id": int(torrent_id),
+            "name": name,
+            "tags": normalized_tags,
+            "alternative_hashes": alt_hashes,
+            "airlocked": item.get("airlocked"),
+        }
+        body = json.dumps(body_obj).encode("utf-8")
+        headers = {**self._auth_headers(), "Content-Type": "application/json"}
+        req = urllib.request.Request(
+            f"{self.base_url}/torrents/edittorrent", data=body, headers=headers, method="PUT"
+        )
+        status, raw, resp_headers = http_request_with_retry(req, timeout=self.timeout, retry_on_5xx=False)
+        if status == 429:
+            raise TorBoxRateLimitError("TorBox edit torrent HTTP 429", retry_after=parse_retry_after(resp_headers))
+        if status in (401, 403):
+            raise TorBoxAuthError(f"TorBox edit torrent HTTP {status}")
+        try:
+            payload = json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
+        except json.JSONDecodeError:
+            payload = {"success": False, "detail": raw[:200].decode("utf-8", errors="replace")}
+        if status != 200 or not payload.get("success"):
+            raise RuntimeError(
+                f"TorBox edit torrent {torrent_id} failed (HTTP {status}, "
+                f"{payload.get('error') or 'unknown'}): {payload.get('detail') or ''}"
+            )
+        return {"changed": True, "torrent_id": torrent_id, "tags": normalized_tags, "detail": payload.get("detail", "")}
+
+    def add_tags_to_torrent_item(
+        self, item: dict[str, Any], tags_to_add: list[str] | tuple[str, ...]
+    ) -> dict[str, Any]:
+        current = item.get("tags") or []
+        if not isinstance(current, list):
+            raise ValueError(f"Torrent {item.get('id', '?')} has an unreadable tags field")
+        merged = list(current)
+        present = {str(x).casefold() for x in current}
+        for raw in tags_to_add:
+            tag = str(raw).strip()
+            if tag and tag.casefold() not in present:
+                merged.append(tag)
+                present.add(tag.casefold())
+        return self.set_torrent_tags(item, merged)
+
+    def remove_tags_from_torrent_item(
+        self, item: dict[str, Any], tags_to_remove: list[str] | tuple[str, ...]
+    ) -> dict[str, Any]:
+        current = item.get("tags") or []
+        if not isinstance(current, list) or any(not isinstance(x, str) for x in current):
+            raise ValueError(f"Torrent {item.get('id', '?')} has an unreadable tags field")
+        remove = {str(x).strip().casefold() for x in tags_to_remove if str(x).strip()}
+        remaining = [tag for tag in current if tag.casefold() not in remove]
+        return self.set_torrent_tags(item, remaining)
+
+    def ensure_torrent_tag(self, torrent_id: int, tag: str) -> dict[str, Any]:
+        """Fetch the user's item, safely add a tag, and leave global cache untouched.
+
+        A just-created torrent can take a moment to appear in mylist. Retry only
+        the not-yet-visible condition; authentication, rate-limit and edit errors
+        are surfaced to the caller for the normal pending-tag audit.
+        """
+        last_error: Exception | None = None
+        for attempt in range(4):
+            try:
+                item = self.get_torrent_by_id(torrent_id, bypass_cache=True)
+                return self.add_tags_to_torrent_item(item, [tag])
+            except RuntimeError as exc:
+                message = str(exc).casefold()
+                if "http 404" not in message and "did not return torrent" not in message:
+                    raise
+                last_error = exc
+                if attempt < 3:
+                    time.sleep(0.75 * (attempt + 1))
+        raise RuntimeError(f"New torrent {torrent_id} is not visible in TorBox mylist after retries: {last_error}")
 
     def get_queued(
         self,
@@ -551,6 +728,90 @@ def load_eligible_rows(
     return eligible, prog
 
 
+def materialize_discovery_submit_plan(db_dir: Path) -> tuple[Path, Path, int]:
+    """Create a versioned, English-verified submission manifest from selected_plan.csv.
+
+    The selected plan is never modified. Each plan checksum gets its own manifest
+    and progress file so rerunning a changed selection cannot reuse stale progress.
+    """
+    plan_path = db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
+    if not plan_path.is_file():
+        raise FileNotFoundError(f"Discovery selected_plan.csv not found: {plan_path}; run `discover manga` first")
+    plan_bytes = plan_path.read_bytes()
+    plan_hash = hashlib.sha256(plan_bytes).hexdigest()[:16]
+    with plan_path.open("r", newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        fields = set(reader.fieldnames or [])
+        if not {"media_title", "info_hash", "magnet", "language"}.issubset(fields):
+            raise ValueError(f"Malformed discovery selected plan; required columns are missing: {plan_path}")
+        source_rows = list(reader)
+
+    manifest_rows: list[dict[str, str]] = []
+    seen: set[str] = set()
+    rejected = 0
+    for row in source_rows:
+        if (row.get("language") or "unknown").strip().casefold() != "english_verified":
+            rejected += 1
+            continue
+        h = normalize_info_hash(row.get("info_hash", ""))
+        if not h or h in seen:
+            rejected += 1
+            continue
+        seen.add(h)
+        magnet = (row.get("magnet") or "").strip() or f"magnet:?xt=urn:btih:{h}"
+        if not magnet.lower().startswith("magnet:?"):
+            rejected += 1
+            continue
+        manifest_rows.append({
+            "manga": (row.get("media_title") or "Unknown series").strip(),
+            "bucket": "intelligence-selected",
+            "role": "primary",
+            "approved": "yes",
+            "verified": "true",
+            "review_reason": "English-verified release selected by current coverage/quality planner",
+            "coverage_type": "",
+            "coverage_summary": (row.get("coverage_units") or "").strip(),
+            "coverage_note": (row.get("notes") or "").strip(),
+            "title": (row.get("title") or "").strip(),
+            "size": "",
+            "size_bytes": "",
+            "seeders": (row.get("seeders") or "").strip(),
+            "cached": "True" if "cached" in (row.get("availability") or "").casefold() else "",
+            "editions": (row.get("quality_tags") or "").strip(),
+            "info_hash": h,
+            "magnet": magnet,
+            "nyaa_url": (row.get("page_url") or "").strip(),
+            "language": "english_verified",
+            "source": (row.get("source") or "").strip(),
+        })
+    if not manifest_rows:
+        raise ValueError(
+            f"No English-verified, valid-hash releases in {plan_path}. "
+            "Nothing will be submitted. Check the discovery language and selected-plan output."
+        )
+
+    out_dir = db_dir / "discovery_submit"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = out_dir / f"manifest-{plan_hash}.csv"
+    progress_path = out_dir / f"progress-{plan_hash}.json"
+    fieldnames = ["manga", "bucket", "role", "approved", "verified", "review_reason",
+                  "coverage_type", "coverage_summary", "coverage_note", "title", "size",
+                  "size_bytes", "seeders", "cached", "editions", "info_hash", "magnet",
+                  "nyaa_url", "language", "source"]
+    tmp = manifest_path.with_suffix(".csv.tmp")
+    with tmp.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(manifest_rows)
+    tmp.replace(manifest_path)
+    print(f"[discovery-submit] Source plan: {plan_path}")
+    print(f"[discovery-submit] Plan fingerprint: {plan_hash}")
+    print(f"[discovery-submit] English-verified releases: {len(manifest_rows):,} | excluded/invalid: {rejected:,}")
+    print(f"[discovery-submit] Versioned manifest: {manifest_path}")
+    print(f"[discovery-submit] Separate resume journal: {progress_path}")
+    return manifest_path, progress_path, len(manifest_rows)
+
+
 def run_submit_waves(
     db_dir: Path,
     *,
@@ -577,9 +838,11 @@ def run_submit_waves(
     trackers_path: Path | None = None,
     sleep_fn=time.sleep,
     client: TorBoxClient | None = None,
+    manifest_path_override: Path | None = None,
+    progress_path_override: Path | None = None,
 ) -> int:
-    manifest_path = db_dir / "manifest.csv"
-    prog_path = db_dir / "progress.json"
+    manifest_path = manifest_path_override or (db_dir / "manifest.csv")
+    prog_path = progress_path_override or (db_dir / "progress.json")
     if not manifest_path.is_file():
         print(f"Error: manifest.csv not found in {db_dir} (run `export` first)", file=sys.stderr)
         return 2
@@ -587,6 +850,27 @@ def run_submit_waves(
     eligible, _prog = load_eligible_rows(
         manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
     )
+
+    # The current intelligence selection controls the keep-tag. The legacy
+    # approved manifest still controls submissions, but cannot broaden the
+    # manga label when a current discovery plan exists.
+    try:
+        auto_tag_hashes, auto_tag_plan_path = load_auto_tag_selection(
+            db_dir, include_addons=include_addons, include_backups=include_backups
+        )
+        if auto_tag_hashes is None:
+            print("[tag-policy] No discovery selected_plan.csv found; compatibility mode will tag approved-manifest submissions.")
+        else:
+            print(f"[tag-policy] Current plan: {auto_tag_plan_path} | eligible English-verified hashes: {len(auto_tag_hashes):,}")
+            if not auto_tag_hashes:
+                print("[WARN tag-policy] Current plan has zero eligible hashes; automatic manga tagging is disabled (fail-closed).")
+    except Exception as tag_plan_exc:
+        auto_tag_hashes = set()
+        auto_tag_plan_path = db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
+        print(f"[ERROR tag-policy] Could not read {auto_tag_plan_path}: {type(tag_plan_exc).__name__}: {tag_plan_exc}. Automatic tagging is disabled (fail-closed).", file=sys.stderr)
+
+    def is_auto_tag_selected(info_hash: str) -> bool:
+        return auto_tag_hashes is None or normalize_info_hash(info_hash) in auto_tag_hashes
 
     if not execute:
         cached_est = sum(1 for r in eligible if (r.get("cached") or "").strip() == "True")
@@ -604,7 +888,7 @@ def run_submit_waves(
                 f"  [would-submit] {label} ({r.get('bucket', '')}:{r.get('role', 'primary')}) "
                 f"| {r.get('size', '')} | S:{r.get('seeders', '')} | cached={r.get('cached') or '?'} | {r.get('title', '')}"
             )
-        print("Re-run without --dry-run (and with --repeat for multi-wave 65m cooldowns) to submit to TorBox.")
+        print("Re-run with --execute (and optionally --repeat for multi-wave cooldowns) to submit to TorBox.")
         return 0
 
     if client is None:
@@ -717,7 +1001,10 @@ def run_submit_waves(
 
             prog["submission_enabled"] = True
 
-            def record_progress(row: dict[str, str], status: str, mode_used: str, res: dict[str, Any] | None = None) -> None:
+            def record_progress(
+                row: dict[str, str], status: str, mode_used: str,
+                res: dict[str, Any] | None = None, *, tag_status: str = "not_applicable"
+            ) -> None:
                 entry = {
                     "info_hash": row["info_hash"].lower(),
                     "manga": row.get("manga", ""),
@@ -728,6 +1015,8 @@ def run_submit_waves(
                     "status": status,
                     "torrent_id": (res or {}).get("torrent_id"),
                     "error": (res or {}).get("error", ""),
+                    "torbox_tag": "manga",
+                    "tag_status": tag_status,
                     "epoch": int(time.time()),
                 }
                 if runtime is not None:
@@ -740,18 +1029,66 @@ def run_submit_waves(
                     prog.setdefault("submitted", []).append(entry)
                     atomic_write_text(prog_path, json.dumps(prog, indent=2) + "\n")
 
+                # Keep the durable acquisition catalogue in step with TorBox actions.
+                # Catalogue failures are warnings only; they must not abort a valid transfer.
+                try:
+                    from .catalogue import record_submission
+                    cached_raw = str(row.get("cached") or "").strip().casefold()
+                    cached_state = "cached" if cached_raw in ("true", "1", "yes", "cached") else (
+                        "uncached" if cached_raw in ("false", "0", "no", "uncached") else None
+                    )
+                    if cached_state is None and mode_used == "cached-only":
+                        cached_state = "cached"
+                    elif cached_state is None and mode_used == "queue-uncached":
+                        cached_state = "uncached"
+                    record_submission(
+                        db_dir / "manga_catalogue.sqlite3", row, status=status, mode=mode_used,
+                        torrent_id=(res or {}).get("torrent_id"), tag_status=tag_status,
+                        cached_state=cached_state,
+                        download_state=str((res or {}).get("download_state") or ""),
+                        error=str((res or {}).get("error") or ""),
+                        selected_by_plan=is_auto_tag_selected(row.get("info_hash", "")),
+                        torbox_tags=(res or {}).get("torbox_tags"),
+                    )
+                except Exception as catalogue_exc:
+                    logger.log(f"  [WARN catalogue] Could not journal {row.get('title') or row.get('info_hash')}: {type(catalogue_exc).__name__}: {catalogue_exc}")
+
+            def apply_manga_tag(torrent_id: Any, label: str, info_hash: str, res: dict[str, Any] | None = None) -> str:
+                if not is_auto_tag_selected(info_hash):
+                    logger.log(f"  [tag-skipped-not-selected] {label}: hash is not in the current English-verified discovery plan; leaving it untagged.")
+                    return "not_in_current_selection"
+                if not torrent_id:
+                    logger.log(f"  [tag-pending] {label}: TorBox did not return a torrent_id; run manga tag-sync later.")
+                    return "pending_no_torrent_id"
+                try:
+                    tag_result = client.ensure_torrent_tag(int(torrent_id), "manga")
+                    if isinstance(res, dict) and isinstance(tag_result.get("tags"), list):
+                        res["torbox_tags"] = tag_result["tags"]
+                    state = "already_tagged" if not tag_result.get("changed") else "tagged"
+                    logger.log(f"  [tag-{state}] {label} -> TorBox tag 'manga'")
+                    return state
+                except Exception as tag_exc:
+                    logger.log(f"  [WARN tag-pending] {label}: {type(tag_exc).__name__}: {tag_exc}; run manga tag-sync later.")
+                    return "pending_error"
+
             logger.log(
                 f"\n=== Wave #{wave} | eligible={len(eligible)} | mode={mode} | "
                 f"max_uncached={max_uncached} | cooldown={cooldown_minutes}m ==="
             )
 
             account_hashes: set[str] = set()
+            account_items_by_hash: dict[str, dict[str, Any]] = {}
             if check_mylist:
                 try:
-                    account_hashes = client.get_mylist_hashes()
-                    logger.log(f"  [mylist] Loaded {len(account_hashes)} hashes currently in TorBox account.")
+                    account_items = client.get_mylist(active=False, bypass_cache=True, include_files=False)
+                    for account_item in account_items:
+                        account_hash = str(account_item.get("hash") or "").lower()
+                        if account_hash:
+                            account_hashes.add(account_hash)
+                            account_items_by_hash[account_hash] = account_item
+                    logger.log(f"  [mylist] Loaded {len(account_hashes)} torrent hashes (including cached/completed items) from TorBox account.")
                 except Exception as exc:
-                    logger.log(f"  [warn] TorBox mylist refresh failed ({type(exc).__name__}: {exc}); continuing carefully.")
+                    logger.log(f"  [warn] TorBox mylist refresh failed ({type(exc).__name__}: {exc}); continuing carefully; existing-item auto-tagging unavailable this wave.")
 
             wave_cached = 0
             wave_uncached = 0
@@ -769,7 +1106,26 @@ def run_submit_waves(
                     h = r["info_hash"].lower()
                     label = r.get("manga") or r.get("title") or h[:10]
                     if h in account_hashes:
-                        record_progress(r, "already_in_account", "mylist")
+                        account_item = account_items_by_hash.get(h)
+                        tag_status = "pending_item_not_in_snapshot"
+                        if not is_auto_tag_selected(h):
+                            tag_status = "not_in_current_selection"
+                            logger.log(f"  [tag-skipped-not-selected] existing account item: {label}")
+                        elif account_item and account_item.get("id"):
+                            try:
+                                tag_result = client.add_tags_to_torrent_item(account_item, ["manga"])
+                                if isinstance(tag_result.get("tags"), list):
+                                    account_item["tags"] = tag_result["tags"]
+                                tag_status = "already_tagged" if not tag_result.get("changed") else "tagged"
+                                logger.log(f"  [tag-{tag_status}] existing account item: {label}")
+                            except Exception as tag_exc:
+                                tag_status = "pending_error"
+                                logger.log(f"  [WARN tag-pending] existing item {label}: {type(tag_exc).__name__}: {tag_exc}")
+                        record_progress(r, "already_in_account", "mylist", {
+                            "torrent_id": (account_item or {}).get("id"),
+                            "download_state": (account_item or {}).get("download_state", ""),
+                            "torbox_tags": (account_item or {}).get("tags", []),
+                        }, tag_status=tag_status)
                         wave_in_account += 1
                         logger.log(f"  [skip-in-account] {label} ({r.get('bucket', '')})")
                         continue
@@ -779,7 +1135,8 @@ def run_submit_waves(
                     if outcome == "submitted":
                         wave_cached += 1
                         account_hashes.add(h)
-                        record_progress(r, "submitted", "cached-only", res)
+                        tag_status = apply_manga_tag(res.get("torrent_id"), label, h, res)
+                        record_progress(r, "submitted", "cached-only", res, tag_status=tag_status)
                         logger.log(f"  [cached-added] {label} ({r.get('bucket', '')}) -> id={res['torrent_id']}")
                     elif outcome == "not_cached":
                         if mode != "cached-only":
@@ -810,7 +1167,26 @@ def run_submit_waves(
                 for r in eligible:
                     h = r["info_hash"].lower()
                     if h in account_hashes:
-                        record_progress(r, "already_in_account", "mylist")
+                        account_item = account_items_by_hash.get(h)
+                        tag_status = "pending_item_not_in_snapshot"
+                        if not is_auto_tag_selected(h):
+                            tag_status = "not_in_current_selection"
+                            logger.log(f"  [tag-skipped-not-selected] existing account item: {r.get('manga') or r.get('title') or h[:10]}")
+                        elif account_item and account_item.get("id"):
+                            try:
+                                tag_result = client.add_tags_to_torrent_item(account_item, ["manga"])
+                                if isinstance(tag_result.get("tags"), list):
+                                    account_item["tags"] = tag_result["tags"]
+                                tag_status = "already_tagged" if not tag_result.get("changed") else "tagged"
+                                logger.log(f"  [tag-{tag_status}] existing account item: {r.get('manga') or r.get('title') or h[:10]}")
+                            except Exception as tag_exc:
+                                tag_status = "pending_error"
+                                logger.log(f"  [WARN tag-pending] existing item: {type(tag_exc).__name__}: {tag_exc}")
+                        record_progress(r, "already_in_account", "mylist", {
+                            "torrent_id": (account_item or {}).get("id"),
+                            "download_state": (account_item or {}).get("download_state", ""),
+                            "torbox_tags": (account_item or {}).get("tags", []),
+                        }, tag_status=tag_status)
                         wave_in_account += 1
                     else:
                         uncached_queue.append(r)
@@ -829,7 +1205,25 @@ def run_submit_waves(
                     h = r["info_hash"].lower()
                     label = r.get("manga") or r.get("title") or h[:10]
                     if h in account_hashes:
-                        record_progress(r, "already_in_account", "mylist")
+                        account_item = account_items_by_hash.get(h)
+                        label = r.get("manga") or r.get("title") or h[:10]
+                        tag_status = "pending_item_not_in_snapshot"
+                        if not is_auto_tag_selected(h):
+                            tag_status = "not_in_current_selection"
+                        elif account_item and account_item.get("id"):
+                            try:
+                                tag_result = client.add_tags_to_torrent_item(account_item, ["manga"])
+                                if isinstance(tag_result.get("tags"), list):
+                                    account_item["tags"] = tag_result["tags"]
+                                tag_status = "already_tagged" if not tag_result.get("changed") else "tagged"
+                            except Exception as tag_exc:
+                                tag_status = "pending_error"
+                                logger.log(f"  [WARN tag-pending] existing item {label}: {type(tag_exc).__name__}: {tag_exc}")
+                        record_progress(r, "already_in_account", "mylist", {
+                            "torrent_id": (account_item or {}).get("id"),
+                            "download_state": (account_item or {}).get("download_state", ""),
+                            "torbox_tags": (account_item or {}).get("tags", []),
+                        }, tag_status=tag_status)
                         wave_in_account += 1
                         continue
 
@@ -844,7 +1238,8 @@ def run_submit_waves(
                     if outcome == "submitted":
                         wave_uncached += 1
                         account_hashes.add(h)
-                        record_progress(r, "submitted", "queue-uncached", res)
+                        tag_status = apply_manga_tag(res.get("torrent_id"), label, h, res)
+                        record_progress(r, "submitted", "queue-uncached", res, tag_status=tag_status)
                         logger.log(f"  [queued] {label} ({r.get('bucket', '')}) -> id={res['torrent_id']} ({wave_uncached}/{max_uncached})")
                     elif outcome in ("rate_limited", "active_limit"):
                         hit_transient_limit = True
@@ -972,6 +1367,15 @@ def run_submit_waves(
         if runtime is not None and worker_thread is not None and worker_thread.is_alive():
             runtime.request_stop()
             worker_thread.join(timeout=5.0)
+        # SQLite is committed after every torrent; refresh human-readable snapshots once.
+        catalogue_db = db_dir / "manga_catalogue.sqlite3"
+        if catalogue_db.is_file():
+            try:
+                from .catalogue import export_json
+                export_json(catalogue_db)
+                logger.log(f"[catalogue] Refreshed JSON/Markdown snapshots: {catalogue_db.with_suffix('.json')} and {catalogue_db.with_suffix('.md')}")
+            except Exception as catalogue_exc:
+                logger.log(f"[WARN catalogue] Snapshot export failed (SQLite data is still saved): {type(catalogue_exc).__name__}: {catalogue_exc}")
         if queue_lock is not None:
             queue_lock.release()
         lock.release()

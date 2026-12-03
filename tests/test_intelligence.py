@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from modules.intelligence import (
+    DiscoveryEngine,
+    Release,
+    ResponseCache,
+    coverage_from_text,
+    score_release,
+    select_coverage_plan,
+)
+
+
+class CoverageParsingTests(unittest.TestCase):
+    def test_anime_episode_ranges_and_seasons(self):
+        units, kind, basis = coverage_from_text(["[Group] Example S01E01-E03 [1080p]"], "anime")
+        self.assertEqual(units, ["ep:1", "ep:2", "ep:3"])
+        self.assertEqual(kind, "episode")
+        self.assertEqual(basis, "title")
+
+        units, _, _ = coverage_from_text(["[Group] Example S02E01-03"], "anime")
+        self.assertEqual(units, ["s2:e1", "s2:e2", "s2:e3"])
+
+    def test_anime_episode_without_season(self):
+        units, _, _ = coverage_from_text(["Example EP001-004"], "anime")
+        self.assertEqual(units, ["ep:1", "ep:2", "ep:3", "ep:4"])
+
+    def test_manga_volume_and_chapter_ranges(self):
+        units, kind, _ = coverage_from_text(["Example Vol. 1-3 Ch. 001-004"], "manga")
+        self.assertEqual(set(units), {"vol:1", "vol:2", "vol:3", "ch:1", "ch:2", "ch:3", "ch:4"})
+        self.assertEqual(kind, "mixed")
+
+
+class SelectionTests(unittest.TestCase):
+    def test_title_only_100_percent_is_not_strong_complete(self):
+        release = Release(
+            title="Example E01-E03 [English] 1080p WEB-DL",
+            info_hash="a" * 40, source="nyaa", seeders=12,
+            language="english_likely", coverage_units=["ep:1", "ep:2", "ep:3"],
+            coverage_kind="episode", coverage_basis="title",
+        )
+        selected, coverage = select_coverage_plan(release_list := [release], {"ep:1", "ep:2", "ep:3"})
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(coverage["percent"], 100.0)
+        self.assertEqual(coverage["strong_covered_count"], 0)
+        self.assertEqual(coverage["completion_status"], "title-claimed-complete-needs-file-list-check")
+
+    def test_file_list_evidence_can_be_strong_complete(self):
+        release = Release(
+            title="Example E01-E03 [English] Blu-ray",
+            info_hash="b" * 40, source="nekobt", seeders=8,
+            language="english_verified", coverage_units=["ep:1", "ep:2", "ep:3"],
+            coverage_kind="episode", coverage_basis="file_list+structured_metadata",
+        )
+        selected, coverage = select_coverage_plan([release], {"ep:1", "ep:2", "ep:3"})
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(coverage["strong_covered_count"], 3)
+        self.assertEqual(coverage["completion_status"], "catalogue-complete-strong-evidence")
+
+    def test_unknown_denominator_never_becomes_100_percent(self):
+        release = Release(
+            title="Unknown title E01-E03 [English]",
+            info_hash="c" * 40, source="nyaa", seeders=9,
+            language="english_likely", coverage_units=["ep:1", "ep:2", "ep:3"],
+            coverage_kind="episode", coverage_basis="title",
+        )
+        _, coverage = select_coverage_plan([release], set())
+        self.assertIsNone(coverage["percent"])
+        self.assertEqual(coverage["percent_label"], "unknown / observed-only")
+        self.assertEqual(coverage["expected_count"], 0)
+        self.assertEqual(coverage["completion_status"], "unknown")
+
+    def test_seadex_only_hash_is_not_an_acquisition_candidate(self):
+        release = Release(
+            title="SeaDex best reference", info_hash="d" * 40,
+            source="seadex", curated_tier="seadex_best", language="unknown",
+            seeders=None, coverage_basis="none",
+        )
+        selected, _ = select_coverage_plan([release], {"ep:1"}, include_unknown_language=True)
+        self.assertEqual(selected, [])
+
+    def test_english_and_quality_signals_rank(self):
+        verified = Release(
+            title="Blu-ray 1080p", info_hash="e" * 40, source="nekobt",
+            seeders=10, language="english_verified", quality_tags=["Blu-ray", "1080p", "OTL", "Softsub"],
+        )
+        mtl = Release(
+            title="1080p WEB-DL", info_hash="f" * 40, source="nyaa",
+            seeders=10, language="english_likely", quality_tags=["1080p", "MTL", "Hard-sub"],
+        )
+        self.assertGreater(score_release(verified), score_release(mtl))
+
+
+class CacheTests(unittest.TestCase):
+    def test_response_cache_round_trip_and_expiry(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = ResponseCache(Path(td) / "responses.sqlite3", ttl=30)
+            cache.put("key", {"result": [1, 2, 3]})
+            self.assertEqual(cache.get("key"), {"result": [1, 2, 3]})
+
+
+class DiscoveryWorkflowTests(unittest.TestCase):
+    def test_scan_writes_reviewable_plan_without_network_or_submission(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media_list = root / "anime.txt"
+            media_list.write_text("Example Show\n", encoding="utf-8")
+            engine = DiscoveryEngine(root)
+            release = Release(
+                title="[Group] Example Show E01-E03 [English] 1080p Blu-ray",
+                info_hash="1" * 40, source="nyaa",
+                magnet="magnet:?xt=urn:btih:" + "1" * 40,
+                seeders=14, leechers=2, language="english_likely",
+                quality_tags=["1080p", "Blu-ray"],
+            )
+
+            def fake_search(source, query, media, report):
+                if source is engine.nyaa:
+                    report[source.name] = {"status": "ok", "results": 1, "queries": 1, "cache_hits": 0}
+                    return [release]
+                report[source.name] = {"status": "ok", "results": 0, "queries": 1, "cache_hits": 0}
+                return []
+
+            with patch.object(engine, "_resolve_metadata", return_value={
+                "matched": True, "similarity": 1.0, "id": 123,
+                "title_english": "Example Show", "status": "FINISHED", "episodes": 3,
+            }), patch.object(engine, "_search_one", side_effect=fake_search), \
+                 patch.object(engine.seadex, "by_anilist_id", return_value=([], "ok", False)), \
+                 patch.object(engine, "_inspect_release_files", return_value=False):
+                out = engine.scan(
+                    media_list, "anime", include_sukebei=False,
+                    use_prowlarr=False, max_queries_per_entry=1,
+                    min_seeders=2, max_inspect=0,
+                )
+
+            self.assertTrue((out / "REPORT.md").is_file())
+            self.assertTrue((out / "selected_plan.csv").is_file())
+            self.assertTrue((out / "coverage.csv").is_file())
+            with (out / "coverage.csv").open(encoding="utf-8", newline="") as f:
+                row = next(csv.DictReader(f))
+            self.assertEqual(row["percent"], "100.0")
+            self.assertEqual(row["completion_status"], "title-claimed-complete-needs-file-list-check")
+            with (out / "manifest.csv").open(encoding="utf-8", newline="") as f:
+                manifest = list(csv.DictReader(f))
+            self.assertEqual(len(manifest), 1)
+            self.assertEqual(manifest[0]["approved"], "review")
+            self.assertEqual(manifest[0]["verified"], "false")
+            report = (out / "REPORT.md").read_text(encoding="utf-8")
+            self.assertIn("title-only claims", report)
+            self.assertIn("Nothing is submitted automatically", report)
+
+    def test_completed_titles_resume_without_requerying_sources(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media_list = root / "anime.txt"
+            media_list.write_text("Resume Example\n", encoding="utf-8")
+            engine = DiscoveryEngine(root)
+
+            with patch.object(engine, "_resolve_metadata", return_value={"matched": False, "similarity": 0.0}), \
+                 patch.object(engine, "_search_one", return_value=[]):
+                out = engine.scan(
+                    media_list, "anime", include_sukebei=False,
+                    use_prowlarr=False, max_queries_per_entry=1,
+                    min_seeders=2, max_inspect=0,
+                )
+
+            progress_path = out / "scan_progress.json"
+            self.assertTrue(progress_path.is_file())
+            first_progress = __import__("json").loads(progress_path.read_text(encoding="utf-8"))
+            self.assertEqual(first_progress["status"], "completed")
+            self.assertEqual(first_progress["completed_titles"], 1)
+
+            resumed_engine = DiscoveryEngine(root)
+            with patch.object(resumed_engine, "_search_one", side_effect=AssertionError("resume unexpectedly searched a source")) as search:
+                resumed_out = resumed_engine.scan(
+                    media_list, "anime", include_sukebei=False,
+                    use_prowlarr=False, max_queries_per_entry=1,
+                    min_seeders=2, max_inspect=0, resume=True,
+                )
+            search.assert_not_called()
+            self.assertEqual(resumed_out, out)
+            final_progress = __import__("json").loads(progress_path.read_text(encoding="utf-8"))
+            self.assertEqual(final_progress["status"], "completed")
+            self.assertEqual(final_progress["completed_titles"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

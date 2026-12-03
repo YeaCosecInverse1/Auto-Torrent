@@ -1,0 +1,747 @@
+"""Persistent manga acquisition catalogue (SQLite source of truth + JSON export).
+
+The catalogue keeps one series record with many edition/release rows. Info-hash is
+used as the stable release identity. TorBox account/cache state and future GD-2-GD
+rename/path fields are kept separate so later stages can enrich without overwriting
+source discovery evidence.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import time
+import unicodedata
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterable
+
+from .core import normalize_info_hash, extract_hash_from_magnet
+
+SCHEMA_VERSION = 1
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _loads(value: str | None, default: Any) -> Any:
+    try:
+        return json.loads(value) if value else default
+    except (TypeError, json.JSONDecodeError):
+        return default
+
+
+def _norm(text: str) -> str:
+    text = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return " ".join(re.findall(r"[\w]+", text, flags=re.UNICODE))
+
+
+def series_id_for(name: str) -> str:
+    key = _norm(name)
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
+
+
+def _has_native_script(text: str) -> bool:
+    return bool(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]", text or ""))
+
+
+def _compact_numbers(values: Iterable[str], prefix: str) -> list[str]:
+    nums: list[float] = []
+    for raw in values:
+        try:
+            nums.append(float(raw))
+        except (TypeError, ValueError):
+            continue
+    nums = sorted(set(nums))
+    if not nums:
+        return []
+    ranges: list[str] = []
+    start = prev = nums[0]
+    for num in nums[1:]:
+        if num.is_integer() and prev.is_integer() and num == prev + 1:
+            prev = num
+            continue
+        ranges.append(_format_range(prefix, start, prev))
+        start = prev = num
+    ranges.append(_format_range(prefix, start, prev))
+    return ranges
+
+
+def _format_range(prefix: str, start: float, end: float) -> str:
+    def fmt(v: float) -> str:
+        return str(int(v)) if v.is_integer() else str(v).rstrip("0").rstrip(".")
+    if start == end:
+        return f"{prefix}{fmt(start)}"
+    return f"{prefix}{fmt(start)}-{prefix}{fmt(end)}"
+
+
+def coverage_summary(units: Iterable[str]) -> str:
+    units = list(dict.fromkeys(str(x) for x in units if x))
+    volumes: list[str] = []
+    chapters: list[str] = []
+    other: list[str] = []
+    for unit in units:
+        m = re.fullmatch(r"vol:(\d+(?:\.\d+)?)", unit, re.I)
+        if m:
+            volumes.append(m.group(1)); continue
+        m = re.fullmatch(r"ch:(\d+(?:\.\d+)?)", unit, re.I)
+        if m:
+            chapters.append(m.group(1)); continue
+        other.append(unit)
+    parts = _compact_numbers(volumes, "V") + _compact_numbers(chapters, "C")
+    parts.extend(sorted(other))
+    return " + ".join(parts) if parts else "unknown"
+
+
+def classify_edition(title: str, raw: dict[str, Any] | None = None) -> tuple[str, str, str]:
+    """Conservative name-only edition classifier; uncertain releases remain unknown."""
+    text = (str(title or "") + " " + " ".join(str(x) for x in (raw or {}).get("file_summary", []) if x)).casefold()
+    rules = [
+        (r"\b(?:black\s*(?:and|&)\s*white|b\s*&\s*w|b\s*/\s*w|monochrome)\b", "Black & White", "black_and_white", "high"),
+        (r"\b(?:full\s*colou?r|colou?red|digital\s+colou?red|colou?r\s+edition)\b", "Colored", "colored", "high"),
+        (r"\bkanzen(?:ban)?\b", "Kanzenban", "kanzenban", "high"),
+        (r"\btank[oō]bon\b", "Tankobon", "tankobon", "high"),
+        (r"\bperfect\s+edition\b", "Perfect Edition", "perfect_edition", "high"),
+        (r"\bcollector'?s\s+edition\b", "Collector's Edition", "collectors_edition", "high"),
+        (r"\bdeluxe\s+edition\b|\bdeluxe\b", "Deluxe Edition", "deluxe", "high"),
+        (r"\bomnibus\b", "Omnibus", "omnibus", "high"),
+    ]
+    for pattern, label, kind, confidence in rules:
+        if re.search(pattern, text):
+            return label, kind, confidence
+    return "Unspecified edition", "unknown", "unknown"
+
+
+def _coverage_kind(units: list[str], fallback: str = "unknown") -> str:
+    has_v = any(str(x).startswith("vol:") for x in units)
+    has_c = any(str(x).startswith("ch:") for x in units)
+    if has_v and has_c:
+        return "volume+chapter"
+    if has_v:
+        return "volume"
+    if has_c:
+        return "chapter"
+    return fallback or "unknown"
+
+
+@contextmanager
+def _connect(db_path: Path):
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(db_path), timeout=30)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys=ON")
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA synchronous=NORMAL")
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+def init_db(db_path: Path) -> None:
+    with _connect(db_path) as con:
+        con.executescript("""
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS series (
+            series_id TEXT PRIMARY KEY,
+            main_english_name TEXT NOT NULL,
+            alternate_english_names_json TEXT NOT NULL DEFAULT '[]',
+            romanized_names_json TEXT NOT NULL DEFAULT '[]',
+            native_names_json TEXT NOT NULL DEFAULT '[]',
+            other_aliases_json TEXT NOT NULL DEFAULT '[]',
+            aliases_ordered_json TEXT NOT NULL DEFAULT '[]',
+            alias_classification_note TEXT NOT NULL DEFAULT '',
+            anilist_id INTEGER,
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            scan_status TEXT NOT NULL DEFAULT 'unknown',
+            expected_units_json TEXT NOT NULL DEFAULT '[]',
+            coverage_json TEXT NOT NULL DEFAULT '{}',
+            source_status_json TEXT NOT NULL DEFAULT '{}',
+            last_scan_at INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS releases (
+            info_hash TEXT PRIMARY KEY,
+            series_id TEXT NOT NULL REFERENCES series(series_id) ON DELETE CASCADE,
+            torrent_title TEXT NOT NULL DEFAULT '',
+            magnet TEXT NOT NULL DEFAULT '',
+            edition_label TEXT NOT NULL DEFAULT 'Unspecified edition',
+            edition_kind TEXT NOT NULL DEFAULT 'unknown',
+            edition_confidence TEXT NOT NULL DEFAULT 'unknown',
+            coverage_kind TEXT NOT NULL DEFAULT 'unknown',
+            coverage_units_json TEXT NOT NULL DEFAULT '[]',
+            coverage_summary TEXT NOT NULL DEFAULT 'unknown',
+            found_status TEXT NOT NULL DEFAULT 'found',
+            selected_by_planner INTEGER NOT NULL DEFAULT 0,
+            selection_rank INTEGER,
+            seen_in_latest_scan INTEGER NOT NULL DEFAULT 1,
+            language TEXT NOT NULL DEFAULT 'unknown',
+            language_note TEXT NOT NULL DEFAULT '',
+            source_names_json TEXT NOT NULL DEFAULT '[]',
+            source_urls_json TEXT NOT NULL DEFAULT '[]',
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            seeders INTEGER,
+            leechers INTEGER,
+            quality_tags_json TEXT NOT NULL DEFAULT '[]',
+            curated_tier TEXT NOT NULL DEFAULT '',
+            score REAL,
+            shared_cache_state TEXT NOT NULL DEFAULT 'unknown',
+            account_state TEXT NOT NULL DEFAULT 'unknown',
+            torbox_item_id INTEGER,
+            torbox_name TEXT NOT NULL DEFAULT '',
+            torbox_download_state TEXT NOT NULL DEFAULT '',
+            torbox_tags_json TEXT NOT NULL DEFAULT '[]',
+            manga_tagged INTEGER NOT NULL DEFAULT 0,
+            tag_sync_status TEXT NOT NULL DEFAULT 'unknown',
+            acquisition_status TEXT NOT NULL DEFAULT 'not_submitted',
+            acquisition_mode TEXT NOT NULL DEFAULT '',
+            acquisition_error TEXT NOT NULL DEFAULT '',
+            first_seen_at INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL,
+            last_torbox_sync_at INTEGER,
+            gd2gd_original_name TEXT NOT NULL DEFAULT '',
+            gd2gd_renamed_name TEXT NOT NULL DEFAULT '',
+            gd2gd_final_path TEXT NOT NULL DEFAULT '',
+            gd2gd_status TEXT NOT NULL DEFAULT 'pending',
+            gd2gd_recorded_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_releases_series ON releases(series_id);
+        CREATE INDEX IF NOT EXISTS idx_releases_selected ON releases(selected_by_planner);
+        CREATE INDEX IF NOT EXISTS idx_releases_account ON releases(account_state);
+        CREATE TABLE IF NOT EXISTS events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            series_id TEXT,
+            info_hash TEXT,
+            event_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_events_hash ON events(info_hash);
+        CREATE INDEX IF NOT EXISTS idx_events_series ON events(series_id);
+        """)
+        # Additive migration guard for catalogues created by an earlier development build.
+        release_columns = {row[1] for row in con.execute("PRAGMA table_info(releases)").fetchall()}
+        if "seen_in_latest_scan" not in release_columns:
+            con.execute("ALTER TABLE releases ADD COLUMN seen_in_latest_scan INTEGER NOT NULL DEFAULT 1")
+        con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+
+
+def _event(con: sqlite3.Connection, series_id: str | None, info_hash: str | None,
+           event_type: str, payload: dict[str, Any]) -> None:
+    con.execute(
+        "INSERT INTO events(series_id,info_hash,event_type,payload_json,created_at) VALUES(?,?,?,?,?)",
+        (series_id, info_hash, event_type, _json(payload), _now()),
+    )
+
+
+def _alias_groups(aliases: list[str], metadata: dict[str, Any]) -> tuple[list[str], list[str], list[str], list[str], str]:
+    ordered = list(dict.fromkeys(x.strip() for x in aliases if x and x.strip()))
+    main = ordered[0] if ordered else str(metadata.get("title_english") or metadata.get("title_romaji") or "Unknown series")
+    anilist_en = str(metadata.get("title_english") or "").strip()
+    anilist_romaji = str(metadata.get("title_romaji") or "").strip()
+    anilist_native = str(metadata.get("title_native") or "").strip()
+    english: list[str] = []
+    romanized: list[str] = [anilist_romaji] if anilist_romaji and _norm(anilist_romaji) != _norm(main) else []
+    native: list[str] = [anilist_native] if anilist_native else []
+    other: list[str] = []
+    for alias in ordered[1:]:
+        if _norm(alias) == _norm(main):
+            continue
+        if _has_native_script(alias):
+            native.append(alias)
+        elif anilist_romaji and _norm(alias) == _norm(anilist_romaji):
+            romanized.append(alias)
+        else:
+            # Without authoritative metadata, Latin aliases can be English or
+            # romanization. Preserve them without asserting a wrong category.
+            other.append(alias)
+    if anilist_en and _norm(anilist_en) != _norm(main):
+        english.insert(0, anilist_en)
+    note = "AniList title fields used where available; remaining Latin aliases preserved as other_aliases because English-vs-romanization cannot be inferred safely."
+    return list(dict.fromkeys(english)), list(dict.fromkeys(romanized)), list(dict.fromkeys(native)), list(dict.fromkeys(other)), note
+
+
+def _release_sources(rel: dict[str, Any]) -> tuple[list[str], list[str]]:
+    raw = rel.get("raw") if isinstance(rel.get("raw"), dict) else {}
+    sources = raw.get("found_in_sources") or [rel.get("source", "unknown")]
+    if not isinstance(sources, list):
+        sources = [str(sources)]
+    urls = []
+    for url in (rel.get("page_url"), rel.get("torrent_url")):
+        if url and str(url).startswith(("http://", "https://")):
+            urls.append(str(url))
+    return list(dict.fromkeys(str(x) for x in sources if x)), list(dict.fromkeys(urls))
+
+
+def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
+    """Merge completed discovery scan_state.json into the persistent catalogue."""
+    state_path = base_dir / "database" / "discovery" / media / "scan_state.json"
+    if not state_path.is_file():
+        raise FileNotFoundError(f"Discovery scan state not found: {state_path}")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    if state.get("media") != media or not isinstance(state.get("entries"), list):
+        raise ValueError(f"Invalid discovery state: {state_path}")
+    db_path = base_dir / "database" / media / f"{media}_catalogue.sqlite3"
+    init_db(db_path)
+    now = _now()
+    counts = {"series_added": 0, "series_updated": 0, "releases_added": 0, "releases_updated": 0, "not_found": 0}
+    with _connect(db_path) as con:
+        # A completed scan is a full snapshot. Series removed from the input list
+        # are marked not_in_latest_input (not falsely called not-found), while
+        # their old release records remain in history. Entries below overwrite
+        # these defaults with the actual latest scan result.
+        con.execute("UPDATE series SET scan_status='not_in_latest_input',last_scan_at=?,updated_at=?", (now, now))
+        con.execute("UPDATE releases SET seen_in_latest_scan=0,found_status='not_in_latest_scan',selected_by_planner=0,selection_rank=NULL")
+        for entry in state["entries"]:
+            display = str(entry.get("display_name") or "Unknown series").strip()
+            aliases = entry.get("aliases") if isinstance(entry.get("aliases"), list) else [display]
+            metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+            sid = series_id_for(display)
+            english, romanized, native, other, alias_note = _alias_groups([str(x) for x in aliases], metadata)
+            cov = entry.get("coverage") if isinstance(entry.get("coverage"), dict) else {}
+            candidates = entry.get("candidates") if isinstance(entry.get("candidates"), list) else []
+            selected_order = [normalize_info_hash(x) for x in (entry.get("selected_plan") or []) if normalize_info_hash(x)]
+            selected = set(selected_order)
+            rank_map = {h: i for i, h in enumerate(selected_order, 1)}
+            scan_status = "found" if candidates else "not_found"
+            if not candidates and any((v.get("status") in ("error", "partial_error")) for v in (entry.get("source_status") or {}).values() if isinstance(v, dict)):
+                scan_status = "not_found_after_source_errors"
+            existing = con.execute("SELECT series_id FROM series WHERE series_id=?", (sid,)).fetchone()
+            con.execute("""INSERT INTO series(
+                series_id,main_english_name,alternate_english_names_json,romanized_names_json,
+                native_names_json,other_aliases_json,aliases_ordered_json,alias_classification_note,
+                anilist_id,metadata_json,scan_status,expected_units_json,coverage_json,source_status_json,
+                last_scan_at,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(series_id) DO UPDATE SET
+                main_english_name=excluded.main_english_name,
+                alternate_english_names_json=excluded.alternate_english_names_json,
+                romanized_names_json=excluded.romanized_names_json,
+                native_names_json=excluded.native_names_json,
+                other_aliases_json=excluded.other_aliases_json,
+                aliases_ordered_json=excluded.aliases_ordered_json,
+                alias_classification_note=excluded.alias_classification_note,
+                anilist_id=excluded.anilist_id,metadata_json=excluded.metadata_json,
+                scan_status=excluded.scan_status,expected_units_json=excluded.expected_units_json,
+                coverage_json=excluded.coverage_json,source_status_json=excluded.source_status_json,
+                last_scan_at=excluded.last_scan_at,updated_at=excluded.updated_at
+            """, (
+                sid, display, _json(english), _json(romanized), _json(native), _json(other), _json(aliases), alias_note,
+                metadata.get("id"), _json(metadata), scan_status, _json(entry.get("expected_units") or []),
+                _json(cov), _json(entry.get("source_status") or {}), now, now, now,
+            ))
+            counts["series_updated" if existing else "series_added"] += 1
+            # Historical release rows remain in the database; the full-snapshot
+            # reset above marks them absent until an exact hash is seen again.
+            if not candidates:
+                counts["not_found"] += 1
+                _event(con, sid, None, "discovery_not_found", {"scan_status": scan_status, "source_status": entry.get("source_status", {})})
+            for rel in candidates:
+                h = normalize_info_hash(rel.get("info_hash", "")) or extract_hash_from_magnet(str(rel.get("magnet") or ""))
+                if not h:
+                    continue
+                units = rel.get("coverage_units") if isinstance(rel.get("coverage_units"), list) else []
+                raw = rel.get("raw") if isinstance(rel.get("raw"), dict) else {}
+                edition_label, edition_kind, edition_confidence = classify_edition(str(rel.get("title") or ""), raw)
+                sources, urls = _release_sources(rel)
+                source_cached = rel.get("cached")
+                cached_state = "cached" if source_cached is True else "uncached" if source_cached is False else "unknown"
+                selected_flag = int(h in selected)
+                prior = con.execute("SELECT first_seen_at FROM releases WHERE info_hash=?", (h,)).fetchone()
+                con.execute("""INSERT INTO releases(
+                    info_hash,series_id,torrent_title,magnet,edition_label,edition_kind,edition_confidence,
+                    coverage_kind,coverage_units_json,coverage_summary,found_status,selected_by_planner,
+                    language,language_note,source_names_json,source_urls_json,size_bytes,seeders,leechers,
+                    quality_tags_json,curated_tier,score,shared_cache_state,selection_rank,seen_in_latest_scan,first_seen_at,last_seen_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(info_hash) DO UPDATE SET
+                    series_id=excluded.series_id,torrent_title=excluded.torrent_title,
+                    magnet=CASE WHEN excluded.magnet<>'' THEN excluded.magnet ELSE releases.magnet END,
+                    edition_label=excluded.edition_label,edition_kind=excluded.edition_kind,
+                    edition_confidence=excluded.edition_confidence,coverage_kind=excluded.coverage_kind,
+                    coverage_units_json=excluded.coverage_units_json,coverage_summary=excluded.coverage_summary,
+                    found_status='found',selected_by_planner=excluded.selected_by_planner,
+                    language=excluded.language,language_note=excluded.language_note,
+                    source_names_json=excluded.source_names_json,source_urls_json=excluded.source_urls_json,
+                    size_bytes=excluded.size_bytes,seeders=excluded.seeders,leechers=excluded.leechers,
+                    quality_tags_json=excluded.quality_tags_json,curated_tier=excluded.curated_tier,
+                    score=excluded.score,last_seen_at=excluded.last_seen_at,selection_rank=excluded.selection_rank,
+                    seen_in_latest_scan=1,
+                    shared_cache_state=CASE WHEN excluded.shared_cache_state='unknown' THEN releases.shared_cache_state ELSE excluded.shared_cache_state END
+                """, (
+                    h, sid, str(rel.get("title") or ""), str(rel.get("magnet") or f"magnet:?xt=urn:btih:{h}"),
+                    edition_label, edition_kind, edition_confidence, _coverage_kind(units, str(rel.get("coverage_kind") or "unknown")),
+                    _json(units), coverage_summary(units), "found", selected_flag,
+                    str(rel.get("language") or "unknown"), str(rel.get("language_note") or ""),
+                    _json(sources), _json(urls), int(rel.get("size_bytes") or 0), rel.get("seeders"), rel.get("leechers"),
+                    _json(rel.get("quality_tags") or []), str(rel.get("curated_tier") or ""), rel.get("score"), cached_state,
+                    rank_map.get(h), 1, int(prior["first_seen_at"]) if prior else now, now,
+                ))
+                counts["releases_updated" if prior else "releases_added"] += 1
+                _event(con, sid, h, "discovery_candidate", {
+                    "selected_by_planner": bool(selected_flag), "torrent_title": rel.get("title", ""),
+                    "coverage": coverage_summary(units), "language": rel.get("language", "unknown"),
+                })
+        con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_discovery_sync',?)", (str(now),))
+    export_json(db_path, base_dir / "database" / media / f"{media}_catalogue.json")
+    return counts
+
+
+def refresh_torbox_snapshot(db_path: Path, account_items: list[dict[str, Any]],
+                            cache_map: dict[str, bool] | None = None,
+                            tag_statuses: dict[str, str] | None = None) -> dict[str, int]:
+    """Update cache/account/tag state from a TorBox inventory snapshot."""
+    init_db(db_path)
+    now = _now()
+    by_hash: dict[str, dict[str, Any]] = {}
+    for item in account_items:
+        h = normalize_info_hash(str(item.get("hash") or ""))
+        if h:
+            by_hash[h] = item
+    cache_map = cache_map or {}
+    tag_statuses = tag_statuses or {}
+    counts = {"account_items": len(by_hash), "matched_catalogue": 0, "cache_updated": 0}
+    with _connect(db_path) as con:
+        releases = con.execute("SELECT info_hash,series_id,account_state,shared_cache_state,torbox_tags_json,manga_tagged,tag_sync_status FROM releases").fetchall()
+        for row in releases:
+            h = row["info_hash"]
+            item = by_hash.get(h)
+            if item:
+                tags = item.get("tags") if isinstance(item.get("tags"), list) else []
+                tagged = any(str(t).casefold() == "manga" for t in tags)
+                cached_val = item.get("cached")
+                if isinstance(cached_val, bool):
+                    cached_state = "cached" if cached_val else "uncached"
+                elif str(cached_val or "").strip().casefold() in ("true", "1", "yes", "cached"):
+                    cached_state = "cached"
+                elif str(cached_val or "").strip().casefold() in ("false", "0", "no", "uncached"):
+                    cached_state = "uncached"
+                elif str(item.get("download_state") or "").casefold() == "cached":
+                    cached_state = "cached"
+                else:
+                    cached_state = "in_account_unknown"
+                new_tags_json = _json(tags)
+                new_account_state = "in_account"
+                new_shared_state = row["shared_cache_state"] if cached_state == "in_account_unknown" else cached_state
+                new_tag_status = tag_statuses.get(h, "synced_from_account")
+                changed_fields = {}
+                if row["account_state"] != new_account_state:
+                    changed_fields["account_state"] = {"from": row["account_state"], "to": new_account_state}
+                if row["shared_cache_state"] != new_shared_state:
+                    changed_fields["shared_cache_state"] = {"from": row["shared_cache_state"], "to": new_shared_state}
+                if _loads(row["torbox_tags_json"], []) != tags:
+                    changed_fields["tags"] = {"from": _loads(row["torbox_tags_json"], []), "to": tags}
+                if bool(row["manga_tagged"]) != tagged:
+                    changed_fields["manga_tagged"] = {"from": bool(row["manga_tagged"]), "to": tagged}
+                con.execute("""UPDATE releases SET account_state='in_account',
+                    shared_cache_state=CASE WHEN ?='in_account_unknown' THEN shared_cache_state ELSE ? END,
+                    torbox_item_id=?,torbox_name=?,torbox_download_state=?,torbox_tags_json=?,
+                    manga_tagged=?,tag_sync_status=?,last_torbox_sync_at=? WHERE info_hash=?""",
+                    (cached_state, cached_state, item.get("id") or item.get("torrent_id"),
+                     str(item.get("name") or ""), str(item.get("download_state") or ""), new_tags_json,
+                     int(tagged), new_tag_status, now, h))
+                if changed_fields or row["tag_sync_status"] != new_tag_status:
+                    _event(con, row["series_id"], h, "torbox_account_snapshot", {
+                        "changes": changed_fields, "tag_sync_status": new_tag_status,
+                        "torbox_item_id": item.get("id") or item.get("torrent_id"),
+                    })
+                counts["matched_catalogue"] += 1
+            else:
+                prior_account = row["account_state"]
+                prior_cache = row["shared_cache_state"]
+                con.execute("UPDATE releases SET account_state='not_in_account',torbox_item_id=NULL,last_torbox_sync_at=? WHERE info_hash=?", (now, h))
+                cache_changed = False
+                if h in cache_map:
+                    new_cache = "cached" if cache_map[h] else "uncached"
+                    con.execute("UPDATE releases SET shared_cache_state=? WHERE info_hash=?", (new_cache, h))
+                    cache_changed = prior_cache != new_cache
+                    counts["cache_updated"] += 1
+                if prior_account != "not_in_account" or cache_changed:
+                    _event(con, row["series_id"], h, "torbox_shared_cache_snapshot", {
+                        "account_state": {"from": prior_account, "to": "not_in_account"},
+                        "shared_cache_state": ("cached" if cache_map[h] else "uncached") if h in cache_map else prior_cache,
+                    })
+        con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_torbox_sync',?)", (str(now),))
+    export_json(db_path, db_path.with_suffix(".json"))
+    return counts
+
+
+def record_submission(db_path: Path, row: dict[str, Any], *, status: str, mode: str,
+                      torrent_id: Any = None, tag_status: str = "unknown", cached_state: str | None = None,
+                      download_state: str = "", error: str = "", selected_by_plan: bool = True,
+                      torbox_tags: list[str] | None = None) -> None:
+    """Persist submission state without losing tags or discovery metadata."""
+    init_db(db_path)
+    title = str(row.get("manga") or row.get("media_title") or "Unknown series").strip()
+    h = normalize_info_hash(str(row.get("info_hash") or "")) or extract_hash_from_magnet(str(row.get("magnet") or ""))
+    if not h:
+        return
+    sid = series_id_for(title)
+    now = _now()
+    with _connect(db_path) as con:
+        existing = con.execute("SELECT info_hash,torbox_tags_json,first_seen_at,account_state,seen_in_latest_scan FROM releases WHERE info_hash=?", (h,)).fetchone()
+        if not con.execute("SELECT series_id FROM series WHERE series_id=?", (sid,)).fetchone():
+            initial_scan_status = "found" if selected_by_plan else "not_in_latest_input"
+            con.execute("INSERT INTO series(series_id,main_english_name,aliases_ordered_json,scan_status,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                        (sid, title, _json([title]), initial_scan_status, now, now))
+        if torbox_tags is not None:
+            tags = [str(tag) for tag in torbox_tags if str(tag).strip()]
+        elif existing:
+            tags = _loads(existing["torbox_tags_json"], [])
+            if tag_status in ("tagged", "already_tagged") and not any(str(t).casefold() == "manga" for t in tags):
+                tags.append("manga")
+        else:
+            tags = ["manga"] if tag_status in ("tagged", "already_tagged") else []
+        tagged_now = any(str(t).casefold() == "manga" for t in tags)
+        account_state = "in_account" if torrent_id else (str(existing["account_state"]) if existing else "unknown")
+        seen_latest = int(existing["seen_in_latest_scan"]) if existing else int(bool(selected_by_plan))
+        found_status = "found" if seen_latest else "not_found"
+        con.execute("""INSERT INTO releases(info_hash,series_id,torrent_title,magnet,found_status,
+            selected_by_planner,shared_cache_state,account_state,torbox_item_id,torbox_name,
+            torbox_download_state,torbox_tags_json,manga_tagged,tag_sync_status,acquisition_status,
+            acquisition_mode,acquisition_error,seen_in_latest_scan,first_seen_at,last_seen_at,last_torbox_sync_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(info_hash) DO UPDATE SET
+            torrent_title=CASE WHEN excluded.torrent_title<>'' THEN excluded.torrent_title ELSE releases.torrent_title END,
+            magnet=CASE WHEN excluded.magnet<>'' THEN excluded.magnet ELSE releases.magnet END,
+            account_state=excluded.account_state,
+            shared_cache_state=CASE WHEN excluded.shared_cache_state='unknown' THEN releases.shared_cache_state ELSE excluded.shared_cache_state END,
+            torbox_item_id=COALESCE(excluded.torbox_item_id,releases.torbox_item_id),
+            torbox_download_state=CASE WHEN excluded.torbox_download_state<>'' THEN excluded.torbox_download_state ELSE releases.torbox_download_state END,
+            torbox_tags_json=excluded.torbox_tags_json,manga_tagged=excluded.manga_tagged,
+            tag_sync_status=excluded.tag_sync_status,acquisition_status=excluded.acquisition_status,
+            acquisition_mode=excluded.acquisition_mode,acquisition_error=excluded.acquisition_error,
+            last_seen_at=excluded.last_seen_at,last_torbox_sync_at=excluded.last_torbox_sync_at""",
+            (h, sid, str(row.get("title") or ""), str(row.get("magnet") or f"magnet:?xt=urn:btih:{h}"),
+             found_status, int(bool(selected_by_plan)), cached_state or "unknown", account_state, torrent_id,
+             str(row.get("title") or ""), download_state, _json(tags), int(tagged_now), tag_status, status, mode, error, seen_latest,
+             int(existing["first_seen_at"]) if existing else now, now, now if torrent_id else None))
+        _event(con, sid, h, "torbox_submission", {"status": status, "mode": mode, "torrent_id": torrent_id,
+                "tag_status": tag_status, "cached_state": cached_state, "torbox_tags": tags, "error": error})
+    # JSON/Markdown snapshots are refreshed once when the submit run exits,
+    # not once per torrent. SQLite is committed for every item.
+
+
+def update_gd2gd_record(db_path: Path, info_hash: str, *, renamed_name: str = "", final_path: str = "",
+                        status: str = "recorded") -> bool:
+    """Reserved integration point for GD-2-GD; updates only destination-tracking columns."""
+    h = normalize_info_hash(info_hash)
+    if not h:
+        raise ValueError("A valid info-hash is required to link a GD-2-GD record")
+    init_db(db_path)
+    now = _now()
+    with _connect(db_path) as con:
+        row = con.execute("SELECT series_id FROM releases WHERE info_hash=?", (h,)).fetchone()
+        if not row:
+            return False
+        con.execute("UPDATE releases SET gd2gd_renamed_name=?,gd2gd_final_path=?,gd2gd_status=?,gd2gd_recorded_at=? WHERE info_hash=?",
+                    (renamed_name, final_path, status, now, h))
+        _event(con, row["series_id"], h, "gd2gd_destination_recorded", {"renamed_name": renamed_name, "final_path": final_path, "status": status})
+    export_json(db_path, db_path.with_suffix(".json"))
+    return True
+
+
+def export_json(db_path: Path, json_path: Path | None = None) -> Path:
+    """Write a stable, human-readable JSON snapshot. SQLite remains authoritative."""
+    init_db(db_path)
+    json_path = json_path or db_path.with_suffix(".json")
+    json_path.parent.mkdir(parents=True, exist_ok=True)
+    with _connect(db_path) as con:
+        series_rows = con.execute("SELECT * FROM series ORDER BY main_english_name COLLATE NOCASE").fetchall()
+        event_count = con.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        event_rows = con.execute("""SELECT e.event_id,e.series_id,e.info_hash,e.event_type,e.payload_json,e.created_at,
+            s.main_english_name FROM events e LEFT JOIN series s ON s.series_id=e.series_id
+            ORDER BY e.event_id DESC LIMIT 5000""").fetchall()
+        result: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "generated_at": _now(),
+            "database": db_path.name,
+            "description": "SQLite is authoritative. This JSON is a readable/exportable snapshot; do not hand-edit it as the primary database.",
+            "series_count": len(series_rows),
+            "release_count": con.execute("SELECT COUNT(*) FROM releases").fetchone()[0],
+            "event_count": event_count,
+            "recent_events_limit": 5000,
+            "recent_events": [],
+            "series": [],
+        }
+        result["recent_events"] = [{
+            "event_id": row["event_id"], "series_id": row["series_id"],
+            "series_name": row["main_english_name"], "info_hash": row["info_hash"],
+            "type": row["event_type"], "data": _loads(row["payload_json"], {}),
+            "created_at": row["created_at"],
+        } for row in reversed(event_rows)]
+        for sr in series_rows:
+            releases = con.execute("SELECT * FROM releases WHERE series_id=? ORDER BY selected_by_planner DESC, edition_label COLLATE NOCASE, score DESC, torrent_title COLLATE NOCASE", (sr["series_id"],)).fetchall()
+            release_objects = []
+            for rr in releases:
+                cached = rr["shared_cache_state"]
+                account = rr["account_state"]
+                if not rr["seen_in_latest_scan"] and sr["scan_status"] == "not_in_latest_input":
+                    release_scan_status = "not_scanned_not_in_latest_input"
+                else:
+                    release_scan_status = "found" if rr["seen_in_latest_scan"] else "not_found_in_latest_scan"
+                if account == "in_account":
+                    state = f"in-account ({cached})" if cached in ("cached", "uncached") else "in-account"
+                elif cached in ("cached", "uncached"):
+                    state = cached
+                else:
+                    state = "unknown"
+                release_objects.append({
+                    "release_id": rr["info_hash"],
+                    "edition": {"label": rr["edition_label"], "kind": rr["edition_kind"], "classification_confidence": rr["edition_confidence"]},
+                    "coverage": {"kind": rr["coverage_kind"], "units": _loads(rr["coverage_units_json"], []), "summary": rr["coverage_summary"]},
+                    "torrent": {"name": rr["torrent_title"], "info_hash": rr["info_hash"], "magnet": rr["magnet"], "size_bytes": rr["size_bytes"], "seeders": rr["seeders"], "leechers": rr["leechers"]},
+                    "discovery": {"status": release_scan_status, "selected_by_current_plan": bool(rr["selected_by_planner"]), "auto_tag_eligible": bool(rr["selected_by_planner"] and rr["language"] == "english_verified"), "rank": rr["selection_rank"], "language": rr["language"], "language_note": rr["language_note"], "sources": _loads(rr["source_names_json"], []), "source_urls": _loads(rr["source_urls_json"], []), "quality_tags": _loads(rr["quality_tags_json"], []), "curated_tier": rr["curated_tier"], "score": rr["score"]},
+                    "torbox": {"shared_cache_state": rr["shared_cache_state"], "account_state": rr["account_state"], "state_label": state, "item_id": rr["torbox_item_id"], "torbox_name": rr["torbox_name"], "download_state": rr["torbox_download_state"], "tags": _loads(rr["torbox_tags_json"], []), "manga_tagged": bool(rr["manga_tagged"]), "tag_sync_status": rr["tag_sync_status"]},
+                    "acquisition": {"status": rr["acquisition_status"], "mode": rr["acquisition_mode"], "error": rr["acquisition_error"]},
+                    "gd2gd": {"original_torrent_name": rr["gd2gd_original_name"] or rr["torrent_title"], "renamed_name": rr["gd2gd_renamed_name"], "final_path": rr["gd2gd_final_path"], "status": rr["gd2gd_status"], "recorded_at": rr["gd2gd_recorded_at"]},
+                    "first_seen_at": rr["first_seen_at"], "last_seen_at": rr["last_seen_at"],
+                })
+            expected = _loads(sr["expected_units_json"], [])
+            cov = _loads(sr["coverage_json"], {})
+            result["series"].append({
+                "series_id": sr["series_id"],
+                "main_english_name": sr["main_english_name"],
+                "alternative_english_names": _loads(sr["alternate_english_names_json"], []),
+                "romanized_names": _loads(sr["romanized_names_json"], []),
+                "japanese_korean_chinese_names": _loads(sr["native_names_json"], []),
+                "other_unclassified_latin_aliases": _loads(sr["other_aliases_json"], []),
+                "aliases_in_source_order": _loads(sr["aliases_ordered_json"], []),
+                "alias_classification_note": sr["alias_classification_note"],
+                "metadata": _loads(sr["metadata_json"], {}),
+                "discovery": {"status": sr["scan_status"], "expected_units_count": len(expected), "expected_units": expected, "coverage": cov, "source_status": _loads(sr["source_status_json"], {}), "last_scan_at": sr["last_scan_at"]},
+                "editions": _group_editions(release_objects),
+                "releases": release_objects,
+            })
+        tmp = json_path.with_suffix(json_path.suffix + ".tmp")
+        tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(json_path)
+    export_markdown(db_path, json_path.with_suffix(".md"))
+    return json_path
+
+
+def export_markdown(db_path: Path, markdown_path: Path | None = None) -> Path:
+    """Write a human-readable series/edition/release report alongside JSON."""
+    init_db(db_path)
+    markdown_path = markdown_path or db_path.with_suffix(".md")
+    markdown_path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# Manga Acquisition Catalogue",
+        "",
+        f"> Generated: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime())}",
+        "> SQLite is the authoritative database. JSON and Markdown are read-only exports.",
+        "",
+    ]
+    with _connect(db_path) as con:
+        series_rows = con.execute("SELECT * FROM series ORDER BY main_english_name COLLATE NOCASE").fetchall()
+        lines.append(f"**Series:** {len(series_rows)}  |  **Releases:** {con.execute('SELECT COUNT(*) FROM releases').fetchone()[0]}")
+        lines.append("")
+        for sr in series_rows:
+            releases = con.execute("SELECT * FROM releases WHERE series_id=? ORDER BY selected_by_planner DESC, edition_label COLLATE NOCASE, score DESC, torrent_title COLLATE NOCASE", (sr["series_id"],)).fetchall()
+            lines.append(f"# {sr['main_english_name']}")
+            aliases = []
+            aliases.extend(_loads(sr["alternate_english_names_json"], []))
+            aliases.extend(_loads(sr["romanized_names_json"], []))
+            aliases.extend(_loads(sr["native_names_json"], []))
+            aliases.extend(_loads(sr["other_aliases_json"], []))
+            aliases = list(dict.fromkeys(x for x in aliases if x and _norm(x) != _norm(sr["main_english_name"])))
+            if aliases:
+                lines.append("- **Aliases:** " + " · ".join(aliases))
+            cov = _loads(sr["coverage_json"], {})
+            lines.append(f"- **Series search status:** `{sr['scan_status']}`")
+            if cov:
+                pct = cov.get("percent_label") or (f"{cov.get('percent')}%" if cov.get('percent') not in (None, '') else "unknown")
+                lines.append(f"- **Coverage:** {pct}; {cov.get('covered_count', '?')}/{cov.get('expected_count', '?')} units; basis: {cov.get('basis', 'unknown')}")
+            if not releases:
+                lines.append("- **Status:** Not found")
+                lines.append("- **Magnet:** Not available")
+                lines.append("")
+                continue
+            groups: dict[str, list[sqlite3.Row]] = {}
+            for rr in releases:
+                groups.setdefault(rr["edition_label"], []).append(rr)
+            for edition, group in groups.items():
+                lines.append(f"## Edition: {edition}")
+                for rr in group:
+                    present = bool(rr["seen_in_latest_scan"])
+                    if rr["account_state"] == "in_account":
+                        state = f"in-account ({rr['shared_cache_state']})" if rr["shared_cache_state"] in ("cached", "uncached") else "in-account"
+                    else:
+                        state = rr["shared_cache_state"]
+                    lines.append(f"- **Coverage:** {rr['coverage_summary']}")
+                    lines.append(f"- **Torrent:** {rr['torrent_title'] or '(unknown title)'}")
+                    if present:
+                        release_status_text = "Found in latest scan"
+                    elif sr["scan_status"] == "not_in_latest_input":
+                        release_status_text = "Not scanned in latest run (series not in input list)"
+                    else:
+                        release_status_text = "Not found in latest scan"
+                    lines.append(f"- **Status:** {release_status_text}")
+                    lines.append(f"- **State:** `{state}`")
+                    lines.append(f"- **Language:** `{rr['language']}`; **Selected:** {'yes' if rr['selected_by_planner'] else 'no'}")
+                    lines.append(f"- **Info-hash:** `{rr['info_hash']}`")
+                    lines.append(f"- **Magnet:** `{rr['magnet'] or 'not available'}`")
+                    lines.append(f"- **TorBox tag:** {'manga' if rr['manga_tagged'] else 'not tagged'} ({rr['tag_sync_status']})")
+                    lines.append(f"- **GD-2-GD:** `{rr['gd2gd_status']}`; renamed: {rr['gd2gd_renamed_name'] or 'pending'}; path: {rr['gd2gd_final_path'] or 'pending'}")
+                    lines.append("")
+    tmp = markdown_path.with_suffix(markdown_path.suffix + ".tmp")
+    tmp.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    tmp.replace(markdown_path)
+    return markdown_path
+
+
+def _group_editions(releases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for rel in releases:
+        label = rel["edition"]["label"]
+        group = grouped.setdefault(label, {"edition": rel["edition"], "releases": []})
+        group["releases"].append(rel["release_id"])
+    return list(grouped.values())
+
+
+def list_catalogue_hashes(db_path: Path) -> list[str]:
+    if not db_path.is_file():
+        return []
+    init_db(db_path)
+    with _connect(db_path) as con:
+        return [str(row[0]) for row in con.execute("SELECT info_hash FROM releases ORDER BY info_hash").fetchall()]
+
+
+def status_summary(db_path: Path) -> dict[str, Any]:
+    if not db_path.is_file():
+        return {"exists": False, "database": str(db_path), "series": 0, "releases": 0}
+    init_db(db_path)
+    with _connect(db_path) as con:
+        summary = {"exists": True, "database": str(db_path),
+            "series": con.execute("SELECT COUNT(*) FROM series").fetchone()[0],
+            "releases": con.execute("SELECT COUNT(*) FROM releases").fetchone()[0],
+            "found_series": con.execute("SELECT COUNT(*) FROM series WHERE scan_status='found'").fetchone()[0],
+            "not_found_series": con.execute("SELECT COUNT(*) FROM series WHERE scan_status LIKE 'not_found%'").fetchone()[0],
+            "not_in_latest_input_series": con.execute("SELECT COUNT(*) FROM series WHERE scan_status='not_in_latest_input'").fetchone()[0],
+            "found_releases_latest_scan": con.execute("SELECT COUNT(*) FROM releases WHERE seen_in_latest_scan=1").fetchone()[0],
+            "not_found_releases_latest_scan": con.execute("SELECT COUNT(*) FROM releases WHERE seen_in_latest_scan=0").fetchone()[0],
+            "selected_releases": con.execute("SELECT COUNT(*) FROM releases WHERE selected_by_planner=1 AND seen_in_latest_scan=1").fetchone()[0],
+            "in_account": con.execute("SELECT COUNT(*) FROM releases WHERE account_state='in_account'").fetchone()[0],
+            "cached_not_in_account": con.execute("SELECT COUNT(*) FROM releases WHERE account_state='not_in_account' AND shared_cache_state='cached'").fetchone()[0],
+            "uncached_not_in_account": con.execute("SELECT COUNT(*) FROM releases WHERE account_state='not_in_account' AND shared_cache_state='uncached'").fetchone()[0],
+            "manga_tagged": con.execute("SELECT COUNT(*) FROM releases WHERE manga_tagged=1").fetchone()[0],
+            "tag_pending_or_error": con.execute("SELECT COUNT(*) FROM releases WHERE tag_sync_status LIKE 'pending%'").fetchone()[0],
+            "submitted_or_owned": con.execute("SELECT COUNT(*) FROM releases WHERE acquisition_status IN ('submitted','already_in_account')").fetchone()[0],
+            "gd2gd_completed": con.execute("SELECT COUNT(*) FROM releases WHERE gd2gd_status='completed'").fetchone()[0],
+            "gd2gd_pending": con.execute("SELECT COUNT(*) FROM releases WHERE gd2gd_status='pending'").fetchone()[0],
+            "events": con.execute("SELECT COUNT(*) FROM events").fetchone()[0],}
+        return summary

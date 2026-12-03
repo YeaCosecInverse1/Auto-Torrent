@@ -1,0 +1,1533 @@
+"""Cross-indexer media discovery and coverage intelligence for Auto-Torrent.
+
+Standard-library-only. This module is additive: it does not alter the existing
+MangaPlugin/TorBox queue behaviour. Its output manifest is compatible with the
+existing TorBox submitter, but every selected row defaults to `approved=review`.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import html
+import json
+import math
+import re
+import sqlite3
+import shutil
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from dataclasses import asdict, dataclass, field
+from difflib import SequenceMatcher
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any, Iterable
+
+from .core import (
+    USER_AGENT,
+    atomic_write_text,
+    extract_hash_from_magnet,
+    normalize_info_hash,
+    parse_size_bytes,
+    format_size_bytes,
+)
+from .manga import parse_nyaa_rss_xml
+from .bencode import parse_bencode_torrent_files, load_cached_torrent_files, save_cached_torrent_files, summarize_file_list
+
+
+DEFAULT_TIMEOUT = 20
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+CACHE_TTL_SECONDS = 10 * 60
+
+
+@dataclass
+class Release:
+    title: str
+    info_hash: str
+    source: str
+    page_url: str = ""
+    magnet: str = ""
+    torrent_url: str = ""
+    size_bytes: int = 0
+    seeders: int | None = None
+    leechers: int | None = None
+    trusted: bool = False
+    language: str = "unknown"  # english_verified | english_likely | non_english | unknown
+    language_note: str = ""
+    curated_tier: str = ""      # seadex_best | seadex_alt
+    quality_tags: list[str] = field(default_factory=list)
+    coverage_units: list[str] = field(default_factory=list)
+    coverage_kind: str = "unknown"  # episode | volume | chapter
+    coverage_basis: str = "none"     # file_list | structured_metadata | title
+    cached: bool | None = None
+    uploaded: str = ""
+    tracker: str = ""
+    notes: list[str] = field(default_factory=list)
+    source_record_id: str = ""
+    raw: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> "Release":
+        allowed = set(cls.__dataclass_fields__)
+        data = {k: v for k, v in value.items() if k in allowed}
+        if not isinstance(data.get("quality_tags"), list):
+            data["quality_tags"] = []
+        if not isinstance(data.get("coverage_units"), list):
+            data["coverage_units"] = []
+        if not isinstance(data.get("notes"), list):
+            data["notes"] = []
+        return cls(**data)
+
+
+def _safe_int(value: Any, default: int | None = None) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _http_bytes(url: str, *, method: str = "GET", payload: bytes | None = None,
+                headers: dict[str, str] | None = None, timeout: int = DEFAULT_TIMEOUT,
+                max_bytes: int = MAX_RESPONSE_BYTES, retries: int = 2) -> bytes:
+    hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json, application/rss+xml, application/xml, text/xml, text/html, */*"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=payload, headers=hdrs, method=method)
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = resp.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise ValueError(f"response exceeded safety limit ({max_bytes:,} bytes)")
+                return data
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            retry_after = exc.headers.get("Retry-After") if exc.headers else None
+            if status == 429 and attempt <= retries:
+                try:
+                    wait = max(1.0, min(120.0, float(retry_after))) if retry_after else min(30.0, 2 ** attempt)
+                except ValueError:
+                    wait = min(30.0, 2 ** attempt)
+                time.sleep(wait)
+                continue
+            if status >= 500 and attempt <= retries:
+                time.sleep(min(15.0, 2 ** attempt))
+                continue
+            raise RuntimeError(f"HTTP {status} from {urllib.parse.urlsplit(url).netloc}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if attempt <= retries:
+                time.sleep(min(10.0, 2 ** attempt))
+                continue
+            raise
+
+
+def _json_request(url: str, **kwargs: Any) -> Any:
+    raw = _http_bytes(url, **kwargs)
+    try:
+        return json.loads(raw.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid JSON response from {urllib.parse.urlsplit(url).netloc}") from exc
+
+
+class ResponseCache:
+    """SQLite response cache. It stores public metadata only, never credentials."""
+    def __init__(self, path: Path, ttl: int = CACHE_TTL_SECONDS):
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.ttl = int(ttl)
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE IF NOT EXISTS responses (cache_key TEXT PRIMARY KEY, fetched INTEGER NOT NULL, body TEXT NOT NULL)")
+            db.commit()
+
+    def get(self, key: str) -> Any | None:
+        with sqlite3.connect(self.path) as db:
+            row = db.execute("SELECT fetched, body FROM responses WHERE cache_key=?", (key,)).fetchone()
+        if not row or int(time.time()) - int(row[0]) > self.ttl:
+            return None
+        try:
+            return json.loads(row[1])
+        except json.JSONDecodeError:
+            return None
+
+    def put(self, key: str, value: Any) -> None:
+        body = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO responses(cache_key,fetched,body) VALUES(?,?,?) ON CONFLICT(cache_key) DO UPDATE SET fetched=excluded.fetched, body=excluded.body", (key, int(time.time()), body))
+            db.commit()
+
+    @staticmethod
+    def key(source: str, query: str) -> str:
+        return hashlib.sha256(f"{source}\0{query}".encode("utf-8")).hexdigest()
+
+
+class CachedSource:
+    name = "source"
+
+    def __init__(self, cache: ResponseCache, *, timeout: int = DEFAULT_TIMEOUT):
+        self.cache = cache
+        self.timeout = timeout
+
+    def cached_json(self, key: str, fetcher: Any) -> tuple[Any, bool]:
+        found = self.cache.get(key)
+        if found is not None:
+            return found, True
+        value = fetcher()
+        self.cache.put(key, value)
+        return value, False
+
+
+class NyaaFamilySource(CachedSource):
+    """Nyaa-compatible RSS adapter used for Nyaa and Sukebei."""
+    def __init__(self, name: str, base_urls: list[str], category_by_media: dict[str, str], cache: ResponseCache):
+        super().__init__(cache)
+        self.name = name
+        self.base_urls = base_urls
+        self.category_by_media = category_by_media
+
+    def search(self, query: str, media: str, *, sort: str = "seeders") -> tuple[list[Release], str, bool]:
+        category = self.category_by_media.get(media, "0_0")
+        params = urllib.parse.urlencode({"page": "rss", "c": category, "q": query, "s": sort, "o": "desc"})
+        errors: list[str] = []
+        for base in self.base_urls:
+            url = f"{base.rstrip('/')}/?{params}"
+            key = ResponseCache.key(self.name, f"{url}")
+            try:
+                raw, hit = self.cached_json(key, lambda: {"xml": _http_bytes(url, timeout=self.timeout).decode("utf-8", errors="replace")})
+                parsed = parse_nyaa_rss_xml(raw["xml"].encode("utf-8"))
+                out = []
+                for c in parsed:
+                    out.append(Release(
+                        title=c.title, info_hash=c.info_hash, source=self.name,
+                        page_url=c.page_url, torrent_url=c.torrent_url,
+                        magnet=c.magnet(), size_bytes=c.size_bytes,
+                        seeders=c.seeders, leechers=c.leechers,
+                        trusted=c.trusted,
+                        language=("english_likely" if self.name == "nyaa" and category in ("1_2", "3_1") else "unknown"),
+                        language_note=(f"English-translated Nyaa category {category}" if self.name == "nyaa" and category in ("1_2", "3_1") else f"tracker category {category}; language not verified"),
+                        quality_tags=quality_tags(c.title), raw={"category": category}
+                    ))
+                return out, "ok", hit
+            except Exception as exc:
+                errors.append(f"{base}: {type(exc).__name__}: {exc}")
+        raise RuntimeError("; ".join(errors) or "all base URLs failed")
+
+
+class NekoBTSource(CachedSource):
+    name = "nekobt"
+    base = "https://nekobt.to/api/v1"
+
+    def search(self, query: str, *, limit: int = 100) -> tuple[list[Release], str, bool]:
+        out_by_hash: dict[str, Release] = {}
+        all_cache_hits = True
+        request_errors: list[str] = []
+        successful_requests = 0
+        # Search each English path separately: fansub, ordinary subtitles, and English audio.
+        # Two pages per filter keeps completeness useful without unbounded tracker traffic.
+        for filter_name in ("fansub_lang", "sub_lang", "audio_lang"):
+            offset = 0
+            for _page_no in range(2):
+                params = {"query": query, "limit": str(max(1, min(100, limit))), "offset": str(offset),
+                          "sort_by": "best", filter_name: "en"}
+                url = f"{self.base}/torrents/search?{urllib.parse.urlencode(params)}"
+                key = ResponseCache.key(self.name, url)
+                try:
+                    data, hit = self.cached_json(key, lambda u=url: _json_request(u, timeout=self.timeout))
+                    successful_requests += 1
+                except Exception as exc:
+                    request_errors.append(f"{filter_name}@{offset}: {type(exc).__name__}: {exc}")
+                    break
+                all_cache_hits = all_cache_hits and hit
+                if not isinstance(data, dict) or data.get("error"):
+                    request_errors.append(f"{filter_name}@{offset}: invalid/error response")
+                    break
+                payload = data.get("data") or {}
+                rows = payload.get("results") or []
+                for row in rows:
+                    ih = normalize_info_hash(str(row.get("infohash", "")))
+                    magnet = str(row.get("magnet", "") or "")
+                    ih = ih or extract_hash_from_magnet(magnet)
+                    title = str(row.get("title", "")).strip()
+                    if not ih or not title:
+                        continue
+                    fsub = str(row.get("fsub_lang", "") or "").lower()
+                    sub = str(row.get("sub_lang", "") or "").lower()
+                    audio = str(row.get("audio_lang", "") or "").lower()
+                    lang_codes = {x.strip() for x in (fsub + "," + sub + "," + audio).split(",")}
+                    lang = "english_verified" if lang_codes & {"en", "eng", "enm"} else "unknown"
+                    eps = [f"epid:{x}" for x in row.get("media_episode_ids", []) if str(x).strip()]
+                    rel = Release(
+                        title=title, info_hash=ih, source=self.name,
+                        page_url=f"https://nekobt.to/torrents/{row.get('id')}",
+                        magnet=magnet, size_bytes=_safe_int(row.get("filesize"), 0) or 0,
+                        seeders=_safe_int(row.get("seeders")), leechers=_safe_int(row.get("leechers")),
+                        language=lang, language_note=f"fsub_lang={fsub or '?'}; sub_lang={sub or '?'}; audio_lang={audio or '?'}",
+                        quality_tags=quality_tags(title), coverage_units=eps,
+                        coverage_kind="episode" if eps else "unknown",
+                        coverage_basis="structured_metadata" if eps else "title",
+                        uploaded=str(row.get("uploaded_at", "")), tracker="nekoBT",
+                        source_record_id=str(row.get("id", "")),
+                        raw={"media_id": row.get("media_id"), "media_episode_ids": row.get("media_episode_ids", []),
+                             "batch": row.get("batch"), "level": row.get("level"), "video_type": row.get("video_type"),
+                             "video_codec": row.get("video_codec"), "fsub_lang": fsub, "sub_lang": sub,
+                             "audio_lang": audio, "otl": row.get("otl"), "hardsub": row.get("hardsub"), "mtl": row.get("mtl")}
+                    )
+                    if rel.raw.get("level") is not None:
+                        rel.quality_tags.append(f"Fansub level {rel.raw['level']}")
+                    if rel.raw.get("otl") is True: rel.quality_tags.append("OTL")
+                    if rel.raw.get("mtl") is True: rel.quality_tags.append("MTL")
+                    if rel.raw.get("hardsub") is True: rel.quality_tags.append("Hard-sub")
+                    elif rel.raw.get("hardsub") is False: rel.quality_tags.append("Softsub")
+                    existing = out_by_hash.get(ih)
+                    if existing:
+                        self._merge_candidate(existing, rel)
+                    else:
+                        out_by_hash[ih] = rel
+                offset += len(rows)
+                if not payload.get("more") or not rows:
+                    break
+        if request_errors and successful_requests == 0:
+            raise RuntimeError("; ".join(request_errors))
+        status = "partial_error" if request_errors else "ok"
+        if request_errors:
+            # Keep successful filter results; expose partial errors in the source status.
+            self.last_errors = request_errors
+        else:
+            self.last_errors = []
+        return list(out_by_hash.values()), status, all_cache_hits
+
+    @staticmethod
+    def _merge_candidate(into: Release, other: Release) -> None:
+        sources = set(into.raw.get("found_in_sources", [into.source]))
+        sources.update(other.raw.get("found_in_sources", [other.source]))
+        sources.add(other.source)
+        into.raw["found_in_sources"] = sorted(sources)
+        if other.seeders is not None and (into.seeders is None or other.seeders > into.seeders): into.seeders = other.seeders
+        if other.leechers is not None and (into.leechers is None or other.leechers > into.leechers): into.leechers = other.leechers
+        if other.language == "english_verified": into.language = "english_verified"
+        into.coverage_units = sorted(set(into.coverage_units) | set(other.coverage_units))
+        into.quality_tags = list(dict.fromkeys(into.quality_tags + other.quality_tags))
+        into.raw.update(other.raw)
+
+    def get_torrent(self, torrent_id: str) -> tuple[dict[str, Any], bool]:
+        url = f"{self.base}/torrents/{urllib.parse.quote(str(torrent_id), safe='')}"
+        key = ResponseCache.key(self.name, url)
+        data, hit = self.cached_json(key, lambda: _json_request(url, timeout=self.timeout))
+        if not isinstance(data, dict) or data.get("error"):
+            raise RuntimeError(str(data.get("message", "nekoBT torrent lookup failed")) if isinstance(data, dict) else "invalid response")
+        return data.get("data") or {}, hit
+
+    def get_media(self, media_id: str) -> tuple[dict[str, Any], bool]:
+        url = f"{self.base}/media/{urllib.parse.quote(media_id, safe='')}"
+        key = ResponseCache.key(self.name, url)
+        data, hit = self.cached_json(key, lambda: _json_request(url, timeout=self.timeout))
+        if not isinstance(data, dict) or data.get("error"):
+            raise RuntimeError(str(data.get("message", "nekoBT media lookup failed")) if isinstance(data, dict) else "invalid response")
+        return data.get("data") or {}, hit
+
+
+class SeaDexSource(CachedSource):
+    name = "seadex"
+    base = "https://seadex.moe/api/collections/entries/records"
+
+    def by_anilist_id(self, anilist_id: int) -> tuple[list[Release], str, bool]:
+        params = urllib.parse.urlencode({"filter": f"alID={int(anilist_id)}", "expand": "trs", "perPage": "500", "skipTotal": "true"})
+        url = f"{self.base}?{params}"
+        key = ResponseCache.key(self.name, url)
+        data, hit = self.cached_json(key, lambda: _json_request(url, timeout=self.timeout))
+        items = data.get("items", []) if isinstance(data, dict) else []
+        out: list[Release] = []
+        for entry in items:
+            expanded = entry.get("expand") or {}
+            torrents = expanded.get("trs") or []
+            for tr in torrents:
+                info_hash = normalize_info_hash(str(tr.get("infoHash", "")))
+                if not info_hash:
+                    continue  # redacted/private entries and malformed hashes are not exportable
+                is_best = bool(tr.get("isBest", False))
+                tracker = str(tr.get("tracker", ""))
+                url = str(tr.get("url", ""))
+                group = str(tr.get("releaseGroup", "") or "Unknown group")
+                out.append(Release(
+                    title=f"[{group}] {entry.get('title', '') or 'SeaDex curated release'}".strip(),
+                    info_hash=info_hash, source=self.name, page_url=url,
+                    magnet=f"magnet:?xt=urn:btih:{info_hash}&dn={urllib.parse.quote(group)}",
+                    seeders=None, leechers=None, language="unknown",
+                    language_note="SeaDex quality curation does not itself certify English audio/subtitles",
+                    curated_tier="seadex_best" if is_best else "seadex_alt",
+                    quality_tags=(["SeaDex best" if is_best else "SeaDex alternative"] + (["Dual Audio"] if tr.get("dualAudio") is True else [])),
+                    tracker=tracker, source_record_id=str(tr.get("id", "")),
+                    notes=["SeaDex is a curation/metadata index, not a torrent host; tracker availability is not verified here."],
+                    raw={"dualAudio": tr.get("dualAudio"), "tracker": tracker, "entry_id": entry.get("id"), "isComplete": entry.get("isComplete")}
+                ))
+        return out, "ok", hit
+
+
+class AniListClient(CachedSource):
+    name = "anilist"
+    endpoint = "https://graphql.anilist.co"
+
+    def search(self, title: str, media: str) -> tuple[dict[str, Any] | None, float, bool]:
+        mediatype = "ANIME" if media == "anime" else "MANGA"
+        query = "query ($search: String, $type: MediaType) { Media(search: $search, type: $type) { id idMal format status episodes chapters volumes siteUrl isAdult title { romaji english native } synonyms } }"
+        payload = json.dumps({"query": query, "variables": {"search": title, "type": mediatype}}).encode()
+        cache_key = ResponseCache.key(self.name, f"{mediatype}:{title.casefold()}")
+        data, hit = self.cached_json(cache_key, lambda: _json_request(self.endpoint, method="POST", payload=payload, headers={"Content-Type": "application/json"}, timeout=self.timeout))
+        media_obj = ((data or {}).get("data") or {}).get("Media")
+        if not isinstance(media_obj, dict):
+            return None, 0.0, hit
+        titles = [media_obj.get("title", {}).get(k, "") for k in ("english", "romaji", "native")]
+        titles += media_obj.get("synonyms") or []
+        qn = _normal(title)
+        sim = max((SequenceMatcher(None, qn, _normal(str(t))).ratio() for t in titles if t), default=0.0)
+        return media_obj, sim, hit
+
+
+def _normal(text: str) -> str:
+    text = html.unescape(text or "").casefold()
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def quality_tags(title: str) -> list[str]:
+    """Extract explicit technical/release markers; tags are evidence, not guarantees."""
+    t = title.casefold()
+    tags: list[str] = []
+    patterns = (
+        ("2160p", r"2160p|\b4k\b"), ("1080p", r"1080p"), ("720p", r"720p"),
+        ("Blu-ray", r"blu[-~–—]?ray|bdremux|bd-rip|bdrip|bdmv|\bbd\b"),
+        ("Remux", r"remux|bdremux"), ("WEB-DL", r"web[-~–—]?dl"),
+        ("WEBRip", r"webrip"), ("HDTV", r"hdtv"), ("DVD", r"\bdvd\b|dvdrip"),
+        ("10-bit", r"10bit|10-bit|hi10p"),
+        ("HDR", r"\bhdr10?\+?\b|dolby.?vision|\bdv\b|\bhlg\b"),
+        ("FLAC", r"flac"), ("TrueHD", r"truehd"), ("DTS-HD", r"dts.?hd"),
+        ("DTS:X", r"dts.?x"), ("Opus", r"\bopus\b"), ("AAC", r"\baac\b"),
+        ("AC3/EAC3", r"eac3|\bac3\b|dolby.?digital"),
+        ("AV1", r"\bav1\b"), ("HEVC", r"\bhevc\b|x265"), ("AVC", r"\bavc\b|x264"),
+        ("Dual Audio", r"dual[ ._-]?audio"), ("Batch", r"batch|complete|collection|box.?set|season.?pack|bd.?box"),
+    )
+    for label, pattern in patterns:
+        if re.search(pattern, t):
+            tags.append(label)
+    return list(dict.fromkeys(tags))
+
+
+def language_from_title(title: str, media: str, source: str = "") -> tuple[str, str]:
+    t = title.casefold()
+    if re.search(r"\[(?:raw|jpn|japanese)\]|\braws?\b|\bjapanese audio only\b", t):
+        return "non_english", "raw/Japanese-only title signal"
+    if re.search(r"\[eng(?:lish)?\]|\benglish\b|\bdual[ ._-]?audio\b|\[en\]", t):
+        return "english_likely", "English/Dual-Audio title marker"
+    if "nyaa" in source:
+        return "unknown", "Prowlarr/indexer results may include multiple language categories"
+    return "unknown", "no reliable English-language marker"
+
+
+def coverage_from_text(texts: Iterable[str], media: str) -> tuple[list[str], str, str]:
+    """Extract explicit episode/volume/chapter claims from titles or file paths.
+
+    Anime season-one notation is normalized to AniList's episode sequence (ep:N).
+    Other seasons stay season-qualified (sN:eM) so they cannot accidentally
+    inflate a season-one denominator. A caller with a season-specific catalogue
+    can normalize those units explicitly.
+    """
+    blob = "\n".join(str(x) for x in texts if x)
+    found: set[str] = set()
+    if media == "anime":
+        # Season-qualified forms, including S02E01-E12 and S02E01-S02E12.
+        season_pat = re.compile(
+            r"\bS0*(\d{1,2})\s*E(?:P)?\s*0*(\d{1,3})"
+            r"(?:\s*[-~–—]\s*(?:S0*(\d{1,2})\s*)?(?:E(?:P)?\s*)?0*(\d{1,3}))?",
+            re.I,
+        )
+        for m in season_pat.finditer(blob):
+            season = int(m.group(1))
+            a = int(m.group(2))
+            end_season = int(m.group(3)) if m.group(3) else season
+            b = int(m.group(4) or a)
+            if 0 < a <= b <= 500 and b - a <= 250 and end_season == season:
+                prefix = "ep" if season in (0, 1) else f"s{season}:e"
+                if prefix == "ep":
+                    found.update(f"ep:{n}" for n in range(a, b + 1))
+                else:
+                    found.update(f"{prefix}{n}" for n in range(a, b + 1))
+
+        # Unqualified E01-E12 / EP01-12; avoid reading the E component already
+        # consumed as part of an SxxEyy token.
+        simple_patterns = [
+            re.compile(r"(?<![A-Z0-9])E(?:P)?\s*0*(\d{1,3})(?:\s*[-~–—]\s*(?:E(?:P)?\s*)?0*(\d{1,3}))?", re.I),
+            re.compile(r"\b(?:episode|ep)\s*0*(\d{1,3})(?:\s*[-~–—]\s*0*(\d{1,3}))?", re.I),
+        ]
+        season_spans = [(m.start(), m.end()) for m in season_pat.finditer(blob)]
+        for pat in simple_patterns:
+            for m in pat.finditer(blob):
+                if any(a <= m.start() < b for a, b in season_spans):
+                    continue
+                a = int(m.group(1)); b = int(m.group(2) or a)
+                if 0 < a <= b <= 500 and b - a <= 250:
+                    found.update(f"ep:{n}" for n in range(a, b + 1))
+        if found:
+            def ep_sort(unit: str) -> tuple[int, int]:
+                if unit.startswith("ep:"):
+                    return (1, int(unit.split(":", 1)[1]))
+                match = re.fullmatch(r"s(\d+):e(\d+)", unit)
+                return (int(match.group(1)) + 1, int(match.group(2))) if match else (999, 999)
+            return sorted(found, key=ep_sort), "episode", "title"
+        return [], "episode", "title_claim" if re.search(r"\b(batch|complete|collection|box.?set|season.?pack)\b", blob, re.I) else "none"
+
+    # Manga: enumerate explicit volumes and chapters/ranges, not generic numbers.
+    vol = re.compile(r"\b(?:vol(?:ume)?s?|v)\.?\s*0*(\d{1,3})(?:\s*[-~–—]\s*(?:v(?:ol(?:ume)?)?\.?\s*)?0*(\d{1,3}))?", re.I)
+    ch = re.compile(r"\b(?:ch(?:apter)?s?|c)\.?\s*0*(\d{1,4})(?:\.\d+)?(?:\s*[-~–—]\s*(?:ch(?:apter)?s?\.?\s*)?0*(\d{1,4}))?", re.I)
+    for m in vol.finditer(blob):
+        a = int(m.group(1)); b = int(m.group(2) or a)
+        if 0 < a <= b <= 300 and b - a <= 250:
+            found.update(f"vol:{n}" for n in range(a, b + 1))
+    for m in ch.finditer(blob):
+        a = int(m.group(1)); b = int(m.group(2) or a)
+        if 0 < a <= b <= 5000 and b - a <= 1000:
+            found.update(f"ch:{n}" for n in range(a, b + 1))
+    kinds = {x.split(":", 1)[0] for x in found}
+    kind = "mixed" if len(kinds) > 1 else (next(iter(kinds)) if kinds else "unknown")
+    return sorted(found, key=lambda x: (x.split(":")[0], int(x.split(":")[1]))), kind, "title" if found else "none"
+
+
+class _TokyoRowParser(HTMLParser):
+    """Small HTML parser for Tokyo Toshokan listing rows; tolerant of layout noise."""
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[dict[str, Any]] = []
+        self.row: dict[str, Any] | None = None
+        self.cell: dict[str, Any] | None = None
+        self.depth_tr = 0
+        self.depth_td = 0
+        self.anchor: dict[str, str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = {k: (v or "") for k, v in attrs}
+        if tag == "tr":
+            classes = a.get("class", "")
+            self.row = {"class": classes, "cells": []}
+            self.depth_tr = 1
+        elif self.row is not None and tag == "td":
+            self.cell = {"class": a.get("class", ""), "text": "", "links": []}
+            self.row["cells"].append(self.cell)
+            self.depth_td = 1
+        elif self.row is not None and tag == "a":
+            self.anchor = {"href": a.get("href", ""), "type": a.get("type", ""), "text": ""}
+        elif self.row is not None and self.cell is not None and tag == "span":
+            pass
+
+    def handle_data(self, data: str) -> None:
+        if self.anchor is not None:
+            self.anchor["text"] += data
+        if self.cell is not None:
+            self.cell["text"] += data
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self.anchor is not None:
+            if self.cell is not None:
+                self.cell["links"].append(self.anchor)
+            self.anchor = None
+        elif tag == "td" and self.cell is not None:
+            self.cell = None
+            self.depth_td = 0
+        elif tag == "tr" and self.row is not None:
+            if "category_0" in self.row.get("class", ""):
+                self.rows.append(self.row)
+            self.row = None
+            self.depth_tr = 0
+
+
+class TokyoToshokanSource(CachedSource):
+    name = "tokyotosho"
+    bases = ["https://www.tokyotosho.info", "https://www.tokyotosho.se", "https://tokyo-tosho.net"]
+    categories = {"anime": "1", "manga": "3"}
+
+    def search(self, query: str, media: str) -> tuple[list[Release], str, bool]:
+        params = urllib.parse.urlencode({"terms": query, "cat": self.categories.get(media, "0")})
+        errors: list[str] = []
+        for base in self.bases:
+            url = f"{base}/search.php?{params}"
+            key = ResponseCache.key(self.name, url)
+            try:
+                data, hit = self.cached_json(key, lambda: {"html": _http_bytes(url, timeout=self.timeout).decode("utf-8", errors="replace")})
+                parser = _TokyoRowParser(); parser.feed(data["html"])
+                out: list[Release] = []
+                for row in parser.rows:
+                    cells = row.get("cells", [])
+                    anchors = [a for c in cells for a in c.get("links", [])]
+                    magnet = next((a["href"] for a in anchors if a.get("href", "").startswith("magnet:?")), "")
+                    torrent_url = next((a["href"] for a in anchors if a.get("type") == "application/x-bittorrent"), "")
+                    details = next((a["href"] for a in anchors if a.get("href", "").startswith("details.php?id=")), "")
+                    title = next((a.get("text", "").strip() for a in anchors if a.get("type") == "application/x-bittorrent"), "")
+                    ih = extract_hash_from_magnet(magnet)
+                    if not ih or not title:
+                        continue
+                    cell_text = " | ".join(c.get("text", "") for c in cells)
+                    size_match = re.search(r"Size:\s*([^|]+)", cell_text, re.I)
+                    seed_match = re.search(r"(?:^|\s)(\d+)\s*(?:seeders?|S)(?:\s|$)", cell_text, re.I)
+                    leech_match = re.search(r"(?:^|\s)(\d+)\s*(?:leechers?|L)(?:\s|$)", cell_text, re.I)
+                    page = urllib.parse.urljoin(base + "/", details) if details else base
+                    lang, lang_note = language_from_title(title, media, self.name)
+                    out.append(Release(title, ih, self.name, page_url=page, magnet=magnet,
+                                       torrent_url=urllib.parse.urljoin(base + "/", torrent_url) if torrent_url else "",
+                                       size_bytes=parse_size_bytes(size_match.group(1).strip()) if size_match else 0,
+                                       seeders=_safe_int(seed_match.group(1)) if seed_match else None,
+                                       leechers=_safe_int(leech_match.group(1)) if leech_match else None,
+                                       language=lang, language_note=lang_note, quality_tags=quality_tags(title)))
+                return out, "ok", hit
+            except Exception as exc:
+                errors.append(f"{base}: {type(exc).__name__}: {exc}")
+        raise RuntimeError("; ".join(errors))
+
+
+class AnimeToshoSource(CachedSource):
+    """AnimeTosho's public Torznab/Newznab endpoint; supplementary discovery only."""
+    name = "animetosho"
+    endpoint = "https://feed.animetosho.org/api"
+
+    def search(self, query: str) -> tuple[list[Release], str, bool]:
+        params = urllib.parse.urlencode({"t": "search", "q": query, "apikey": "0", "extended": "1"})
+        url = f"{self.endpoint}?{params}"
+        key = ResponseCache.key(self.name, url)
+        data, hit = self.cached_json(key, lambda: {"xml": _http_bytes(url, timeout=self.timeout).decode("utf-8", errors="replace")})
+        try:
+            root = ET.fromstring(data["xml"])
+        except ET.ParseError as exc:
+            raise ValueError("AnimeTosho returned invalid Torznab XML") from exc
+        out: list[Release] = []
+        for item in root.findall("./channel/item"):
+            title = (item.findtext("title") or "").strip()
+            link = item.findtext("link") or ""
+            guid = item.findtext("guid") or link
+            attrs: dict[str, str] = {}
+            for child in item:
+                if child.tag.rsplit("}", 1)[-1] == "attr":
+                    name = child.attrib.get("name", "")
+                    if name:
+                        attrs[name.lower()] = child.attrib.get("value", "")
+            magnet = attrs.get("magneturl", "") or attrs.get("magnet", "")
+            ih = normalize_info_hash(attrs.get("infohash", "")) or extract_hash_from_magnet(magnet)
+            if not ih:
+                ih = extract_hash_from_magnet(guid)
+            if not ih or not title:
+                continue
+            seeds = _safe_int(attrs.get("seeders"))
+            # AnimeTosho may publish synthetic DHT peer counts. Do not treat these as real swarm health.
+            if seeds is not None and seeds >= 30000:
+                seeds = None
+            size = _safe_int(item.findtext("size"), 0) or 0
+            lang, note = language_from_title(title, "anime", self.name)
+            out.append(Release(title, ih, self.name, page_url=guid, magnet=magnet,
+                               size_bytes=size, seeders=seeds,
+                               leechers=_safe_int(attrs.get("peers")), language=lang,
+                               language_note=note, quality_tags=quality_tags(title),
+                               tracker="AnimeTosho", notes=["Supplementary mirror index; large torrents may be omitted." ]))
+        return out, "ok", hit
+
+
+class ProwlarrSource(CachedSource):
+    name = "prowlarr"
+
+    def __init__(self, cache: ResponseCache, base_url: str, api_key: str, timeout: int = DEFAULT_TIMEOUT):
+        super().__init__(cache, timeout=timeout)
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+
+    def indexers(self) -> list[dict[str, Any]]:
+        url = f"{self.base_url}/api/v1/indexer"
+        data = _json_request(url, headers={"X-Api-Key": self.api_key}, timeout=self.timeout)
+        return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
+
+    def search(self, query: str, indexer: dict[str, Any], media: str) -> tuple[list[Release], bool]:
+        idxid = int(indexer["id"])
+        params = urllib.parse.urlencode({"query": query, "type": "search", "indexerIds": str(idxid)})
+        url = f"{self.base_url}/api/v1/search?{params}"
+        key = ResponseCache.key(self.name, f"{idxid}:{url}")
+        rows, hit = self.cached_json(key, lambda: _json_request(url, headers={"X-Api-Key": self.api_key}, timeout=self.timeout))
+        out: list[Release] = []
+        for r in rows if isinstance(rows, list) else []:
+            title = str(r.get("title", "")).strip()
+            ih = normalize_info_hash(str(r.get("infoHash", ""))) or extract_hash_from_magnet(str(r.get("magnetUrl", "")))
+            if not ih or not title:
+                continue
+            tracker = str(indexer.get("name", "Prowlarr"))
+            magnet = str(r.get("magnetUrl", "") or "")
+            seed = _safe_int(r.get("seeders"))
+            lang, note = language_from_title(title, media, tracker.casefold())
+            out.append(Release(title, ih, tracker.casefold().replace(" ", "_"), page_url=str(r.get("guid", "")),
+                               magnet=magnet, torrent_url=str(r.get("downloadUrl", "")),
+                               size_bytes=_safe_int(r.get("size"), 0) or 0, seeders=seed,
+                               leechers=_safe_int(r.get("leechers")), trusted=bool(r.get("isWhitelisted", False)),
+                               language=lang, language_note=note, quality_tags=quality_tags(title), tracker=tracker))
+        return out, hit
+
+
+class DiscoveryEngine:
+    def __init__(self, base_dir: Path, *, timeout: int = DEFAULT_TIMEOUT, cache_ttl: int = CACHE_TTL_SECONDS):
+        self.base_dir = base_dir
+        self.cache = ResponseCache(base_dir / "database" / "discovery" / "responses.sqlite3", ttl=cache_ttl)
+        self.timeout = timeout
+        self.nyaa = NyaaFamilySource("nyaa", ["https://nyaa.si"], {"anime": "1_2", "manga": "3_1"}, self.cache)
+        self.sukebei = NyaaFamilySource("sukebei", ["https://sukebei.nyaa.net", "https://sukebei.nyaa.si"], {"anime": "1_1", "manga": "1_4"}, self.cache)
+        self.nekobt = NekoBTSource(self.cache, timeout=timeout)
+        self.seadex = SeaDexSource(self.cache, timeout=timeout)
+        self.anilist = AniListClient(self.cache, timeout=timeout)
+        self.tokyo = TokyoToshokanSource(self.cache, timeout=timeout)
+        self.animetosho = AnimeToshoSource(self.cache, timeout=timeout)
+
+    def _log(self, message: str) -> None:
+        print(message, flush=True)
+
+    def clear_response_cache(self) -> None:
+        with sqlite3.connect(self.cache.path) as db:
+            db.execute("DELETE FROM responses")
+            db.commit()
+
+    @staticmethod
+    def _write_checkpoint(state_path: Path, progress_path: Path, state: dict[str, Any], *,
+                          status: str, total: int, completed: int, current: str = "",
+                          stage: str = "idle", detail: str = "") -> None:
+        """Atomically persist completed-title state and a small user-readable progress file."""
+        now = int(time.time())
+        state["updated"] = now
+        atomic_write_text(state_path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+        progress = {
+            "status": status, "media": state.get("media"),
+            "completed_titles": int(completed), "total_titles": int(total),
+            "current_title": current, "stage": stage, "detail": detail,
+            "updated_epoch": now, "state_file": str(state_path),
+        }
+        atomic_write_text(progress_path, json.dumps(progress, ensure_ascii=False, indent=2) + "\n")
+
+    def _load_list(self, path: Path) -> list[tuple[str, list[str]]]:
+        entries = []
+        seen = set()
+        for raw in path.read_text(encoding="utf-8-sig").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            aliases = list(dict.fromkeys(x.strip() for x in line.split("|") if x.strip()))
+            if not aliases:
+                continue
+            key = _normal(aliases[0])
+            if key and key not in seen:
+                seen.add(key); entries.append((aliases[0], aliases))
+        return entries
+
+    def _search_one(self, source: Any, query: str, media: str, report: dict[str, Any]) -> list[Release]:
+        try:
+            if source is self.nyaa or source is self.sukebei:
+                releases, status, cached = source.search(query, media)
+            elif source is self.tokyo:
+                releases, status, cached = source.search(query, media)
+            elif source is self.nekobt:
+                if media != "anime":
+                    report[source.name] = {"status": "not_applicable", "results": 0}
+                    return []
+                releases, status, cached = source.search(query)
+            elif source is self.animetosho:
+                if media != "anime":
+                    report[source.name] = {"status": "not_applicable", "results": 0}
+                    return []
+                releases, status, cached = source.search(query)
+            else:
+                releases, status, cached = [], "not_applicable", False
+            prior = report.get(source.name, {"status": "ok", "results": 0, "queries": 0, "cache_hits": 0})
+            prior["status"] = status; prior["results"] += len(releases); prior["queries"] += 1; prior["cache_hits"] += int(cached)
+            if source.name == "nekobt" and getattr(source, "last_errors", None):
+                prior.setdefault("errors", []).extend(source.last_errors)
+            report[source.name] = prior
+            return releases
+        except Exception as exc:
+            prior = report.get(source.name, {"status": "error", "results": 0, "queries": 0, "cache_hits": 0, "errors": []})
+            prior["status"] = "partial_error" if prior.get("results") else "error"
+            prior["queries"] = prior.get("queries", 0) + 1
+            prior.setdefault("errors", []).append(f"{type(exc).__name__}: {exc}")
+            report[source.name] = prior
+            self._log(f"      [WARN] {source.name}: {type(exc).__name__}: {exc}")
+            return []
+
+    def _resolve_metadata(self, aliases: list[str], media: str, status: dict[str, Any]) -> dict[str, Any]:
+        best: dict[str, Any] | None = None
+        best_sim = 0.0
+        best_alias = ""
+        cache_hits = 0
+        queries = 0
+        errors: list[str] = []
+        for alias in aliases[:3]:
+            try:
+                candidate, sim, cachehit = self.anilist.search(alias, media)
+                queries += 1
+                cache_hits += int(cachehit)
+            except Exception as exc:
+                errors.append(f"{type(exc).__name__}: {exc}")
+                continue
+            if candidate and sim > best_sim:
+                best, best_sim, best_alias = candidate, sim, alias
+            if sim >= 0.94:
+                break
+        status["anilist"] = {
+            "status": "ok" if best else ("partial_error" if errors and queries else "error" if errors else "no_match"),
+            "similarity": round(best_sim, 3), "matched_alias": best_alias,
+            "queries": queries, "cache_hits": cache_hits,
+        }
+        if errors:
+            status["anilist"]["errors"] = errors
+        if not best:
+            return {"matched": False, "similarity": round(best_sim, 3)}
+        titles = best.get("title") or {}
+        accepted = best_sim >= 0.82
+        suggested = 0.72 <= best_sim < 0.82
+        # Only a high-confidence match can define a completeness denominator or join SeaDex.
+        result = {
+            "matched": accepted,
+            "suggested_match": suggested,
+            "similarity": round(best_sim, 3),
+            "matched_alias": best_alias,
+            "id": best.get("id"), "idMal": best.get("idMal"),
+            "title_english": titles.get("english"), "title_romaji": titles.get("romaji"),
+            "title_native": titles.get("native"), "format": best.get("format"),
+            "status": best.get("status"), "episodes": best.get("episodes"),
+            "chapters": best.get("chapters"), "volumes": best.get("volumes"),
+            "siteUrl": best.get("siteUrl"), "isAdult": best.get("isAdult"),
+        }
+        if suggested:
+            result["warning"] = "AniList match is suggested only; it will not define completion or trigger SeaDex/episode-ID matching. Review manually."
+        elif not accepted:
+            result["warning"] = "AniList title similarity is too low for a safe metadata match; coverage denominator remains unknown."
+        return result
+
+    def _inspect_release_files(self, rel: Release, media: str, aliases: list[str]) -> bool:
+        """Inspect at most a bounded torrent file tree; cache by info-hash, never extract content."""
+        cache_dir = self.base_dir / "cache" / "intelligence-torrent-files"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        files = load_cached_torrent_files(cache_dir, rel.info_hash)
+        if files is None:
+            try:
+                if rel.source == "nekobt" and rel.source_record_id:
+                    detail, _ = self.nekobt.get_torrent(rel.source_record_id)
+                    raw_files = detail.get("files") or []
+                    files = [str(x.get("path") or x.get("name") or "") for x in raw_files if isinstance(x, dict)]
+                    files = [x for x in files if x]
+                    fsub = str(detail.get("fsub_lang", "") or "").lower()
+                    sub = str(detail.get("sub_lang", "") or "").lower()
+                    audio = str(detail.get("audio_lang", "") or "").lower()
+                    codes = {x.strip() for x in (fsub + "," + sub + "," + audio).split(",")}
+                    if codes & {"en", "eng", "enm"}:
+                        rel.language = "english_verified"
+                        rel.language_note = f"nekoBT torrent details: fsub={fsub or '?'}; sub={sub or '?'}; audio={audio or '?'}"
+                    mediainfo = str(detail.get("mediainfo") or "")
+                    rel.raw["mediainfo_present"] = bool(mediainfo)
+                    rel.raw["file_count"] = len(files)
+                    rel.raw["video_type"] = detail.get("video_type") or rel.raw.get("video_type")
+                    rel.raw["video_codec"] = detail.get("video_codec") or rel.raw.get("video_codec")
+                    detail_codes = {x.strip() for x in (fsub + "," + sub + "," + audio).split(",")}
+                    if detail_codes & {"en", "eng", "enm"}:
+                        rel.language = "english_verified"
+                    if detail.get("otl") is True: rel.quality_tags.append("OTL")
+                    if detail.get("mtl") is True: rel.quality_tags.append("MTL")
+                    if detail.get("hardsub") is True: rel.quality_tags.append("Hard-sub")
+                    elif detail.get("hardsub") is False: rel.quality_tags.append("Softsub")
+                    rel.raw["mediainfo_quality_tags"] = quality_tags(mediainfo)
+                    rel.quality_tags = list(dict.fromkeys(rel.quality_tags + rel.raw["mediainfo_quality_tags"]))
+                elif rel.torrent_url:
+                    payload = _http_bytes(rel.torrent_url, timeout=self.timeout, max_bytes=8 * 1024 * 1024)
+                    files = parse_bencode_torrent_files(payload, max_bytes=8 * 1024 * 1024, max_files=20000)
+                else:
+                    return False
+                if files:
+                    save_cached_torrent_files(cache_dir, rel.info_hash, files)
+            except Exception as exc:
+                rel.notes.append(f"file-tree inspection failed: {type(exc).__name__}: {exc}")
+                return False
+        if not files:
+            rel.notes.append("torrent has no readable file tree")
+            return False
+        units, kind, _ = coverage_from_text(files, media)
+        if units:
+            rel.coverage_units = sorted(set(rel.coverage_units) | set(units))
+            rel.coverage_kind = kind
+            prior_basis = set(rel.coverage_basis.split("+")) if rel.coverage_basis else set()
+            prior_basis.discard("none")
+            prior_basis.add("file_list")
+            rel.coverage_basis = "+".join(sorted(prior_basis))
+        combined_tags = quality_tags(rel.title + " " + " ".join(Path(x).name for x in files[:200]))
+        rel.quality_tags = list(dict.fromkeys(rel.quality_tags + combined_tags))
+        summary = summarize_file_list(files, aliases=aliases, source=rel.source)
+        if summary:
+            rel.raw["file_summary"] = summary
+        rel.raw["file_count"] = len(files)
+        rel.notes.append(f"inspected torrent file tree ({len(files)} files)")
+        return True
+
+    def _enrich_neko_episode_ids(self, releases: list[Release], metadata: dict[str, Any]) -> tuple[set[str], dict[str, str]]:
+        """Translate nekoBT episode IDs to season/episode units using its media catalogue."""
+        if not metadata.get("matched") or not any(r.source == "nekobt" and r.raw.get("media_id") for r in releases):
+            return set(), {}
+        media_ids = list(dict.fromkeys(str(r.raw.get("media_id")) for r in releases if r.raw.get("media_id")))[:6]
+        expected: set[str] = set()
+        id_map: dict[str, str] = {}
+        for media_id in media_ids:
+            try:
+                obj, _ = self.nekobt.get_media(media_id)
+            except Exception as exc:
+                self._log(f"      [WARN] nekoBT media catalogue {media_id}: {type(exc).__name__}: {exc}")
+                continue
+            # Match the API media record to the exact AniList item when an ID is known.
+            # An unrelated/ambiguous record is not allowed to define the denominator.
+            primary = ((obj.get("anilist") or {}).get("primary") or {}).get("id")
+            display = (obj.get("anilist") or {}).get("display_id")
+            expected_id = metadata.get("id")
+            if expected_id:
+                matched_ids = []
+                for value in (primary, display):
+                    parsed_id = _safe_int(value)
+                    if parsed_id is not None:
+                        matched_ids.append(parsed_id)
+                if int(expected_id) not in matched_ids:
+                    continue
+            for ep in obj.get("episodes") or []:
+                if not isinstance(ep, dict) or ep.get("id") is None:
+                    continue
+                number = _safe_int(ep.get("episode"))
+                absolute = _safe_int(ep.get("absolute"))
+                # For a confirmed AniList media match, the catalogue's episode number
+                # is the local episode sequence expected by AniList's episodes count.
+                # Prefer its absolute numbering only when the record supplies it.
+                if absolute and absolute > 0:
+                    unit = f"ep:{absolute}"
+                elif number and number > 0:
+                    unit = f"ep:{number}"
+                else:
+                    continue
+                key = str(ep["id"])
+                id_map[key] = unit
+                expected.add(unit)
+        for rel in releases:
+            raw_ids = rel.raw.get("media_episode_ids") or []
+            mapped = {id_map[str(x)] for x in raw_ids if str(x) in id_map}
+            if mapped:
+                rel.coverage_units = sorted((set(rel.coverage_units) - {f"epid:{x}" for x in raw_ids}) | mapped)
+                rel.coverage_kind = "episode"
+                rel.coverage_basis = "structured_metadata"
+        return expected, id_map
+
+    def scan(self, list_path: Path, media: str, *, include_sukebei: bool = True,
+             use_prowlarr: bool = True, prowlarr_url: str = "http://localhost:9696",
+             prowlarr_key: str = "", max_queries_per_entry: int = 3,
+             min_seeders: int = 2, max_inspect: int = 5,
+             include_unknown_language: bool = False, resume: bool = True) -> Path:
+        if media not in ("anime", "manga"):
+            raise ValueError("media must be anime or manga")
+        if not list_path.is_file():
+            raise FileNotFoundError(f"list not found: {list_path}")
+        entries = self._load_list(list_path)
+        if not entries:
+            raise ValueError("input list has no media entries")
+        out_dir = self.base_dir / "database" / "discovery" / media
+        out_dir.mkdir(parents=True, exist_ok=True)
+        state_path = out_dir / "scan_state.json"
+        progress_path = out_dir / "scan_progress.json"
+        global_sources: dict[str, Any] = {}
+        prowlarr_source: ProwlarrSource | None = None
+        prowlarr_names: list[dict[str, Any]] = []
+
+        source_list: list[Any] = [self.nyaa, self.tokyo]
+        if include_sukebei:
+            source_list.append(self.sukebei)
+        if media == "anime":
+            source_list += [self.nekobt, self.animetosho]
+        if use_prowlarr and prowlarr_key:
+            try:
+                prowlarr_source = ProwlarrSource(self.cache, prowlarr_url, prowlarr_key, timeout=self.timeout)
+                idxs = prowlarr_source.indexers()
+                keywords = ("nyaa", "sukebei", "tokyotosho", "tokyo toshokan", "nekobt", "animetosho", "anime tosho")
+                prowlarr_names = [i for i in idxs
+                    if i.get("enable", True)
+                    and (include_sukebei or "sukebei" not in (str(i.get("name", "")).casefold() + " " + str(i.get("implementationName", "")).casefold()))
+                    and any(k in (str(i.get("name", "")).casefold() + " " + str(i.get("implementationName", "")).casefold()) for k in keywords)]
+                if prowlarr_names:
+                    global_sources["prowlarr"] = {"status": "connected", "indexers": len(prowlarr_names)}
+                else:
+                    global_sources["prowlarr"] = {"status": "connected_no_target_indexers", "results": 0}
+            except Exception as exc:
+                global_sources["prowlarr"] = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
+                prowlarr_source = None
+                prowlarr_names = []
+        elif not use_prowlarr:
+            global_sources["prowlarr"] = {"status": "disabled_by_user"}
+        else:
+            global_sources["prowlarr"] = {"status": "not_configured_no_api_key"}
+
+        if media == "manga":
+            global_sources.update({
+                "nekobt": {"status": "not_applicable_manga_search"},
+                "animetosho": {"status": "not_applicable_manga_search"},
+                "seadex": {"status": "anime_only_quality_index"},
+            })
+        else:
+            global_sources["seadex"] = {"status": "queried_per_title_when_metadata_match_confident"}
+
+        list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
+        scan_options = {
+            "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
+            "prowlarr_url": prowlarr_url if prowlarr_key else "",
+            "prowlarr_configured": bool(prowlarr_key),
+            "prowlarr_indexers": sorted(str(x.get("id")) for x in prowlarr_names),
+            "max_queries_per_entry": int(max_queries_per_entry),
+            "min_seeders": int(min_seeders), "max_inspect": int(max_inspect),
+            "include_unknown_language": bool(include_unknown_language), "timeout": int(self.timeout),
+        }
+        state: dict[str, Any] | None = None
+        if resume and state_path.is_file():
+            try:
+                previous = json.loads(state_path.read_text(encoding="utf-8"))
+                if (previous.get("schema_version") == 2
+                    and previous.get("media") == media
+                    and previous.get("list_sha256") == list_hash
+                    and previous.get("scan_options") == scan_options
+                    and isinstance(previous.get("entries"), list)):
+                    state = previous
+                    self._log(f"[RESUME] Reusing {len(state['entries'])}/{len(entries)} completed title(s); list and options match.")
+                else:
+                    self._log("[RESUME] Existing scan does not match this list/options; starting a fresh scan and preserving the old state.")
+            except Exception as exc:
+                self._log(f"[WARN] Existing scan state is unreadable ({type(exc).__name__}); starting fresh and preserving it.")
+        if state is None:
+            if state_path.is_file():
+                backup = out_dir / f"scan_state.backup-{time.strftime('%Y%m%d-%H%M%S')}.json"
+                suffix = 1
+                while backup.exists():
+                    backup = out_dir / f"scan_state.backup-{time.strftime('%Y%m%d-%H%M%S')}-{suffix}.json"
+                    suffix += 1
+                shutil.copy2(state_path, backup)
+            state = {
+                "schema_version": 2, "media": media, "list_path": str(list_path),
+                "list_sha256": list_hash, "scan_options": scan_options,
+                "created": int(time.time()), "entries": [], "global_sources": global_sources,
+            }
+        state["global_sources"] = global_sources
+        if prowlarr_names:
+            state["prowlarr_indexers"] = [
+                {"id": i.get("id"), "name": i.get("name"), "implementationName": i.get("implementationName")}
+                for i in prowlarr_names
+            ]
+        completed_map = {_normal(str(e.get("display_name", ""))): e for e in state.get("entries", []) if e.get("display_name")}
+        order = {_normal(display): i for i, (display, _aliases) in enumerate(entries)}
+        state["entries"].sort(key=lambda e: order.get(_normal(str(e.get("display_name", ""))), len(order)))
+        self._write_checkpoint(state_path, progress_path, state, status="running",
+                               total=len(entries), completed=len(completed_map),
+                               stage="initializing", detail="Source adapters ready")
+
+        scan_started = time.monotonic()
+        for n, (display, aliases) in enumerate(entries, 1):
+            entry_key = _normal(display)
+            if entry_key in completed_map:
+                self._log(f"[RESUME] {n}/{len(entries)} — {display}: already complete; reusing saved result")
+                self._write_checkpoint(state_path, progress_path, state, status="running",
+                                       total=len(entries), completed=len(completed_map),
+                                       current=display, stage="reusing_checkpoint", detail="Title already scanned")
+                continue
+            entry_started = time.monotonic()
+            bar_width = 22
+            filled = int(bar_width * n / len(entries))
+            self._log(f"\n[{'#' * filled}{'-' * (bar_width - filled)}] {n}/{len(entries)} — {display} — metadata + cross-indexer discovery")
+            self._write_checkpoint(state_path, progress_path, state, status="running",
+                                   total=len(entries), completed=len(completed_map),
+                                   current=display, stage="metadata_matching", detail="Resolving AniList/title metadata")
+            source_status: dict[str, Any] = {}
+            metadata = self._resolve_metadata(aliases, media, source_status)
+            all_releases: dict[str, Release] = {}
+            query_terms = list(dict.fromkeys(aliases[:max(1, max_queries_per_entry)]))
+            for qidx, query in enumerate(query_terms, 1):
+                self._log(f"    query {qidx}/{len(query_terms)}: {query}")
+                for source in source_list:
+                    self._log(f"      -> {source.name}: searching")
+                    for rel in self._search_one(source, query, media, source_status):
+                        existing = all_releases.get(rel.info_hash)
+                        if existing:
+                            self._merge_release(existing, rel)
+                        else:
+                            rel.raw.setdefault("found_in_sources", [rel.source])
+                            all_releases[rel.info_hash] = rel
+                # Prowlarr is a user-managed bridge for indexers whose native web format differs.
+                ps = prowlarr_source
+                for idx in prowlarr_names:
+                    try:
+                        rels, hit = ps.search(query, idx, media)
+                        name = "prowlarr:" + str(idx.get("name", idx.get("id")))
+                        prev = source_status.get(name, {"status": "ok", "results": 0, "queries": 0, "cache_hits": 0})
+                        prev["results"] += len(rels); prev["queries"] += 1; prev["cache_hits"] += int(hit); source_status[name] = prev
+                        for rel in rels:
+                            # Restore actual indexer display in source attribution.
+                            rel.source = name
+                            ex = all_releases.get(rel.info_hash)
+                            if ex: self._merge_release(ex, rel)
+                            else:
+                                rel.raw.setdefault("found_in_sources", [rel.source])
+                                all_releases[rel.info_hash] = rel
+                    except Exception as exc:
+                        name = "prowlarr:" + str(idx.get("name", idx.get("id")))
+                        prev = source_status.get(name, {"status": "error", "results": 0, "queries": 0, "errors": []})
+                        prev["status"] = "partial_error" if prev.get("results") else "error"
+                        prev["queries"] = prev.get("queries", 0) + 1
+                        prev.setdefault("errors", []).append(f"{type(exc).__name__}: {exc}")
+                        source_status[name] = prev
+                        self._log(f"      [WARN] {name}: {type(exc).__name__}: {exc}")
+
+            # SeaDex is queried by AniList ID only after a sufficiently confident title match.
+            if media == "anime" and metadata.get("matched") and metadata.get("similarity", 0) >= 0.82 and metadata.get("id"):
+                try:
+                    sd, status, hit = self.seadex.by_anilist_id(int(metadata["id"]))
+                    source_status["seadex"] = {"status": status, "results": len(sd), "queries": 1, "cache_hits": int(hit)}
+                    for rel in sd:
+                        ex = all_releases.get(rel.info_hash)
+                        if ex: self._merge_release(ex, rel)
+                        else:
+                            rel.raw.setdefault("found_in_sources", [rel.source])
+                            all_releases[rel.info_hash] = rel
+                except Exception as exc:
+                    source_status["seadex"] = {"status": "error", "results": 0, "error": f"{type(exc).__name__}: {exc}"}
+                    self._log(f"      [WARN] seadex: {type(exc).__name__}: {exc}")
+            elif media == "anime":
+                source_status["seadex"] = {"status": "skipped_no_confident_anilist_match", "results": 0}
+
+            releases = list(all_releases.values())
+            # First obtain exact episode identity mapping where nekoBT has a media catalogue.
+            neko_expected, _episode_id_map = self._enrich_neko_episode_ids(releases, metadata) if media == "anime" else (set(), {})
+            # Title-derived coverage is deliberately lower confidence than file-tree/structured episode IDs.
+            for rel in releases:
+                units, kind, basis = coverage_from_text([rel.title], media)
+                if units and not rel.coverage_units:
+                    rel.coverage_units, rel.coverage_kind, rel.coverage_basis = units, kind, basis
+                if rel.language == "unknown":
+                    guessed, why = language_from_title(rel.title, media, rel.source)
+                    if guessed != "unknown": rel.language, rel.language_note = guessed, why
+            # Inspect a bounded set of the highest-ranked candidates; never downloads media data.
+            inspect_count = max(0, min(25, int(max_inspect)))
+            inspect_pool = sorted(releases, key=lambda r: score_release(r, min_seeders=min_seeders), reverse=True)
+            inspected = 0
+            for rel in inspect_pool:
+                if inspected >= inspect_count:
+                    break
+                if not rel.torrent_url and not (rel.source == "nekobt" and rel.source_record_id):
+                    continue
+                inspected += 1
+                self._log(f"    inspect {inspected}/{min(inspect_count, len(inspect_pool))}: {rel.title[:72]}")
+                self._inspect_release_files(rel, media, aliases)
+            # If the catalogue uses ep:N units, map file-list E##/S##E## units into the same scheme.
+            if media == "anime" and neko_expected:
+                available_ep_numbers = {int(x.split(":", 1)[1]) for x in neko_expected if x.startswith("ep:") and x.split(":", 1)[1].isdigit()}
+                if available_ep_numbers:
+                    for rel in releases:
+                        normalised = set()
+                        for unit in rel.coverage_units:
+                            if unit.startswith("ep:") and unit[3:].isdigit() and int(unit[3:]) in available_ep_numbers:
+                                normalised.add(unit)
+                            else:
+                                normalised.add(unit)
+                        rel.coverage_units = sorted(normalised)
+            if media == "anime" and metadata.get("matched") and _safe_int(metadata.get("episodes")):
+                # A confident AniList match is one media entry/season. Map SxxEyy
+                # labels from its release/file names onto that entry's local episode number.
+                for rel in releases:
+                    normalized_units = set()
+                    for unit in rel.coverage_units:
+                        season_match = re.fullmatch(r"s\d+:e(\d+)", unit)
+                        if season_match and int(season_match.group(1)) <= int(metadata["episodes"]):
+                            normalized_units.add(f"ep:{int(season_match.group(1))}")
+                        else:
+                            normalized_units.add(unit)
+                    rel.coverage_units = sorted(normalized_units)
+            expected = self._expected_units(metadata, media, releases, neko_expected)
+            for rel in releases:
+                rel.raw.setdefault("score", score_release(rel, min_seeders=min_seeders))
+            selected, coverage = select_coverage_plan(releases, expected, min_seeders=min_seeders,
+                                                      include_unknown_language=include_unknown_language)
+            state["entries"].append({
+                "display_name": display, "aliases": aliases, "metadata": metadata,
+                "expected_units": sorted(expected), "source_status": source_status,
+                "candidate_count": len(releases), "candidates": [r.to_dict() for r in sorted(releases, key=lambda x: score_release(x, min_seeders=min_seeders), reverse=True)],
+                "selected_plan": [r.info_hash for r in selected], "coverage": coverage,
+            })
+            completed_map[entry_key] = state["entries"][-1]
+            state["entries"].sort(key=lambda e: order.get(_normal(str(e.get("display_name", ""))), len(order)))
+            elapsed = time.monotonic() - entry_started
+            self._log(f"    found {len(releases)} unique candidates; inspected {inspected}; planned {len(selected)} release(s); coverage={coverage.get('percent_label', 'unknown')} [{elapsed:.1f}s]")
+            self._write_checkpoint(state_path, progress_path, state, status="running",
+                                   total=len(entries), completed=len(completed_map),
+                                   current=display, stage="title_complete", detail=f"{len(releases)} candidates; {coverage.get('percent_label', 'unknown')} coverage")
+
+        state["global_sources"] = global_sources
+        state["elapsed_seconds"] = round(time.monotonic() - scan_started, 2)
+        self._write_checkpoint(state_path, progress_path, state, status="finalizing",
+                               total=len(entries), completed=len(completed_map),
+                               stage="outputs", detail="Writing final reports and CSV files")
+        self._write_outputs(out_dir, state, media, min_seeders=min_seeders, include_unknown_language=include_unknown_language)
+        self._write_report(out_dir, state, media)
+        self._write_checkpoint(state_path, progress_path, state, status="completed",
+                               total=len(entries), completed=len(completed_map),
+                               stage="complete", detail="All reports and acquisition-plan files written")
+        self._log(f"\n[DONE] {len(entries)} entries checked; {len(completed_map)} completed/reused in {state['elapsed_seconds']:.1f}s. Output: {out_dir}")
+        return out_dir
+
+    def _expected_units(self, metadata: dict[str, Any], media: str, releases: list[Release], neko_expected: set[str] | None = None) -> set[str]:
+        if not metadata.get("matched"):
+            metadata["coverage_expectation"] = "observed units only; no confident catalogue match"
+            return set()
+        if media == "anime":
+            count = _safe_int(metadata.get("episodes"))
+            if count and 0 < count <= 1000:
+                expected = {f"ep:{i}" for i in range(1, count + 1)}
+                if neko_expected:
+                    matched_catalogue = set(neko_expected) == expected
+                    metadata["nekoBT_episode_catalogue_match"] = matched_catalogue
+                    metadata["coverage_expectation"] = "AniList episode count cross-checked with nekoBT catalogue" if matched_catalogue else "AniList episode count; nekoBT catalogue did not match completely"
+                else:
+                    metadata["coverage_expectation"] = "AniList episode count; title/file units"
+                return expected
+            if neko_expected:
+                metadata["coverage_expectation"] = "nekoBT media episode catalogue (no AniList total available)"
+                return set(neko_expected)
+            metadata["coverage_expectation"] = "observed episode units only; no reliable total episode count"
+            return set()
+        vol_count = _safe_int(metadata.get("volumes"))
+        chapter_count = _safe_int(metadata.get("chapters"))
+        observed_vols = sum(1 for r in releases if any(u.startswith("vol:") for u in r.coverage_units))
+        observed_chapters = sum(1 for r in releases if any(u.startswith("ch:") for u in r.coverage_units))
+        # Choose the catalogue unit that the discovered candidates can actually prove.
+        # Never combine chapters and volumes into one denominator.
+        use_chapters = observed_chapters > observed_vols and chapter_count and 0 < chapter_count <= 10000
+        if use_chapters:
+            metadata["coverage_expectation"] = "AniList chapter count"
+            return {f"ch:{i}" for i in range(1, chapter_count + 1)}
+        if vol_count and 0 < vol_count <= 500:
+            metadata["coverage_expectation"] = "AniList volume count"
+            return {f"vol:{i}" for i in range(1, vol_count + 1)}
+        if chapter_count and 0 < chapter_count <= 10000:
+            metadata["coverage_expectation"] = "AniList chapter count"
+            return {f"ch:{i}" for i in range(1, chapter_count + 1)}
+        metadata["coverage_expectation"] = "observed file/title units only; no reliable total chapter/volume count"
+        return set()
+
+    def _merge_release(self, into: Release, other: Release) -> None:
+        sources = set(into.raw.get("found_in_sources", [into.source]))
+        sources.update(other.raw.get("found_in_sources", [other.source]))
+        sources.add(other.source)
+        into.raw["found_in_sources"] = sorted(sources)
+        if other.seeders is not None and (into.seeders is None or other.seeders > into.seeders):
+            into.seeders = other.seeders
+        if other.leechers is not None and (into.leechers is None or other.leechers > into.leechers):
+            into.leechers = other.leechers
+        if other.size_bytes and not into.size_bytes: into.size_bytes = other.size_bytes
+        if other.magnet and not into.magnet: into.magnet = other.magnet
+        if other.page_url and not into.page_url: into.page_url = other.page_url
+        if other.torrent_url and not into.torrent_url: into.torrent_url = other.torrent_url
+        if other.language == "english_verified": into.language = "english_verified"
+        elif other.language == "english_likely" and into.language == "unknown": into.language = "english_likely"
+        if other.curated_tier == "seadex_best": into.curated_tier = other.curated_tier
+        elif other.curated_tier == "seadex_alt" and not into.curated_tier: into.curated_tier = other.curated_tier
+        into.quality_tags = list(dict.fromkeys(into.quality_tags + other.quality_tags))
+        into.coverage_units = sorted(set(into.coverage_units) | set(other.coverage_units))
+        evidence = {x for x in (into.coverage_basis + "+" + other.coverage_basis).split("+") if x and x != "none"}
+        if evidence:
+            into.coverage_basis = "+".join(sorted(evidence))
+        into.notes = list(dict.fromkeys(into.notes + other.notes))
+        into.raw.update(other.raw)
+
+    def _write_outputs(self, out_dir: Path, state: dict[str, Any], media: str, *, min_seeders: int,
+                       include_unknown_language: bool) -> None:
+        all_candidates: list[dict[str, Any]] = []
+        selected_rows: list[dict[str, str]] = []
+        for entry in state["entries"]:
+            selected_hashes = set(entry.get("selected_plan", []))
+            releases = [Release.from_dict(x) for x in entry.get("candidates", [])]
+            for rel in releases:
+                score = score_release(rel, min_seeders=min_seeders)
+                row = rel.to_dict(); row["media_title"] = entry["display_name"]; row["score"] = round(score, 2)
+                row["selected"] = rel.info_hash in selected_hashes
+                row["availability"] = availability_label(rel, min_seeders)
+                all_candidates.append(row)
+                if rel.info_hash in selected_hashes:
+                    reason = "selected_by_coverage_quality_planner"
+                    if rel.curated_tier == "seadex_best" and rel.coverage_basis == "none": reason = "curated_seadex_best_reference_verify_tracker_and_coverage"
+                    if rel.language == "unknown": reason += "; language_unknown_manual_review"
+                    if rel.seeders is None and rel.cached is not True: reason += "; availability_unknown"
+                    selected_rows.append({
+                        "manga": entry["display_name"], "bucket": "discovery", "role": "primary",
+                        "approved": "review", "verified": "false", "review_reason": reason,
+                        "coverage_type": entry.get("coverage", {}).get("kind", "unknown"),
+                        "coverage_summary": ", ".join(rel.coverage_units[:80]),
+                        "coverage_note": f"basis={rel.coverage_basis}; language={rel.language}; availability={availability_label(rel, min_seeders)}",
+                        "title": rel.title, "size": format_size_bytes(rel.size_bytes), "size_bytes": rel.size_bytes,
+                        "seeders": "" if rel.seeders is None else rel.seeders,
+                        "cached": "" if rel.cached is None else rel.cached,
+                        "editions": ", ".join(rel.quality_tags), "info_hash": rel.info_hash,
+                        "magnet": rel.magnet or f"magnet:?xt=urn:btih:{rel.info_hash}", "nyaa_url": rel.page_url,
+                    })
+
+        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "selected"]
+        with (out_dir / "candidates.csv").open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=all_fields, extrasaction="ignore"); w.writeheader()
+            for row in all_candidates:
+                row["found_in_sources"] = ", ".join(row.get("raw", {}).get("found_in_sources", [row.get("source", "")]))
+                row["quality_tags"] = ", ".join(row.get("quality_tags", [])); row["coverage_units"] = ", ".join(row.get("coverage_units", []))
+                w.writerow(row)
+
+        manifest_fields = ["manga", "bucket", "role", "approved", "verified", "review_reason", "coverage_type", "coverage_summary", "coverage_note", "title", "size", "size_bytes", "seeders", "cached", "editions", "info_hash", "magnet", "nyaa_url"]
+        with (out_dir / "manifest.csv").open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=manifest_fields); w.writeheader(); w.writerows(selected_rows)
+        atomic_write_text(out_dir / "magnets.md", "\n".join(r["magnet"] for r in selected_rows) + ("\n" if selected_rows else ""))
+        plan_fields = ["media_title", "rank", "title", "score", "source", "found_in_sources", "curated_tier", "language", "seeders", "availability", "quality_tags", "coverage_units", "info_hash", "magnet", "page_url", "notes"]
+        with (out_dir / "selected_plan.csv").open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=plan_fields); w.writeheader()
+            for entry in state["entries"]:
+                selected_hashes = set(entry.get("selected_plan", []))
+                selected_releases = [Release.from_dict(x) for x in entry.get("candidates", []) if x.get("info_hash") in selected_hashes]
+                selected_releases.sort(key=lambda r: score_release(r, min_seeders=min_seeders), reverse=True)
+                for rank, rel in enumerate(selected_releases, 1):
+                    w.writerow({"media_title": entry["display_name"], "rank": rank, "title": rel.title,
+                        "score": round(score_release(rel, min_seeders=min_seeders), 2), "source": rel.source,
+                        "found_in_sources": ", ".join(rel.raw.get("found_in_sources", [rel.source])),
+                        "curated_tier": rel.curated_tier, "language": rel.language, "seeders": rel.seeders,
+                        "availability": availability_label(rel, min_seeders), "quality_tags": ", ".join(rel.quality_tags),
+                        "coverage_units": ", ".join(rel.coverage_units), "info_hash": rel.info_hash,
+                        "magnet": rel.magnet, "page_url": rel.page_url, "notes": "; ".join(rel.notes)})
+        coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "completion_status", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
+        with (out_dir / "coverage.csv").open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=coverage_fields); w.writeheader()
+            for entry in state["entries"]:
+                cov = entry.get("coverage", {}); meta = entry.get("metadata", {})
+                w.writerow({"media_title": entry["display_name"], "metadata_match": meta.get("title_english") or meta.get("title_romaji") or "",
+                    "metadata_similarity": meta.get("similarity", ""), "status": meta.get("status", ""),
+                    "completion_status": cov.get("completion_status", "unknown"),
+                    "expected_count": cov.get("expected_count", 0), "covered_count": cov.get("covered_count", 0),
+                    "observed_unit_count": cov.get("observed_unit_count", ""), "percent": cov.get("percent", ""),
+                    "strong_covered_count": cov.get("strong_covered_count", 0),
+                    "strong_percent": cov.get("strong_percent", ""), "title_only_count": cov.get("title_only_count", 0),
+                    "coverage_basis": cov.get("basis", ""),
+                    "expectation_basis": meta.get("coverage_expectation", ""), "candidate_count": entry.get("candidate_count", 0),
+                    "selected_count": len(entry.get("selected_plan", [])), "missing_units": ",".join(cov.get("missing_units", []))})
+        source_rows = []
+        for entry in state["entries"]:
+            for source_name, stat in entry.get("source_status", {}).items():
+                source_rows.append({"media_title": entry["display_name"], "source": source_name, **stat})
+        source_fields = sorted({k for row in source_rows for k in row}) or ["media_title", "source", "status", "results", "queries", "cache_hits", "error"]
+        with (out_dir / "source_health.csv").open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=source_fields, extrasaction="ignore"); w.writeheader(); w.writerows(source_rows)
+        missing_rows = []
+        for entry in state["entries"]:
+            cov = entry.get("coverage", {})
+            for unit in cov.get("missing_units", []):
+                missing_rows.append({"media_title": entry["display_name"], "missing_unit": unit})
+        with (out_dir / "missing_units.csv").open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=["media_title", "missing_unit"]); w.writeheader(); w.writerows(missing_rows)
+    def _write_report(self, out_dir: Path, state: dict[str, Any], media: str) -> None:
+        lines = [f"# Auto-Torrent Intelligence — {media.title()}", "", f"Generated: {time.strftime('%Y-%m-%d %H:%M:%S %z')}", f"Input: `{state['list_path']}`", "", "## Source health", ""]
+        srcs: dict[str, dict[str, int]] = {}
+        for entry in state["entries"]:
+            for src, row in entry.get("source_status", {}).items():
+                item = srcs.setdefault(src, {"ok": 0, "error": 0, "other": 0, "results": 0})
+                st = row.get("status", "other")
+                if st == "ok": item["ok"] += 1
+                elif st in ("error", "partial_error"): item["error"] += 1
+                else: item["other"] += 1
+                item["results"] += int(row.get("results", 0) or 0)
+        for src, row in sorted(srcs.items()):
+            lines.append(f"- **{src}** — {row['results']} candidates; ok={row['ok']}, errors={row['error']}, skipped/other={row['other']}")
+        for src, info in state.get("global_sources", {}).items():
+            lines.append(f"- **{src}** — {info.get('status', 'unknown')}: {info.get('error', '')}")
+        lines += ["", "## Series coverage and acquisition plan", ""]
+        totals = {"known": 0, "covered": 0, "candidates": 0, "selected": 0}
+        for entry in state["entries"]:
+            cov = entry.get("coverage", {})
+            totals["known"] += int(cov.get("expected_count", 0) or 0)
+            totals["covered"] += int(cov.get("covered_count", 0) or 0)
+            totals["candidates"] += int(entry.get("candidate_count", 0) or 0)
+            totals["selected"] += len(entry.get("selected_plan", []))
+            meta = entry.get("metadata", {})
+            meta_label = "AniList match" if meta.get("matched") else "No confident metadata match"
+            lines.append(f"### {entry['display_name']}")
+            lines.append(f"- Metadata: {meta_label}" + (f" ({meta.get('similarity', 0):.0%})" if meta.get("matched") else ""))
+            if meta.get("status"): lines.append(f"- Status: {meta.get('status')} | expected count: episodes={meta.get('episodes')}, chapters={meta.get('chapters')}, volumes={meta.get('volumes')}")
+            if meta.get("coverage_expectation"): lines.append(f"- Completion denominator: {meta.get('coverage_expectation')}")
+            if str(meta.get("status", "")).upper() in ("RELEASING", "NOT_YET_RELEASED"):
+                lines.append("- Warning: AniList marks this title as not fully finished; the episode/chapter denominator may change.")
+            if meta.get("suggested_match"):
+                lines.append(f"- Warning: Suggested metadata match only — {meta.get('title_english') or meta.get('title_romaji') or 'check AniList'}; no completeness claim is based on it.")
+            lines.append(f"- Candidate torrents: **{entry.get('candidate_count', 0)}** | selected plan: **{len(entry.get('selected_plan', []))}**")
+            if cov.get("expected_count"):
+                lines.append(f"- Catalogue coverage: **{cov.get('percent_label', 'unknown')}** ({cov.get('covered_count', 0)}/{cov.get('expected_count', 0)} units; status={cov.get('completion_status', 'unknown')})")
+                lines.append(f"- Strong evidence: **{cov.get('strong_covered_count', 0)}/{cov.get('expected_count', 0)}** units ({cov.get('strong_percent') if cov.get('strong_percent') is not None else 'unknown'}%); title-only claims: {cov.get('title_only_count', 0)}; basis={cov.get('basis', 'unknown')}")
+            else:
+                lines.append(f"- Catalogue coverage: **unknown / observed-only** ({cov.get('observed_unit_count', 0)} explicit units seen; no safe total denominator)")
+                lines.append(f"- Evidence basis: {cov.get('basis', 'unknown')}; no completion percentage asserted")
+            for warning in cov.get("warnings", []): lines.append(f"- Warning: {warning}")
+            candidates = [Release.from_dict(x) for x in entry.get("candidates", [])]
+            top = sorted(candidates, key=lambda r: score_release(r), reverse=True)[:5]
+            if top:
+                lines.append("- Top ranked candidates/references:")
+                for rel in top:
+                    tags = ", ".join(rel.quality_tags) or "no explicit quality tags"
+                    status = "QUALITY REFERENCE ONLY — no tracker swarm matched" if rel.source == "seadex" and rel.seeders is None else availability_label(rel)
+                    lines.append(f"  - {rel.title[:120]} — score {score_release(rel):.1f}; {tags}; language={rel.language}; swarm={status}; source={rel.source}")
+            seadex_refs = [r for r in candidates if r.curated_tier == "seadex_best" and r.source == "seadex"]
+            if seadex_refs:
+                lines.append("- SeaDex Best references (not acquisition-ready until matched to a live tracker result):")
+                for rel in seadex_refs[:5]:
+                    lines.append(f"  - {rel.title[:120]} — {rel.page_url or 'SeaDex record'}")
+            lines.append("")
+        lines += ["## Summary", "", f"- Entries: **{len(state['entries'])}**", f"- Unique candidates: **{totals['candidates']}**", f"- Selected releases for review: **{totals['selected']}**", f"- Known coverage units across entries: **{totals['covered']}/{totals['known']}**", f"- Scan elapsed: **{state.get('elapsed_seconds', 0)} seconds**", "", "## Important interpretation", "", "- `100%` means every unit in the selected metadata denominator is represented. It does not prove every special, OVA, recap, bonus, movie, or regional edition is included.", "- Evidence is separated: `structured_metadata` = tracker catalogue episode IDs; `file_list` = contents of the .torrent metadata; `title` = release-name claim only. A title-claimed 100% is not called verified complete.", "- Even strong coverage is a catalogue/file-list check, not a cryptographic verification of downloaded media contents.", "- Manga uses either chapter or volume denominators, never a mixed chapter+volume percentage.", "- Nyaa/Sukebei RSS search windows are bounded; not finding a result is not proof that no torrent exists.", "- AnimeTosho is supplementary: it skips most torrents above 16 GiB and some large remuxes, so it is not the definitive highest-quality catalogue.", "- SeaDex is a curated anime quality reference, not a torrent host or swarm-health source. A SeaDex-only hash is not put in the acquisition manifest until a tracker provides a downloadable, seeded match.", "- Seed counts are time-sensitive snapshots. Recheck the tracker and TorBox before relying on them.", "- Candidate rows default to `approved=review`. Nothing is submitted automatically.", ""]
+        atomic_write_text(out_dir / "REPORT.md", "\n".join(lines))
+
+
+def availability_label(rel: Release, min_seeders: int = 2) -> str:
+    if rel.cached is True: return "TorBox-cached"
+    if rel.seeders is None: return "unknown-swarm"
+    if rel.seeders <= 0: return "zero-seeders"
+    if rel.seeders < min_seeders: return "low-seeders"
+    if rel.seeders < 5: return "thin-swarm"
+    return "healthy-swarm"
+
+
+def score_release(rel: Release, *, min_seeders: int = 2) -> float:
+    """Transparent, conservative score; SeaDex curation outranks raw resolution tags."""
+    score = 0.0
+    if rel.curated_tier == "seadex_best": score += 100
+    elif rel.curated_tier == "seadex_alt": score += 75
+    if rel.language == "english_verified": score += 25
+    elif rel.language == "english_likely": score += 15
+    elif rel.language == "non_english": score -= 100
+    if rel.seeders is None:
+        score -= 2
+    elif rel.seeders <= 0:
+        score -= 35
+    elif rel.seeders < min_seeders:
+        score -= 20
+    elif rel.seeders < 5:
+        score += 5
+    elif rel.seeders < 10:
+        score += 10
+    else:
+        score += 15
+    if rel.cached is True: score += 30
+    if "Blu-ray" in rel.quality_tags: score += 12
+    if "Remux" in rel.quality_tags: score += 10
+    if "2160p" in rel.quality_tags: score += 10
+    elif "1080p" in rel.quality_tags: score += 8
+    elif "720p" in rel.quality_tags: score += 3
+    if "10-bit" in rel.quality_tags: score += 3
+    if "TrueHD" in rel.quality_tags or "DTS-HD" in rel.quality_tags or "DTS:X" in rel.quality_tags or "FLAC" in rel.quality_tags: score += 3
+    if "AV1" in rel.quality_tags or "HEVC" in rel.quality_tags: score += 1
+    if "OTL" in rel.quality_tags: score += 5
+    if "MTL" in rel.quality_tags: score -= 25
+    if "Softsub" in rel.quality_tags: score += 3
+    if "Hard-sub" in rel.quality_tags: score -= 3
+    if rel.trusted: score += 2
+    source_count = len(set(rel.raw.get("found_in_sources", [rel.source])))
+    score += min(6, max(0, source_count - 1) * 2)
+    # Do not use file size as a proxy for visual quality.
+    if "file_list" in rel.coverage_basis.split("+"): score += 6
+    elif "structured_metadata" in rel.coverage_basis.split("+"): score += 4
+    return score
+
+
+def select_coverage_plan(releases: list[Release], expected: set[str], *, min_seeders: int = 2,
+                         include_unknown_language: bool = False) -> tuple[list[Release], dict[str, Any]]:
+    usable: list[Release] = []
+    for rel in releases:
+        if rel.language == "non_english": continue
+        if rel.language == "unknown" and not include_unknown_language: continue
+        # SeaDex is a curated quality index, not a download host or live swarm source.
+        # A hash only becomes an acquisition candidate after a tracker provides availability.
+        if rel.source == "seadex" and rel.seeders is None and rel.cached is not True: continue
+        if rel.cached is not True and rel.seeders is not None and rel.seeders < min_seeders: continue
+        if rel.cached is not True and rel.seeders is None: continue
+        usable.append(rel)
+
+    # Candidate coverage only includes verified episode/file units. A "Complete" title tag is not
+    # silently expanded to the whole season; it remains a title claim for a human to inspect.
+    universe = set(expected)
+    if not universe:
+        universe = {u for r in usable for u in r.coverage_units}
+    uncovered = set(universe)
+    selected: list[Release] = []
+    remaining = list(usable)
+    while remaining and uncovered:
+        ranked: list[tuple[float, float, int, Release]] = []
+        for rel in remaining:
+            gain = len(set(rel.coverage_units) & uncovered)
+            if gain <= 0: continue
+            total_cov = max(1, len(rel.coverage_units))
+            quality = score_release(rel, min_seeders=min_seeders)
+            # Favor both excellent quality and useful new coverage, with a slight preference for compact plans.
+            utility = quality * 0.65 + (gain / total_cov) * 18 + math.log2(gain + 1) * 5
+            ranked.append((utility, quality, gain, rel))
+        if not ranked: break
+        ranked.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        chosen = ranked[0][3]
+        selected.append(chosen)
+        uncovered -= set(chosen.coverage_units)
+        remaining.remove(chosen)
+
+    # If no candidate has explicit unit coverage, keep the best eligible one as a review suggestion,
+    # never report fabricated completion.
+    if not selected and usable:
+        selected = [max(usable, key=lambda r: score_release(r, min_seeders=min_seeders))]
+
+    covered = universe - uncovered
+    # Distinguish exact file-tree/structured catalogue evidence from release-title claims.
+    strong_units = set()
+    title_units = set()
+    for rel in selected:
+        evidence_kinds = set(rel.coverage_basis.split("+"))
+        target = strong_units if evidence_kinds & {"file_list", "structured_metadata"} else title_units
+        target.update(set(rel.coverage_units) & universe)
+    verified_covered = strong_units & covered
+    title_only_covered = (title_units & covered) - verified_covered
+    expected_known = bool(expected)
+    expected_count = len(expected) if expected_known else 0
+    percent = (len(covered & expected) / expected_count * 100) if expected_known else None
+    verified_percent = (len(verified_covered & expected) / expected_count * 100) if expected_known else None
+    if not expected_known:
+        completion_status = "unknown"
+    elif len(covered) == expected_count and len(verified_covered) == expected_count:
+        completion_status = "catalogue-complete-strong-evidence"
+    elif expected_known and len(covered & expected) == expected_count:
+        completion_status = "title-claimed-complete-needs-file-list-check"
+    elif covered:
+        completion_status = "partially-covered"
+    else:
+        completion_status = "no-proven-coverage"
+    warnings: list[str] = []
+    if not expected:
+        warnings.append("No reliable expected unit count was available; coverage is observed-only and no completion percentage is asserted.")
+    if any(r.language == "unknown" for r in selected):
+        warnings.append("One or more selected candidates have unverified language; review before approval.")
+    if any(r.seeders is None and r.cached is not True for r in selected):
+        warnings.append("At least one selected recommendation has unknown swarm health; verify availability in TorBox before approval.")
+    if uncovered:
+        warnings.append(f"{len(uncovered)} expected unit(s) are not covered by the selected plan.")
+    basis_values = sorted({r.coverage_basis for r in selected if r.coverage_units})
+    basis = "+".join(basis_values) if basis_values else "none"
+    return selected, {
+        "expected_count": expected_count, "covered_count": len(covered),
+        "observed_unit_count": len(universe) if not expected_known else None,
+        "missing_units": sorted(uncovered)[:500] if expected_known else [], "covered_units": sorted(covered)[:500],
+        "percent": round(percent, 1) if percent is not None else None,
+        "percent_label": f"{percent:.1f}%" if percent is not None else "unknown / observed-only",
+        "strong_covered_count": len(verified_covered),
+        "strong_percent": round(verified_percent, 1) if verified_percent is not None else None,
+        "title_only_count": len(title_only_covered),
+        "completion_status": completion_status,
+        "kind": selected[0].coverage_kind if selected else "unknown", "basis": basis,
+        "warnings": warnings,
+    }

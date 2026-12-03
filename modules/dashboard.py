@@ -1,6 +1,8 @@
 """Interactive terminal dashboard, fresh-batch wizard, settings editor, and workflow guide."""
 from __future__ import annotations
 
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -113,7 +115,7 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
 
     line = "=" * 72
     print(f"\n{line}")
-    print(f"  {_greeting()}! Welcome to Auto-Torrent v1.1")
+    print(f"  {_greeting()}! Welcome to Auto-Torrent v2.2.1")
     print(f"  Mother Folder : {paths.base_dir}")
     print(f"  Active Module : {plugin.display_name}  |  Loaded plugins: {', '.join(reg.names())}")
     print(f"  TorBox Auth   : {tb_key_status}")
@@ -122,6 +124,21 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
         f"  Database ({active_media}): {st['fetched_series']} series fetched | "
         f"{st['submitted_done']} submitted/in-account | {st['review_waiting']} in review"
     )
+    if active_media == "manga":
+        try:
+            from .catalogue import status_summary
+            cat = status_summary(paths.media_db_dir("manga") / "manga_catalogue.sqlite3")
+            if cat.get("exists"):
+                print(
+                    "  Acquisition DB : "
+                    f"{cat.get('series', 0)} series | {cat.get('releases', 0)} releases | "
+                    f"{cat.get('manga_tagged', 0)} manga-tagged | "
+                    f"{cat.get('in_account', 0)} in TorBox"
+                )
+            else:
+                print("  Acquisition DB : not initialized (run option 10: Discovery Intelligence)")
+        except Exception as exc:
+            print(f"  Acquisition DB : status unavailable ({type(exc).__name__}: {exc})")
     print(
         f"  Queue Ready    : {st['remaining_cached']} cached (instant) + "
         f"{st['remaining_uncached']} uncached (~{st['estimated_waves']} wave(s) @ "
@@ -297,6 +314,23 @@ def _review_menu(paths: AutoTorrentPaths, media: str, input_fn: Callable[[str], 
             interactive_review_session(manifest, reasons=reasons, input_fn=input_fn)
 
 
+def _run_cli(paths: AutoTorrentPaths, *args: str) -> int:
+    """Run a sibling CLI workflow and stream its output in this terminal."""
+    entrypoint = paths.base_dir / "auto_torrent.py"
+    if not entrypoint.is_file():
+        print(f"CLI entrypoint not found: {entrypoint}")
+        return 2
+    command = [sys.executable, str(entrypoint), *args]
+    print("\n$ " + " ".join(command), flush=True)
+    try:
+        completed = subprocess.run(command, cwd=paths.base_dir, check=False)
+    except OSError as exc:
+        print(f"Could not launch workflow: {exc}")
+        return 2
+    print(f"\n[workflow exit code: {completed.returncode}]")
+    return int(completed.returncode)
+
+
 def run_dashboard(
     paths: AutoTorrentPaths,
     reg: PluginRegistry,
@@ -318,6 +352,10 @@ def run_dashboard(
         print("  7. Doctor & Cache Tools      (Test Nyaa/Prowlarr/TorBox; inspect/clear cache)")
         print("  8. Settings Menu             (Waves, ETA-pool slots, Slow/Stalled timers, keys)")
         print("  9. Workflow Guide & Examples (Fresh batch walkthrough + tmux overnight command)")
+        print(" 10. Discovery Intelligence    (Cross-indexer search -> quality/coverage plan -> catalogue)")
+        print(" 11. Acquisition Catalogue    (Show series/releases/tag state; refresh JSON/Markdown)")
+        print(" 12. TorBox Manga Tag Sync    (Preview first; add/remove only the manga tag)")
+        print(" 13. Submit Current Selection (Preview first; live submit requires confirmation)")
         print("  0. Exit")
 
         choice = _prompt("\nSelect action", "0", input_fn=input_fn)
@@ -497,5 +535,57 @@ def run_dashboard(
 
         elif choice == "9":
             _show_workflow_guide(paths, cfg)
+
+        elif choice == "10":
+            print("\n=== Discovery Intelligence (read-only) ===")
+            print("This searches configured public sources and updates local discovery reports/catalogue.")
+            print("It does NOT submit torrents to TorBox or download torrent payloads.")
+            if _confirm("Start manga discovery now?", True, input_fn=input_fn):
+                _run_cli(paths, "discover", "manga")
+
+        elif choice == "11":
+            print("\n=== Manga Acquisition Catalogue ===")
+            _run_cli(paths, "manga", "catalogue", "status")
+            if _confirm("Regenerate the JSON and Markdown snapshots from SQLite?", False, input_fn=input_fn):
+                _run_cli(paths, "manga", "catalogue", "export-json")
+
+        elif choice == "12":
+            print("\n=== TorBox Manga Tag Reconciliation ===")
+            selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
+            if not selected_plan.is_file():
+                print(f"No current discovery plan found: {selected_plan}")
+                print("Run option 10 first. No account changes were made.")
+                continue
+            print("Step 1/2: preview exact-hash tag changes. This does not edit TorBox.")
+            preview_rc = _run_cli(
+                paths, "manga", "tag-sync", str(selected_plan), "--remove-stale-manga-tag"
+            )
+            if preview_rc == 0 and _confirm(
+                "Apply the previewed changes? This adds 'manga' to selected items and removes only that tag from stale items.",
+                False, input_fn=input_fn,
+            ):
+                _run_cli(
+                    paths, "manga", "tag-sync", str(selected_plan),
+                    "--remove-stale-manga-tag", "--execute"
+                )
+            else:
+                print("Preview only. No TorBox tags were changed.")
+
+        elif choice == "13":
+            print("\n=== Submit Current Intelligence Selection ===")
+            selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
+            if not selected_plan.is_file():
+                print(f"No current discovery plan found: {selected_plan}")
+                print("Run option 10 first. No torrents were submitted.")
+                continue
+            print("Step 1/2: dry-run preview of the English-verified selected plan.")
+            preview_rc = _run_cli(paths, "manga", "submit", "--from-discovery-plan")
+            if preview_rc == 0 and _confirm(
+                "Submit this selection LIVE to TorBox and apply the manga tag to eligible account items?",
+                False, input_fn=input_fn,
+            ):
+                _run_cli(paths, "manga", "submit", "--from-discovery-plan", "--execute")
+            else:
+                print("Preview only. No torrents were submitted.")
         else:
             print("Unknown selection.")
