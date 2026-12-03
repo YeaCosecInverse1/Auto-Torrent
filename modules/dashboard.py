@@ -18,6 +18,7 @@ from .review import (
     format_review_row,
     interactive_review_session,
     summarize_reviews,
+    parse_review_reason_filter,
 )
 from .settings import Settings, load_settings, reset_settings, save_settings
 from .torbox import run_submit_waves
@@ -308,7 +309,7 @@ def _review_menu(paths: AutoTorrentPaths, media: str, input_fn: Callable[[str], 
             return
         if c == "1":
             rfilter = _prompt("Reason to filter (blank = all)", "", input_fn=input_fn)
-            reasons = {rfilter} if rfilter else None
+            reasons = parse_review_reason_filter(rfilter)
             rows = filter_review_rows(manifest, reasons=reasons)
             for row in rows[:50]:
                 print(" ", format_review_row(row))
@@ -319,7 +320,7 @@ def _review_menu(paths: AutoTorrentPaths, media: str, input_fn: Callable[[str], 
             print(f"Approved {ac} cached addon_update row(s) (uncached={au}, backup={bak.name if bak else 'none'}).")
         elif c == "3":
             rfilter = _prompt("Reason to review interactively (blank = all)", "", input_fn=input_fn)
-            reasons = {rfilter} if rfilter else None
+            reasons = parse_review_reason_filter(rfilter)
             interactive_review_session(manifest, reasons=reasons, input_fn=input_fn)
 
 
