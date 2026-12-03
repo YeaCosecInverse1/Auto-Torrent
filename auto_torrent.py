@@ -68,7 +68,7 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_doc.add_argument("--media", choices=plugin_names, default="manga")
 
     p_dis = sub.add_parser("discover", help="Cross-indexer quality/completeness intelligence (read-only discovery)")
-    p_dis.add_argument("media", choices=("anime", "manga"), help="Media type to discover")
+    p_dis.add_argument("media", nargs="?", choices=("anime", "manga"), help="Media type to discover; prompts when omitted")
     p_dis.add_argument("list_path", nargs="?", default=None, help="List path; defaults to the built-in anime/manga list")
     p_dis.add_argument("--no-sukebei", dest="include_sukebei", action="store_false", default=True, help="Skip Sukebei (included by default as a supplementary source)")
     p_dis.add_argument("--no-prowlarr", dest="use_prowlarr", action="store_false", default=True, help="Do not query configured Prowlarr indexers")
@@ -225,6 +225,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "discover":
         from modules.intelligence import DiscoveryEngine
 
+        if args.media is None:
+            try:
+                selected_media = input("Discover which media type? [manga/anime]: ").strip().casefold()
+            except (EOFError, KeyboardInterrupt):
+                print("\nDiscovery cancelled.", file=sys.stderr)
+                return 130
+            if selected_media not in {"manga", "anime"}:
+                print("Error: choose exactly 'manga' or 'anime'.", file=sys.stderr)
+                return 2
+            args.media = selected_media
+
         if args.queries < 1 or args.queries > 10:
             print("Error: --queries must be between 1 and 10.", file=sys.stderr)
             return 2
@@ -257,7 +268,14 @@ def main(argv: list[str] | None = None) -> int:
 
         print("Auto-Torrent Intelligence — read-only discovery", flush=True)
         print(f"Media: {args.media} | List: {list_path}", flush=True)
-        print("Sources: Nyaa, Tokyo Toshokan, Sukebei" + (", nekoBT, AnimeTosho, SeaDex" if args.media == "anime" else "") + (", configured Prowlarr indexers" if prowlarr_key else ""), flush=True)
+        source_names = ["Nyaa", "Tokyo Toshokan"]
+        if args.include_sukebei:
+            source_names.append("Sukebei")
+        if args.media == "anime":
+            source_names.extend(["nekoBT", "AnimeTosho", "SeaDex"])
+        if prowlarr_key:
+            source_names.append("configured Prowlarr indexers")
+        print(f"Sources: {', '.join(source_names)}", flush=True)
         print("No downloads are submitted and no torrent content is downloaded by this command.", flush=True)
         try:
             engine = DiscoveryEngine(paths.base_dir, timeout=args.timeout)
