@@ -1270,6 +1270,8 @@ class DiscoveryEngine:
                 score = score_release(rel, min_seeders=min_seeders)
                 row = rel.to_dict(); row["media_title"] = entry["display_name"]; row["score"] = round(score, 2)
                 row["selected"] = rel.info_hash in selected_hashes
+                row["selection_reason"] = entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, "")
+                row["rejection_reason"] = entry.get("coverage", {}).get("rejection_reasons", {}).get(rel.info_hash, "")
                 row["availability"] = availability_label(rel, min_seeders)
                 all_candidates.append(row)
                 if rel.info_hash in selected_hashes:
@@ -1282,7 +1284,8 @@ class DiscoveryEngine:
                         "approved": "review", "verified": "false", "review_reason": reason,
                         "coverage_type": entry.get("coverage", {}).get("kind", "unknown"),
                         "coverage_summary": ", ".join(rel.coverage_units[:80]),
-                        "coverage_note": f"basis={rel.coverage_basis}; language={rel.language}; availability={availability_label(rel, min_seeders)}",
+                         "coverage_note": f"basis={rel.coverage_basis}; language={rel.language}; availability={availability_label(rel, min_seeders)}",
+                         "selection_reason": entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, ""),
                         "title": rel.title, "size": format_size_bytes(rel.size_bytes), "size_bytes": rel.size_bytes,
                         "seeders": "" if rel.seeders is None else rel.seeders,
                         "cached": "" if rel.cached is None else rel.cached,
@@ -1290,7 +1293,7 @@ class DiscoveryEngine:
                         "magnet": rel.magnet or f"magnet:?xt=urn:btih:{rel.info_hash}", "nyaa_url": rel.page_url,
                     })
 
-        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "selected"]
+        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "selected", "selection_reason", "rejection_reason"]
         with (out_dir / "candidates.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=all_fields, extrasaction="ignore"); w.writeheader()
             for row in all_candidates:
@@ -1298,11 +1301,11 @@ class DiscoveryEngine:
                 row["quality_tags"] = ", ".join(row.get("quality_tags", [])); row["coverage_units"] = ", ".join(row.get("coverage_units", []))
                 w.writerow(row)
 
-        manifest_fields = ["manga", "bucket", "role", "approved", "verified", "review_reason", "coverage_type", "coverage_summary", "coverage_note", "title", "size", "size_bytes", "seeders", "cached", "editions", "info_hash", "magnet", "nyaa_url"]
+        manifest_fields = ["manga", "bucket", "role", "approved", "verified", "review_reason", "coverage_type", "coverage_summary", "coverage_note", "selection_reason", "title", "size", "size_bytes", "seeders", "cached", "editions", "info_hash", "magnet", "nyaa_url"]
         with (out_dir / "manifest.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=manifest_fields); w.writeheader(); w.writerows(selected_rows)
         atomic_write_text(out_dir / "magnets.md", "\n".join(r["magnet"] for r in selected_rows) + ("\n" if selected_rows else ""))
-        plan_fields = ["media_title", "rank", "title", "score", "source", "found_in_sources", "curated_tier", "language", "seeders", "availability", "quality_tags", "coverage_units", "info_hash", "magnet", "page_url", "notes"]
+        plan_fields = ["media_title", "rank", "title", "score", "source", "found_in_sources", "curated_tier", "language", "seeders", "availability", "quality_tags", "coverage_units", "info_hash", "magnet", "page_url", "notes", "selection_reason"]
         with (out_dir / "selected_plan.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=plan_fields); w.writeheader()
             for entry in state["entries"]:
@@ -1316,15 +1319,17 @@ class DiscoveryEngine:
                         "curated_tier": rel.curated_tier, "language": rel.language, "seeders": rel.seeders,
                         "availability": availability_label(rel, min_seeders), "quality_tags": ", ".join(rel.quality_tags),
                         "coverage_units": ", ".join(rel.coverage_units), "info_hash": rel.info_hash,
-                        "magnet": rel.magnet, "page_url": rel.page_url, "notes": "; ".join(rel.notes)})
-        coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "completion_status", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
+                         "magnet": rel.magnet, "page_url": rel.page_url, "notes": "; ".join(rel.notes),
+                         "selection_reason": entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, "")})
+        coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "completion_status", "denominator_confidence", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
         with (out_dir / "coverage.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=coverage_fields); w.writeheader()
             for entry in state["entries"]:
                 cov = entry.get("coverage", {}); meta = entry.get("metadata", {})
                 w.writerow({"media_title": entry["display_name"], "metadata_match": meta.get("title_english") or meta.get("title_romaji") or "",
                     "metadata_similarity": meta.get("similarity", ""), "status": meta.get("status", ""),
-                    "completion_status": cov.get("completion_status", "unknown"),
+                     "completion_status": cov.get("completion_status", "unknown"),
+                     "denominator_confidence": cov.get("denominator_confidence", "unknown"),
                     "expected_count": cov.get("expected_count", 0), "covered_count": cov.get("covered_count", 0),
                     "observed_unit_count": cov.get("observed_unit_count", ""), "percent": cov.get("percent", ""),
                     "strong_covered_count": cov.get("strong_covered_count", 0),
@@ -1386,6 +1391,13 @@ class DiscoveryEngine:
             else:
                 lines.append(f"- Catalogue coverage: **unknown / observed-only** ({cov.get('observed_unit_count', 0)} explicit units seen; no safe total denominator)")
                 lines.append(f"- Evidence basis: {cov.get('basis', 'unknown')}; no completion percentage asserted")
+            if cov.get("alternatives"):
+                alternatives = "; ".join(
+                    f"{item.get('name')}: {item.get('covered_count', 0)}/{item.get('expected_count', 0) or 'unknown'} units, "
+                    f"{len(item.get('selected_hashes', []))} release(s)"
+                    for item in cov["alternatives"]
+                )
+                lines.append(f"- Alternative plans: {alternatives}")
             for warning in cov.get("warnings", []): lines.append(f"- Warning: {warning}")
             candidates = [Release.from_dict(x) for x in entry.get("candidates", [])]
             top = sorted(candidates, key=lambda r: score_release(r), reverse=True)[:5]
@@ -1459,14 +1471,25 @@ def score_release(rel: Release, *, min_seeders: int = 2) -> float:
 def select_coverage_plan(releases: list[Release], expected: set[str], *, min_seeders: int = 2,
                          include_unknown_language: bool = False) -> tuple[list[Release], dict[str, Any]]:
     usable: list[Release] = []
+    rejection_reasons: dict[str, str] = {}
     for rel in releases:
-        if rel.language == "non_english": continue
-        if rel.language == "unknown" and not include_unknown_language: continue
+        if rel.language == "non_english":
+            rejection_reasons[rel.info_hash] = "excluded: known non-English candidate"
+            continue
+        if rel.language == "unknown" and not include_unknown_language:
+            rejection_reasons[rel.info_hash] = "excluded: language unknown (manual opt-in required)"
+            continue
         # SeaDex is a curated quality index, not a download host or live swarm source.
         # A hash only becomes an acquisition candidate after a tracker provides availability.
-        if rel.source == "seadex" and rel.seeders is None and rel.cached is not True: continue
-        if rel.cached is not True and rel.seeders is not None and rel.seeders < min_seeders: continue
-        if rel.cached is not True and rel.seeders is None: continue
+        if rel.source == "seadex" and rel.seeders is None and rel.cached is not True:
+            rejection_reasons[rel.info_hash] = "excluded: SeaDex reference has no matched tracker availability"
+            continue
+        if rel.cached is not True and rel.seeders is not None and rel.seeders < min_seeders:
+            rejection_reasons[rel.info_hash] = f"excluded: {rel.seeders} seeders below minimum {min_seeders}"
+            continue
+        if rel.cached is not True and rel.seeders is None:
+            rejection_reasons[rel.info_hash] = "excluded: uncached swarm health unknown"
+            continue
         usable.append(rel)
 
     # Candidate coverage only includes verified episode/file units. A "Complete" title tag is not
@@ -1498,6 +1521,50 @@ def select_coverage_plan(releases: list[Release], expected: set[str], *, min_see
     # never report fabricated completion.
     if not selected and usable:
         selected = [max(usable, key=lambda r: score_release(r, min_seeders=min_seeders))]
+
+    selected_hashes = {r.info_hash for r in selected}
+    for rel in usable:
+        if rel.info_hash not in selected_hashes:
+            if set(rel.coverage_units) & (uncovered | set().union(*(set(x.coverage_units) for x in selected))):
+                rejection_reasons.setdefault(rel.info_hash, "not selected: another candidate scored better for overlapping coverage")
+            else:
+                rejection_reasons.setdefault(rel.info_hash, "not selected: no new explicit coverage")
+
+    def _alternative(mode: str) -> dict[str, Any]:
+        remaining = list(usable)
+        covered_alt: set[str] = set()
+        chosen_alt: list[Release] = []
+        while remaining:
+            ranked: list[tuple[tuple[Any, ...], Release]] = []
+            for rel in remaining:
+                gain = len(set(rel.coverage_units) & (universe - covered_alt))
+                if gain <= 0:
+                    continue
+                quality = score_release(rel, min_seeders=min_seeders)
+                if mode == "best_quality":
+                    key = (quality, gain)
+                elif mode == "best_cached":
+                    key = (int(rel.cached is True), gain, quality)
+                else:
+                    key = (gain, quality)
+                ranked.append((key, rel))
+            if not ranked:
+                break
+            ranked.sort(key=lambda item: item[0], reverse=True)
+            chosen = ranked[0][1]
+            chosen_alt.append(chosen)
+            covered_alt.update(set(chosen.coverage_units) & universe)
+            remaining.remove(chosen)
+            if universe and covered_alt >= universe:
+                break
+        return {
+            "name": mode,
+            "selected_hashes": [r.info_hash for r in chosen_alt],
+            "covered_count": len(covered_alt),
+            "expected_count": len(expected) if expected else 0,
+            "coverage_percent": round(len(covered_alt & expected) / len(expected) * 100, 1) if expected else None,
+            "quality_score": round(sum(score_release(r, min_seeders=min_seeders) for r in chosen_alt), 1),
+        }
 
     covered = universe - uncovered
     # Distinguish exact file-tree/structured catalogue evidence from release-title claims.
@@ -1545,5 +1612,19 @@ def select_coverage_plan(releases: list[Release], expected: set[str], *, min_see
         "title_only_count": len(title_only_covered),
         "completion_status": completion_status,
         "kind": selected[0].coverage_kind if selected else "unknown", "basis": basis,
+        "denominator_confidence": "catalogue_metadata" if expected_known else "unknown",
+        "selection_reasons": {
+            rel.info_hash: (
+                f"selected: contributes {len(set(rel.coverage_units) & (universe - (set().union(*(set(x.coverage_units) for x in selected if x.info_hash != rel.info_hash)) or set())))} unit(s); "
+                f"quality score {score_release(rel, min_seeders=min_seeders):.1f}"
+            )
+            for rel in selected
+        },
+        "rejection_reasons": rejection_reasons,
+        "alternatives": [
+            _alternative("best_quality"),
+            _alternative("best_coverage"),
+            _alternative("best_cached"),
+        ],
         "warnings": warnings,
     }
