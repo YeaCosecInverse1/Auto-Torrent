@@ -6,6 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from auto_torrent import discovery_source_label
 from modules.dashboard import _pick_list_file, run_dashboard
 from modules.paths import AutoTorrentPaths
 
@@ -34,6 +35,20 @@ class _Registry:
 
 
 class DashboardTests(unittest.TestCase):
+    def test_discovery_source_banner_matches_effective_flags(self):
+        self.assertEqual(
+            discovery_source_label(
+                "manga", include_sukebei=False, prowlarr_configured=True
+            ),
+            "Nyaa, Tokyo Toshokan, configured Prowlarr indexers",
+        )
+        self.assertIn(
+            "Sukebei",
+            discovery_source_label(
+                "manga", include_sukebei=True, prowlarr_configured=False
+            ),
+        )
+
     def test_picker_uses_configured_default_not_alphabetical_first(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)

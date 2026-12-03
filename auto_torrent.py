@@ -50,6 +50,23 @@ def build_queue_config(cfg: Settings, **overrides: object) -> QueueConfig:
     )
 
 
+def discovery_source_label(
+    media: str,
+    *,
+    include_sukebei: bool,
+    prowlarr_configured: bool,
+) -> str:
+    """Describe the sources that the discovery scan will actually query."""
+    names = ["Nyaa", "Tokyo Toshokan"]
+    if include_sukebei:
+        names.append("Sukebei")
+    if media == "anime":
+        names.extend(["nekoBT", "AnimeTosho", "SeaDex"])
+    if prowlarr_configured:
+        names.append("configured Prowlarr indexers")
+    return ", ".join(names)
+
+
 def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="auto_torrent.py",
@@ -268,14 +285,14 @@ def main(argv: list[str] | None = None) -> int:
 
         print("Auto-Torrent Intelligence — read-only discovery", flush=True)
         print(f"Media: {args.media} | List: {list_path}", flush=True)
-        source_names = ["Nyaa", "Tokyo Toshokan"]
-        if args.include_sukebei:
-            source_names.append("Sukebei")
-        if args.media == "anime":
-            source_names.extend(["nekoBT", "AnimeTosho", "SeaDex"])
-        if prowlarr_key:
-            source_names.append("configured Prowlarr indexers")
-        print(f"Sources: {', '.join(source_names)}", flush=True)
+        print(
+            "Sources: " + discovery_source_label(
+                args.media,
+                include_sukebei=args.include_sukebei,
+                prowlarr_configured=bool(prowlarr_key),
+            ),
+            flush=True,
+        )
         print("No downloads are submitted and no torrent content is downloaded by this command.", flush=True)
         try:
             engine = DiscoveryEngine(paths.base_dir, timeout=args.timeout)
