@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 from .core import normalize_info_hash, extract_hash_from_magnet
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def _now() -> int:
@@ -237,6 +237,42 @@ def init_db(db_path: Path) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_release_series_series ON release_series(series_id);
         CREATE INDEX IF NOT EXISTS idx_release_series_hash ON release_series(info_hash);
+        CREATE TABLE IF NOT EXISTS transfers (
+            transfer_id TEXT PRIMARY KEY,
+            info_hash TEXT NOT NULL REFERENCES releases(info_hash) ON DELETE CASCADE,
+            torbox_item_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'pending',
+            source_path TEXT NOT NULL DEFAULT '',
+            destination_path TEXT NOT NULL DEFAULT '',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_transfers_hash ON transfers(info_hash);
+        CREATE TABLE IF NOT EXISTS file_mappings (
+            mapping_id TEXT PRIMARY KEY,
+            transfer_id TEXT REFERENCES transfers(transfer_id) ON DELETE SET NULL,
+            info_hash TEXT NOT NULL REFERENCES releases(info_hash) ON DELETE CASCADE,
+            series_id TEXT REFERENCES series(series_id) ON DELETE SET NULL,
+            original_torrent_file_path TEXT NOT NULL DEFAULT '',
+            original_file_name TEXT NOT NULL DEFAULT '',
+            original_file_size INTEGER,
+            source_file_hash TEXT NOT NULL DEFAULT '',
+            torbox_item_id INTEGER,
+            source_gdrive_file_id TEXT NOT NULL DEFAULT '',
+            source_gdrive_path TEXT NOT NULL DEFAULT '',
+            renamed_file_name TEXT NOT NULL DEFAULT '',
+            final_gdrive_file_id TEXT NOT NULL DEFAULT '',
+            final_gdrive_path TEXT NOT NULL DEFAULT '',
+            destination_file_hash TEXT NOT NULL DEFAULT '',
+            transfer_verification_status TEXT NOT NULL DEFAULT 'pending',
+            rename_status TEXT NOT NULL DEFAULT 'pending',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_file_mappings_hash ON file_mappings(info_hash);
+        CREATE INDEX IF NOT EXISTS idx_file_mappings_transfer ON file_mappings(transfer_id);
         CREATE TABLE IF NOT EXISTS events (
             event_id INTEGER PRIMARY KEY AUTOINCREMENT,
             series_id TEXT,
@@ -624,6 +660,120 @@ def update_gd2gd_record(db_path: Path, info_hash: str, *, renamed_name: str = ""
     return True
 
 
+def record_transfer(
+    db_path: Path,
+    transfer_id: str,
+    info_hash: str,
+    *,
+    status: str = "pending",
+    torbox_item_id: Any = None,
+    source_path: str = "",
+    destination_path: str = "",
+    metadata: dict[str, Any] | None = None,
+) -> bool:
+    """Record a TorBox-to-destination transfer without performing it."""
+    h = normalize_info_hash(info_hash)
+    if not h or not transfer_id.strip():
+        raise ValueError("transfer_id and a valid info-hash are required")
+    init_db(db_path)
+    now = _now()
+    with _connect(db_path) as con:
+        if not con.execute("SELECT 1 FROM releases WHERE info_hash=?", (h,)).fetchone():
+            return False
+        con.execute("""
+            INSERT INTO transfers(transfer_id,info_hash,torbox_item_id,status,source_path,
+                                  destination_path,metadata_json,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(transfer_id) DO UPDATE SET
+                info_hash=excluded.info_hash,
+                torbox_item_id=COALESCE(excluded.torbox_item_id,transfers.torbox_item_id),
+                status=excluded.status,
+                source_path=CASE WHEN excluded.source_path<>'' THEN excluded.source_path ELSE transfers.source_path END,
+                destination_path=CASE WHEN excluded.destination_path<>'' THEN excluded.destination_path ELSE transfers.destination_path END,
+                metadata_json=CASE WHEN excluded.metadata_json<>'{}' THEN excluded.metadata_json ELSE transfers.metadata_json END,
+                updated_at=excluded.updated_at
+        """, (transfer_id, h, torbox_item_id, status, source_path, destination_path, _json(metadata or {}), now, now))
+        row = con.execute("SELECT series_id FROM releases WHERE info_hash=?", (h,)).fetchone()
+        _event(con, row["series_id"] if row else None, h, "transfer_recorded", {
+            "transfer_id": transfer_id, "status": status, "torbox_item_id": torbox_item_id,
+        })
+    return True
+
+
+def record_file_mapping(
+    db_path: Path,
+    mapping_id: str,
+    info_hash: str,
+    *,
+    transfer_id: str = "",
+    series_id: str = "",
+    original_torrent_file_path: str = "",
+    original_file_name: str = "",
+    original_file_size: int | None = None,
+    source_file_hash: str = "",
+    torbox_item_id: Any = None,
+    source_gdrive_file_id: str = "",
+    source_gdrive_path: str = "",
+    renamed_file_name: str = "",
+    final_gdrive_file_id: str = "",
+    final_gdrive_path: str = "",
+    destination_file_hash: str = "",
+    transfer_verification_status: str = "pending",
+    rename_status: str = "pending",
+    metadata: dict[str, Any] | None = None,
+) -> bool:
+    """Upsert one original-to-final file lineage record; never erases originals."""
+    h = normalize_info_hash(info_hash)
+    if not h or not mapping_id.strip():
+        raise ValueError("mapping_id and a valid info-hash are required")
+    init_db(db_path)
+    now = _now()
+    with _connect(db_path) as con:
+        if not con.execute("SELECT 1 FROM releases WHERE info_hash=?", (h,)).fetchone():
+            return False
+        fallback_series = con.execute("SELECT series_id FROM releases WHERE info_hash=?", (h,)).fetchone()
+        sid = series_id or (fallback_series["series_id"] if fallback_series else "")
+        con.execute("""
+            INSERT INTO file_mappings(
+                mapping_id,transfer_id,info_hash,series_id,original_torrent_file_path,
+                original_file_name,original_file_size,source_file_hash,torbox_item_id,
+                source_gdrive_file_id,source_gdrive_path,renamed_file_name,final_gdrive_file_id,
+                final_gdrive_path,destination_file_hash,transfer_verification_status,rename_status,
+                metadata_json,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(mapping_id) DO UPDATE SET
+                transfer_id=COALESCE(NULLIF(excluded.transfer_id,''),file_mappings.transfer_id),
+                series_id=COALESCE(NULLIF(excluded.series_id,''),file_mappings.series_id),
+                original_torrent_file_path=CASE WHEN excluded.original_torrent_file_path<>'' THEN excluded.original_torrent_file_path ELSE file_mappings.original_torrent_file_path END,
+                original_file_name=CASE WHEN excluded.original_file_name<>'' THEN excluded.original_file_name ELSE file_mappings.original_file_name END,
+                original_file_size=COALESCE(excluded.original_file_size,file_mappings.original_file_size),
+                source_file_hash=CASE WHEN excluded.source_file_hash<>'' THEN excluded.source_file_hash ELSE file_mappings.source_file_hash END,
+                torbox_item_id=COALESCE(excluded.torbox_item_id,file_mappings.torbox_item_id),
+                source_gdrive_file_id=CASE WHEN excluded.source_gdrive_file_id<>'' THEN excluded.source_gdrive_file_id ELSE file_mappings.source_gdrive_file_id END,
+                source_gdrive_path=CASE WHEN excluded.source_gdrive_path<>'' THEN excluded.source_gdrive_path ELSE file_mappings.source_gdrive_path END,
+                renamed_file_name=CASE WHEN excluded.renamed_file_name<>'' THEN excluded.renamed_file_name ELSE file_mappings.renamed_file_name END,
+                final_gdrive_file_id=CASE WHEN excluded.final_gdrive_file_id<>'' THEN excluded.final_gdrive_file_id ELSE file_mappings.final_gdrive_file_id END,
+                final_gdrive_path=CASE WHEN excluded.final_gdrive_path<>'' THEN excluded.final_gdrive_path ELSE file_mappings.final_gdrive_path END,
+                destination_file_hash=CASE WHEN excluded.destination_file_hash<>'' THEN excluded.destination_file_hash ELSE file_mappings.destination_file_hash END,
+                transfer_verification_status=excluded.transfer_verification_status,
+                rename_status=excluded.rename_status,
+                metadata_json=CASE WHEN excluded.metadata_json<>'{}' THEN excluded.metadata_json ELSE file_mappings.metadata_json END,
+                updated_at=excluded.updated_at
+        """, (
+            mapping_id, transfer_id, h, sid, original_torrent_file_path,
+            original_file_name, original_file_size, source_file_hash, torbox_item_id,
+            source_gdrive_file_id, source_gdrive_path, renamed_file_name, final_gdrive_file_id,
+            final_gdrive_path, destination_file_hash, transfer_verification_status, rename_status,
+            _json(metadata or {}), now, now,
+        ))
+        _event(con, sid or None, h, "file_mapping_recorded", {
+            "mapping_id": mapping_id, "transfer_id": transfer_id,
+            "original_file_name": original_file_name, "renamed_file_name": renamed_file_name,
+            "final_gdrive_path": final_gdrive_path,
+        })
+    return True
+
+
 def export_json(db_path: Path, json_path: Path | None = None) -> Path:
     """Write a stable, human-readable JSON snapshot. SQLite remains authoritative."""
     init_db(db_path)
@@ -642,10 +792,14 @@ def export_json(db_path: Path, json_path: Path | None = None) -> Path:
             "description": "SQLite is authoritative. This JSON is a readable/exportable snapshot; do not hand-edit it as the primary database.",
             "series_count": len(series_rows),
             "release_count": con.execute("SELECT COUNT(*) FROM releases").fetchone()[0],
+            "transfer_count": con.execute("SELECT COUNT(*) FROM transfers").fetchone()[0],
+            "file_mapping_count": con.execute("SELECT COUNT(*) FROM file_mappings").fetchone()[0],
             "event_count": event_count,
             "recent_events_limit": 5000,
             "recent_events": [],
             "series": [],
+            "transfers": [],
+            "file_mappings": [],
         }
         result["recent_events"] = [{
             "event_id": row["event_id"], "series_id": row["series_id"],
@@ -653,6 +807,32 @@ def export_json(db_path: Path, json_path: Path | None = None) -> Path:
             "type": row["event_type"], "data": _loads(row["payload_json"], {}),
             "created_at": row["created_at"],
         } for row in reversed(event_rows)]
+        result["transfers"] = [
+            {
+                "transfer_id": row["transfer_id"], "info_hash": row["info_hash"],
+                "torbox_item_id": row["torbox_item_id"], "status": row["status"],
+                "source_path": row["source_path"], "destination_path": row["destination_path"],
+                "metadata": _loads(row["metadata_json"], {}),
+                "created_at": row["created_at"], "updated_at": row["updated_at"],
+            }
+            for row in con.execute("SELECT * FROM transfers ORDER BY created_at, transfer_id")
+        ]
+        result["file_mappings"] = [
+            {
+                "mapping_id": row["mapping_id"], "transfer_id": row["transfer_id"],
+                "info_hash": row["info_hash"], "series_id": row["series_id"],
+                "original_torrent_file_path": row["original_torrent_file_path"],
+                "original_file_name": row["original_file_name"], "original_file_size": row["original_file_size"],
+                "source_file_hash": row["source_file_hash"], "torbox_item_id": row["torbox_item_id"],
+                "source_gdrive_file_id": row["source_gdrive_file_id"], "source_gdrive_path": row["source_gdrive_path"],
+                "renamed_file_name": row["renamed_file_name"], "final_gdrive_file_id": row["final_gdrive_file_id"],
+                "final_gdrive_path": row["final_gdrive_path"], "destination_file_hash": row["destination_file_hash"],
+                "transfer_verification_status": row["transfer_verification_status"],
+                "rename_status": row["rename_status"], "metadata": _loads(row["metadata_json"], {}),
+                "created_at": row["created_at"], "updated_at": row["updated_at"],
+            }
+            for row in con.execute("SELECT * FROM file_mappings ORDER BY created_at, mapping_id")
+        ]
         for sr in series_rows:
             releases = con.execute("""
                 SELECT r.* FROM releases r
