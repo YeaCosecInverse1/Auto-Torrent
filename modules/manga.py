@@ -47,6 +47,7 @@ from .core import (
     read_bounded,
     resolve_secret,
 )
+from .identity import parse_identity_list
 from .paths import AutoTorrentPaths
 from .registry import MediaPlugin
 from .settings import Settings
@@ -316,9 +317,15 @@ class ValidationResult:
 # ---------------------------------------------------------------------------
 
 def sanitize_alias(alias: str) -> str:
-    """Fix #5: Strip trailing volume/chapter suffixes (e.g., 'Kurosagi ... v15' -> base title)."""
-    cleaned = ALIAS_TRAILING_RANGE_RE.sub("", (alias or "").strip()).strip()
+    """Return the conservative canonical form used by the list parser."""
+    cleaned = parse_identity_alias(alias)
     return cleaned if cleaned else (alias or "").strip()
+
+
+def parse_identity_alias(alias: str) -> str:
+    """Keep legacy callers working while sharing Phase 2A parsing rules."""
+    from .identity import _clean_alias
+    return _clean_alias(alias)[0]
 
 
 def select_search_aliases(aliases: list[str], *, source: str, include_non_latin: bool) -> list[str]:
@@ -1356,26 +1363,7 @@ def parse_prowlarr_json(raw_bytes: bytes) -> list[Candidate]:
 # ---------------------------------------------------------------------------
 
 def load_manga_list(path: Path) -> list[tuple[str, list[str]]]:
-    entries: list[tuple[str, list[str]]] = []
-    seen: set[str] = set()
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line == "#" or line.startswith("# ") or line.startswith("#\t") or line.startswith("##"):
-            continue
-        raw_aliases = [part.strip() for part in line.split("|") if part.strip()]
-        if not raw_aliases:
-            continue
-        # Fix #5: sanitize trailing v15 / v01-28 tags from aliases & deduplicate
-        clean_aliases = list(dict.fromkeys(sanitize_alias(a) for a in raw_aliases if sanitize_alias(a)))
-        if not clean_aliases:
-            continue
-        display_name = clean_aliases[0]
-        key = make_entry_key(display_name)
-        if key in seen:
-            continue
-        seen.add(key)
-        entries.append((display_name, clean_aliases))
-    return entries
+    return [(entry.canonical, entry.aliases) for entry in parse_identity_list(path)]
 
 
 def load_state(state_path: Path) -> dict[str, Any]:

@@ -86,7 +86,16 @@ def _pick_list_file(paths: AutoTorrentPaths, media: str, default_rel: str, input
     print("  Or type a custom file path.")
 
     default_path = paths.resolve_rel(default_rel)
-    default_hint = "1" if files else (str(default_path) if default_path else "")
+    default_index = next(
+        (i for i, candidate in enumerate(files, 1) if default_path and candidate.resolve() == default_path),
+        None,
+    )
+    if default_index is not None:
+        default_hint = str(default_index)
+    elif default_path and default_path.is_file():
+        default_hint = str(default_path)
+    else:
+        default_hint = ""
     choice = _prompt("Select list number or path", default_hint, input_fn=input_fn)
     if not choice:
         return None

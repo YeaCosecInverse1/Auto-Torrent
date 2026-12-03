@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from modules.dashboard import run_dashboard
+from modules.dashboard import _pick_list_file, run_dashboard
 from modules.paths import AutoTorrentPaths
 
 
@@ -34,6 +34,18 @@ class _Registry:
 
 
 class DashboardTests(unittest.TestCase):
+    def test_picker_uses_configured_default_not_alphabetical_first(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            list_dir = paths.media_list_dir("manga")
+            list_dir.mkdir(parents=True)
+            (list_dir / "list.md").write_text("wrong\n", encoding="utf-8")
+            (list_dir / "manga-clean.txt").write_text("right\n", encoding="utf-8")
+            selected = _pick_list_file(
+                paths, "manga", "lists/manga/manga-clean.txt", lambda _prompt: ""
+            )
+            self.assertEqual(selected, (list_dir / "manga-clean.txt").resolve())
+
     def test_dashboard_identifies_v221_and_exposes_new_workflows(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
