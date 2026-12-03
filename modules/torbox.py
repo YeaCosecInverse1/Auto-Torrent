@@ -53,16 +53,17 @@ def load_auto_tag_selection(
     *,
     include_addons: bool = True,
     include_backups: bool = False,
+    allow_legacy_fallback: bool = False,
 ) -> tuple[set[str] | None, Path]:
     """Load discovery selected hashes as the live submitter's manga-tag gate.
 
-    None means no discovery plan exists, so the approved legacy manifest is
-    the compatibility fallback. An existing but empty plan returns an empty
-    set; a malformed plan raises so the caller can fail closed.
+    By default, a missing discovery plan returns an empty set and disables
+    automatic tagging. ``None`` is returned only when legacy compatibility is
+    explicitly enabled by the caller.
     """
     plan_path = db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
     if not plan_path.is_file():
-        return None, plan_path
+        return (None if allow_legacy_fallback else set()), plan_path
 
     with plan_path.open("r", newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
@@ -840,6 +841,7 @@ def run_submit_waves(
     client: TorBoxClient | None = None,
     manifest_path_override: Path | None = None,
     progress_path_override: Path | None = None,
+    allow_legacy_tagging: bool = False,
 ) -> int:
     manifest_path = manifest_path_override or (db_dir / "manifest.csv")
     prog_path = progress_path_override or (db_dir / "progress.json")
@@ -856,10 +858,13 @@ def run_submit_waves(
     # manga label when a current discovery plan exists.
     try:
         auto_tag_hashes, auto_tag_plan_path = load_auto_tag_selection(
-            db_dir, include_addons=include_addons, include_backups=include_backups
+            db_dir, include_addons=include_addons, include_backups=include_backups,
+            allow_legacy_fallback=allow_legacy_tagging,
         )
         if auto_tag_hashes is None:
-            print("[tag-policy] No discovery selected_plan.csv found; compatibility mode will tag approved-manifest submissions.")
+            print("[tag-policy] Explicit legacy compatibility mode: approved-manifest submissions may receive the manga tag.")
+        elif not auto_tag_plan_path.is_file():
+            print(f"[tag-policy] No current discovery plan found at {auto_tag_plan_path}; automatic manga tagging is disabled (fail-closed).")
         else:
             print(f"[tag-policy] Current plan: {auto_tag_plan_path} | eligible English-verified hashes: {len(auto_tag_hashes):,}")
             if not auto_tag_hashes:

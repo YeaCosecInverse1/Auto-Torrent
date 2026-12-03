@@ -177,6 +177,7 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_s.add_argument("--no-recover-slow", dest="recover_slow", action="store_false", default=None, help="Skip Phase 3 Slow recovery after normal drain")
     p_s.add_argument("--all-account", action="store_true", help="Manage ALL TorBox account torrents (default: managed-only)")
     p_s.add_argument("--from-discovery-plan", action="store_true", help="Submit directly from current discovery selected_plan.csv (English-verified only; separate resumable progress journal)")
+    p_s.add_argument("--allow-legacy-tagging", action="store_true", help="Explicitly allow approved legacy-manifest rows to receive the manga tag when no current plan exists")
     p_s.add_argument("--torbox-key-file", default=None)
 
     p_tag = msub.add_parser(
@@ -568,6 +569,7 @@ def main(argv: list[str] | None = None) -> int:
                 trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
                 manifest_path_override=manifest_override,
                 progress_path_override=progress_override,
+                allow_legacy_tagging=args.allow_legacy_tagging,
             )
 
     return 2
