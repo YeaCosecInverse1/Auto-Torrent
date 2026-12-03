@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 from .core import normalize_info_hash, extract_hash_from_magnet
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _now() -> int:
@@ -222,6 +222,21 @@ def init_db(db_path: Path) -> None:
         CREATE INDEX IF NOT EXISTS idx_releases_series ON releases(series_id);
         CREATE INDEX IF NOT EXISTS idx_releases_selected ON releases(selected_by_planner);
         CREATE INDEX IF NOT EXISTS idx_releases_account ON releases(account_state);
+        CREATE TABLE IF NOT EXISTS release_series (
+            info_hash TEXT NOT NULL REFERENCES releases(info_hash) ON DELETE CASCADE,
+            series_id TEXT NOT NULL REFERENCES series(series_id) ON DELETE CASCADE,
+            association_kind TEXT NOT NULL DEFAULT 'release',
+            association_confidence TEXT NOT NULL DEFAULT 'unknown',
+            coverage_units_json TEXT NOT NULL DEFAULT '[]',
+            edition_label TEXT NOT NULL DEFAULT 'Unspecified edition',
+            selected_by_planner INTEGER NOT NULL DEFAULT 0,
+            selection_rank INTEGER,
+            first_seen_at INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL,
+            PRIMARY KEY(info_hash, series_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_release_series_series ON release_series(series_id);
+        CREATE INDEX IF NOT EXISTS idx_release_series_hash ON release_series(info_hash);
         CREATE TABLE IF NOT EXISTS events (
             event_id INTEGER PRIMARY KEY AUTOINCREMENT,
             series_id TEXT,
@@ -237,6 +252,22 @@ def init_db(db_path: Path) -> None:
         release_columns = {row[1] for row in con.execute("PRAGMA table_info(releases)").fetchall()}
         if "seen_in_latest_scan" not in release_columns:
             con.execute("ALTER TABLE releases ADD COLUMN seen_in_latest_scan INTEGER NOT NULL DEFAULT 1")
+        if "plan_generation_id" not in release_columns:
+            con.execute("ALTER TABLE releases ADD COLUMN plan_generation_id TEXT NOT NULL DEFAULT ''")
+        if "plan_fingerprint" not in release_columns:
+            con.execute("ALTER TABLE releases ADD COLUMN plan_fingerprint TEXT NOT NULL DEFAULT ''")
+        # Backfill the normalized relationship table from the old one-to-one
+        # column. INSERT OR IGNORE makes initialization idempotent.
+        con.execute("""
+            INSERT OR IGNORE INTO release_series(
+                info_hash,series_id,association_kind,association_confidence,
+                coverage_units_json,edition_label,selected_by_planner,selection_rank,
+                first_seen_at,last_seen_at)
+            SELECT info_hash,series_id,'legacy_primary','historical',
+                   coverage_units_json,edition_label,selected_by_planner,selection_rank,
+                   first_seen_at,last_seen_at
+            FROM releases
+        """)
         con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
 
 
@@ -298,6 +329,8 @@ def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
     db_path = base_dir / "database" / media / f"{media}_catalogue.sqlite3"
     init_db(db_path)
     now = _now()
+    plan_fingerprint = _plan_fingerprint(state)
+    plan_generation_id = str(state.get("scan_generation_id") or plan_fingerprint[:16])
     counts = {"series_added": 0, "series_updated": 0, "releases_added": 0, "releases_updated": 0, "not_found": 0}
     with _connect(db_path) as con:
         # A completed scan is a full snapshot. Series removed from the input list
@@ -366,10 +399,11 @@ def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
                     info_hash,series_id,torrent_title,magnet,edition_label,edition_kind,edition_confidence,
                     coverage_kind,coverage_units_json,coverage_summary,found_status,selected_by_planner,
                     language,language_note,source_names_json,source_urls_json,size_bytes,seeders,leechers,
-                    quality_tags_json,curated_tier,score,shared_cache_state,selection_rank,seen_in_latest_scan,first_seen_at,last_seen_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    quality_tags_json,curated_tier,score,shared_cache_state,selection_rank,seen_in_latest_scan,
+                    plan_generation_id,plan_fingerprint,first_seen_at,last_seen_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(info_hash) DO UPDATE SET
-                    series_id=excluded.series_id,torrent_title=excluded.torrent_title,
+                    torrent_title=excluded.torrent_title,
                     magnet=CASE WHEN excluded.magnet<>'' THEN excluded.magnet ELSE releases.magnet END,
                     edition_label=excluded.edition_label,edition_kind=excluded.edition_kind,
                     edition_confidence=excluded.edition_confidence,coverage_kind=excluded.coverage_kind,
@@ -380,16 +414,34 @@ def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
                     size_bytes=excluded.size_bytes,seeders=excluded.seeders,leechers=excluded.leechers,
                     quality_tags_json=excluded.quality_tags_json,curated_tier=excluded.curated_tier,
                     score=excluded.score,last_seen_at=excluded.last_seen_at,selection_rank=excluded.selection_rank,
-                    seen_in_latest_scan=1,
-                    shared_cache_state=CASE WHEN excluded.shared_cache_state='unknown' THEN releases.shared_cache_state ELSE excluded.shared_cache_state END
-                """, (
+                     seen_in_latest_scan=1,plan_generation_id=excluded.plan_generation_id,
+                     plan_fingerprint=excluded.plan_fingerprint,
+                     shared_cache_state=CASE WHEN excluded.shared_cache_state='unknown' THEN releases.shared_cache_state ELSE excluded.shared_cache_state END
+                 """, (
                     h, sid, str(rel.get("title") or ""), str(rel.get("magnet") or f"magnet:?xt=urn:btih:{h}"),
                     edition_label, edition_kind, edition_confidence, _coverage_kind(units, str(rel.get("coverage_kind") or "unknown")),
                     _json(units), coverage_summary(units), "found", selected_flag,
                     str(rel.get("language") or "unknown"), str(rel.get("language_note") or ""),
                     _json(sources), _json(urls), int(rel.get("size_bytes") or 0), rel.get("seeders"), rel.get("leechers"),
-                    _json(rel.get("quality_tags") or []), str(rel.get("curated_tier") or ""), rel.get("score"), cached_state,
-                    rank_map.get(h), 1, int(prior["first_seen_at"]) if prior else now, now,
+                     _json(rel.get("quality_tags") or []), str(rel.get("curated_tier") or ""), rel.get("score"), cached_state,
+                    rank_map.get(h), 1, plan_generation_id, plan_fingerprint,
+                    int(prior["first_seen_at"]) if prior else now, now,
+                 ))
+                con.execute("""
+                    INSERT INTO release_series(
+                        info_hash,series_id,association_kind,association_confidence,
+                        coverage_units_json,edition_label,selected_by_planner,selection_rank,
+                        first_seen_at,last_seen_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(info_hash,series_id) DO UPDATE SET
+                        coverage_units_json=excluded.coverage_units_json,
+                        edition_label=excluded.edition_label,
+                        selected_by_planner=excluded.selected_by_planner,
+                        selection_rank=excluded.selection_rank,
+                        last_seen_at=excluded.last_seen_at
+                """, (
+                    h, sid, "discovery", str(rel.get("association_confidence") or "inferred"),
+                    _json(units), edition_label, selected_flag, rank_map.get(h), now, now,
                 ))
                 counts["releases_updated" if prior else "releases_added"] += 1
                 _event(con, sid, h, "discovery_candidate", {
@@ -399,6 +451,23 @@ def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
         con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_discovery_sync',?)", (str(now),))
     export_json(db_path, base_dir / "database" / media / f"{media}_catalogue.json")
     return counts
+
+
+def _plan_fingerprint(state: dict[str, Any]) -> str:
+    """Fingerprint the current selected plan without using timestamps."""
+    payload = {
+        "media": state.get("media"),
+        "list_sha256": state.get("list_sha256"),
+        "scan_options": state.get("scan_options"),
+        "entries": [
+            {
+                "display_name": entry.get("display_name"),
+                "selected_plan": sorted(normalize_info_hash(x) for x in (entry.get("selected_plan") or []) if normalize_info_hash(x)),
+            }
+            for entry in state.get("entries", [])
+        ],
+    }
+    return hashlib.sha256(_json(payload).encode("utf-8")).hexdigest()
 
 
 def refresh_torbox_snapshot(db_path: Path, account_items: list[dict[str, Any]],
@@ -585,7 +654,13 @@ def export_json(db_path: Path, json_path: Path | None = None) -> Path:
             "created_at": row["created_at"],
         } for row in reversed(event_rows)]
         for sr in series_rows:
-            releases = con.execute("SELECT * FROM releases WHERE series_id=? ORDER BY selected_by_planner DESC, edition_label COLLATE NOCASE, score DESC, torrent_title COLLATE NOCASE", (sr["series_id"],)).fetchall()
+            releases = con.execute("""
+                SELECT r.* FROM releases r
+                JOIN release_series rs ON rs.info_hash=r.info_hash
+                WHERE rs.series_id=?
+                ORDER BY rs.selected_by_planner DESC, r.edition_label COLLATE NOCASE,
+                         r.score DESC, r.torrent_title COLLATE NOCASE
+            """, (sr["series_id"],)).fetchall()
             release_objects = []
             for rr in releases:
                 cached = rr["shared_cache_state"]
@@ -651,7 +726,13 @@ def export_markdown(db_path: Path, markdown_path: Path | None = None) -> Path:
         lines.append(f"**Series:** {len(series_rows)}  |  **Releases:** {con.execute('SELECT COUNT(*) FROM releases').fetchone()[0]}")
         lines.append("")
         for sr in series_rows:
-            releases = con.execute("SELECT * FROM releases WHERE series_id=? ORDER BY selected_by_planner DESC, edition_label COLLATE NOCASE, score DESC, torrent_title COLLATE NOCASE", (sr["series_id"],)).fetchall()
+            releases = con.execute("""
+                SELECT r.* FROM releases r
+                JOIN release_series rs ON rs.info_hash=r.info_hash
+                WHERE rs.series_id=?
+                ORDER BY rs.selected_by_planner DESC, r.edition_label COLLATE NOCASE,
+                         r.score DESC, r.torrent_title COLLATE NOCASE
+            """, (sr["series_id"],)).fetchall()
             lines.append(f"# {sr['main_english_name']}")
             aliases = []
             aliases.extend(_loads(sr["alternate_english_names_json"], []))
