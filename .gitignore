@@ -3,32 +3,13 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Virtual environments
-.venv/
-venv/
-ENV/
-
-# Test, lint, type-check, and coverage artifacts
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-.coverage.*
-htmlcov/
-
-# Build/package output
-build/
-dist/
-*.egg-info/
-
-# Local environment files and credentials
-.env
-.env.*
-!.env.example
+# Credentials — never commit API keys
 auth/*.key
+auth/*.env
 auth/*.txt
-!auth/*.example
 
-# Intentionally NOT ignored:
-# cache/, database/, and lists/ contain this installation's operational
-# state, exports, and user data, which are kept in version control.
+# Nested backup storage — not part of the project (literal space escaped)
+old\ versions/
+
+# Backup archives
+*.zip
