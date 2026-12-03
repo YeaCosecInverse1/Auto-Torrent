@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import random
@@ -47,6 +48,7 @@ from .core import (
     read_bounded,
     resolve_secret,
 )
+from .identity import parse_identity_list
 from .paths import AutoTorrentPaths
 from .registry import MediaPlugin
 from .settings import Settings
@@ -316,9 +318,15 @@ class ValidationResult:
 # ---------------------------------------------------------------------------
 
 def sanitize_alias(alias: str) -> str:
-    """Fix #5: Strip trailing volume/chapter suffixes (e.g., 'Kurosagi ... v15' -> base title)."""
-    cleaned = ALIAS_TRAILING_RANGE_RE.sub("", (alias or "").strip()).strip()
+    """Return the conservative canonical form used by the list parser."""
+    cleaned = parse_identity_alias(alias)
     return cleaned if cleaned else (alias or "").strip()
+
+
+def parse_identity_alias(alias: str) -> str:
+    """Keep legacy callers working while sharing Phase 2A parsing rules."""
+    from .identity import _clean_alias
+    return _clean_alias(alias)[0]
 
 
 def select_search_aliases(aliases: list[str], *, source: str, include_non_latin: bool) -> list[str]:
@@ -1356,26 +1364,25 @@ def parse_prowlarr_json(raw_bytes: bytes) -> list[Candidate]:
 # ---------------------------------------------------------------------------
 
 def load_manga_list(path: Path) -> list[tuple[str, list[str]]]:
-    entries: list[tuple[str, list[str]]] = []
-    seen: set[str] = set()
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line == "#" or line.startswith("# ") or line.startswith("#\t") or line.startswith("##"):
-            continue
-        raw_aliases = [part.strip() for part in line.split("|") if part.strip()]
-        if not raw_aliases:
-            continue
-        # Fix #5: sanitize trailing v15 / v01-28 tags from aliases & deduplicate
-        clean_aliases = list(dict.fromkeys(sanitize_alias(a) for a in raw_aliases if sanitize_alias(a)))
-        if not clean_aliases:
-            continue
-        display_name = clean_aliases[0]
-        key = make_entry_key(display_name)
-        if key in seen:
-            continue
-        seen.add(key)
-        entries.append((display_name, clean_aliases))
-    return entries
+    return [(entry.canonical, entry.aliases) for entry in parse_identity_list(path)]
+
+
+def _scan_fingerprint(list_path: Path, options: dict[str, Any]) -> str:
+    payload = {
+        "input_sha256": hashlib.sha256(list_path.read_bytes()).hexdigest(),
+        "parser_version": 2,
+        "options": options,
+    }
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _entry_fingerprint(display_name: str, aliases: list[str], scan_fingerprint: str) -> str:
+    payload = {"display_name": display_name, "aliases": aliases, "scan": scan_fingerprint}
+    return hashlib.sha256(
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 def load_state(state_path: Path) -> dict[str, Any]:
@@ -1505,9 +1512,25 @@ class MangaPlugin(MediaPlugin):
         torbox_key_file = overrides.get("torbox_key_file", cfg.torbox_key_file)
         prowlarr_key_file = overrides.get("prowlarr_key_file", cfg.prowlarr_key_file)
 
+        scan_options = {
+            "source": source, "bucket_mode": bucket_mode, "include_non_latin": include_non_latin,
+            "fetch_updates": fetch_updates, "inspect_mode": inspect_mode, "max_inspect": max_inspect,
+            "torbox_check": torbox_check, "max_size_gb": max_size_gb,
+        }
+        scan_fingerprint = _scan_fingerprint(list_path, scan_options)
+
         state = load_state(state_path) if resume else load_state(Path("__nonexistent__"))
         state["source_list"] = str(list_path)
         state["backend"] = source
+        state["input_fingerprint"] = hashlib.sha256(list_path.read_bytes()).hexdigest()
+        state["scan_fingerprint"] = scan_fingerprint
+        state["scan_generation_id"] = f"{int(time.time())}-{scan_fingerprint[:12]}"
+        state["latest_entry_keys"] = [make_entry_key(name) for name, _aliases in entries]
+        active_keys = set(state["latest_entry_keys"])
+        for old_key, old_entry in state.get("entries", {}).items():
+            if isinstance(old_entry, dict):
+                old_entry["not_in_latest_input"] = old_key not in active_keys
+        save_state(state_path, state)
 
         max_size_bytes = int(max_size_gb * (1000**3)) if max_size_gb > 0 else 0
 
@@ -1604,7 +1627,11 @@ class MangaPlugin(MediaPlugin):
             for idx, (display_name, aliases) in enumerate(entries, 1):
                 key = make_entry_key(display_name)
                 existing = state["entries"].get(key)
-                if resume and existing and not existing.get("error") and not refresh_coverage:
+                entry_fingerprint = _entry_fingerprint(display_name, aliases, scan_fingerprint)
+                if (
+                    resume and existing and not existing.get("error") and not refresh_coverage
+                    and existing.get("entry_fingerprint") == entry_fingerprint
+                ):
                     print(f"[{idx:03d}/{total:03d}] [skip-resumed] {display_name}")
                     continue
 
@@ -1720,6 +1747,9 @@ class MangaPlugin(MediaPlugin):
                 state["entries"][key] = {
                     "display_name": display_name,
                     "aliases": aliases,
+                    "entry_fingerprint": entry_fingerprint,
+                    "not_in_latest_input": False,
+                    "scan_generation_id": state["scan_generation_id"],
                     "fetched_epoch": int(time.time()),
                     "queries_run": queries_run,
                     "error": "; ".join(entry_errors),
@@ -1767,7 +1797,12 @@ class MangaPlugin(MediaPlugin):
         batch_size = int(overrides.get("batch_size", cfg.batch_size))
 
         state = load_state(state_path)
-        entries = state.get("entries", {})
+        all_entries = state.get("entries", {})
+        latest_keys = set(state.get("latest_entry_keys") or all_entries.keys())
+        entries = {
+            key: value for key, value in all_entries.items()
+            if key in latest_keys and not value.get("not_in_latest_input", False)
+        }
 
         prior_manual_approvals: dict[tuple[str, str, str], str] = {}
         existing_manifest = out_dir / "manifest.csv"

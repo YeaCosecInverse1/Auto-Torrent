@@ -95,6 +95,37 @@ class SelectionTests(unittest.TestCase):
         )
         self.assertGreater(score_release(verified), score_release(mtl))
 
+    def test_planner_exposes_alternatives_and_reasons(self):
+        batch = Release(
+            title="Complete batch", info_hash="1" * 40, source="nyaa", seeders=10,
+            language="english_likely", coverage_units=["vol:1", "vol:2"],
+            coverage_basis="title",
+        )
+        clean_one = Release(
+            title="Volume 1 clean", info_hash="2" * 40, source="nyaa", seeders=10,
+            language="english_verified", coverage_units=["vol:1"],
+            coverage_basis="file_list",
+        )
+        clean_two = Release(
+            title="Volume 2 clean", info_hash="3" * 40, source="nyaa", seeders=10,
+            language="english_verified", coverage_units=["vol:2"],
+            coverage_basis="file_list",
+        )
+        selected, coverage = select_coverage_plan([batch, clean_one, clean_two], {"vol:1", "vol:2"})
+        self.assertEqual(coverage["denominator_confidence"], "catalogue_metadata")
+        self.assertEqual(len(coverage["alternatives"]), 3)
+        self.assertTrue(all("selected_hashes" in item for item in coverage["alternatives"]))
+        self.assertTrue(all(selected_item.info_hash in coverage["selection_reasons"] for selected_item in selected))
+
+    def test_language_unknown_is_excluded_with_explanation(self):
+        unknown = Release(
+            title="Unknown language", info_hash="4" * 40, source="nyaa", seeders=10,
+            language="unknown", coverage_units=["vol:1"], coverage_basis="file_list",
+        )
+        selected, coverage = select_coverage_plan([unknown], {"vol:1"})
+        self.assertEqual(selected, [])
+        self.assertIn("language unknown", coverage["rejection_reasons"][unknown.info_hash])
+
 
 class CacheTests(unittest.TestCase):
     def test_response_cache_round_trip_and_expiry(self):

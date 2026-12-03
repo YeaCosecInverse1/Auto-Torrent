@@ -203,6 +203,7 @@ class SubmitAutoTagTests(unittest.TestCase):
                 submit_delay=0,
                 uncached_delay=0,
                 client=client,
+                allow_legacy_tagging=True,
             )
             self.assertEqual(rc, 0)
             self.assertEqual(client.tagged_ids, [(777, "manga")])

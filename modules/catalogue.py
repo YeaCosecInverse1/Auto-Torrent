@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 from .core import normalize_info_hash, extract_hash_from_magnet
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 
 def _now() -> int:
@@ -222,6 +222,57 @@ def init_db(db_path: Path) -> None:
         CREATE INDEX IF NOT EXISTS idx_releases_series ON releases(series_id);
         CREATE INDEX IF NOT EXISTS idx_releases_selected ON releases(selected_by_planner);
         CREATE INDEX IF NOT EXISTS idx_releases_account ON releases(account_state);
+        CREATE TABLE IF NOT EXISTS release_series (
+            info_hash TEXT NOT NULL REFERENCES releases(info_hash) ON DELETE CASCADE,
+            series_id TEXT NOT NULL REFERENCES series(series_id) ON DELETE CASCADE,
+            association_kind TEXT NOT NULL DEFAULT 'release',
+            association_confidence TEXT NOT NULL DEFAULT 'unknown',
+            coverage_units_json TEXT NOT NULL DEFAULT '[]',
+            edition_label TEXT NOT NULL DEFAULT 'Unspecified edition',
+            selected_by_planner INTEGER NOT NULL DEFAULT 0,
+            selection_rank INTEGER,
+            first_seen_at INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL,
+            PRIMARY KEY(info_hash, series_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_release_series_series ON release_series(series_id);
+        CREATE INDEX IF NOT EXISTS idx_release_series_hash ON release_series(info_hash);
+        CREATE TABLE IF NOT EXISTS transfers (
+            transfer_id TEXT PRIMARY KEY,
+            info_hash TEXT NOT NULL REFERENCES releases(info_hash) ON DELETE CASCADE,
+            torbox_item_id INTEGER,
+            status TEXT NOT NULL DEFAULT 'pending',
+            source_path TEXT NOT NULL DEFAULT '',
+            destination_path TEXT NOT NULL DEFAULT '',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_transfers_hash ON transfers(info_hash);
+        CREATE TABLE IF NOT EXISTS file_mappings (
+            mapping_id TEXT PRIMARY KEY,
+            transfer_id TEXT REFERENCES transfers(transfer_id) ON DELETE SET NULL,
+            info_hash TEXT NOT NULL REFERENCES releases(info_hash) ON DELETE CASCADE,
+            series_id TEXT REFERENCES series(series_id) ON DELETE SET NULL,
+            original_torrent_file_path TEXT NOT NULL DEFAULT '',
+            original_file_name TEXT NOT NULL DEFAULT '',
+            original_file_size INTEGER,
+            source_file_hash TEXT NOT NULL DEFAULT '',
+            torbox_item_id INTEGER,
+            source_gdrive_file_id TEXT NOT NULL DEFAULT '',
+            source_gdrive_path TEXT NOT NULL DEFAULT '',
+            renamed_file_name TEXT NOT NULL DEFAULT '',
+            final_gdrive_file_id TEXT NOT NULL DEFAULT '',
+            final_gdrive_path TEXT NOT NULL DEFAULT '',
+            destination_file_hash TEXT NOT NULL DEFAULT '',
+            transfer_verification_status TEXT NOT NULL DEFAULT 'pending',
+            rename_status TEXT NOT NULL DEFAULT 'pending',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_file_mappings_hash ON file_mappings(info_hash);
+        CREATE INDEX IF NOT EXISTS idx_file_mappings_transfer ON file_mappings(transfer_id);
         CREATE TABLE IF NOT EXISTS events (
             event_id INTEGER PRIMARY KEY AUTOINCREMENT,
             series_id TEXT,
@@ -237,6 +288,22 @@ def init_db(db_path: Path) -> None:
         release_columns = {row[1] for row in con.execute("PRAGMA table_info(releases)").fetchall()}
         if "seen_in_latest_scan" not in release_columns:
             con.execute("ALTER TABLE releases ADD COLUMN seen_in_latest_scan INTEGER NOT NULL DEFAULT 1")
+        if "plan_generation_id" not in release_columns:
+            con.execute("ALTER TABLE releases ADD COLUMN plan_generation_id TEXT NOT NULL DEFAULT ''")
+        if "plan_fingerprint" not in release_columns:
+            con.execute("ALTER TABLE releases ADD COLUMN plan_fingerprint TEXT NOT NULL DEFAULT ''")
+        # Backfill the normalized relationship table from the old one-to-one
+        # column. INSERT OR IGNORE makes initialization idempotent.
+        con.execute("""
+            INSERT OR IGNORE INTO release_series(
+                info_hash,series_id,association_kind,association_confidence,
+                coverage_units_json,edition_label,selected_by_planner,selection_rank,
+                first_seen_at,last_seen_at)
+            SELECT info_hash,series_id,'legacy_primary','historical',
+                   coverage_units_json,edition_label,selected_by_planner,selection_rank,
+                   first_seen_at,last_seen_at
+            FROM releases
+        """)
         con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
 
 
@@ -298,6 +365,8 @@ def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
     db_path = base_dir / "database" / media / f"{media}_catalogue.sqlite3"
     init_db(db_path)
     now = _now()
+    plan_fingerprint = _plan_fingerprint(state)
+    plan_generation_id = str(state.get("scan_generation_id") or plan_fingerprint[:16])
     counts = {"series_added": 0, "series_updated": 0, "releases_added": 0, "releases_updated": 0, "not_found": 0}
     with _connect(db_path) as con:
         # A completed scan is a full snapshot. Series removed from the input list
@@ -366,10 +435,11 @@ def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
                     info_hash,series_id,torrent_title,magnet,edition_label,edition_kind,edition_confidence,
                     coverage_kind,coverage_units_json,coverage_summary,found_status,selected_by_planner,
                     language,language_note,source_names_json,source_urls_json,size_bytes,seeders,leechers,
-                    quality_tags_json,curated_tier,score,shared_cache_state,selection_rank,seen_in_latest_scan,first_seen_at,last_seen_at)
-                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    quality_tags_json,curated_tier,score,shared_cache_state,selection_rank,seen_in_latest_scan,
+                    plan_generation_id,plan_fingerprint,first_seen_at,last_seen_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                     ON CONFLICT(info_hash) DO UPDATE SET
-                    series_id=excluded.series_id,torrent_title=excluded.torrent_title,
+                    torrent_title=excluded.torrent_title,
                     magnet=CASE WHEN excluded.magnet<>'' THEN excluded.magnet ELSE releases.magnet END,
                     edition_label=excluded.edition_label,edition_kind=excluded.edition_kind,
                     edition_confidence=excluded.edition_confidence,coverage_kind=excluded.coverage_kind,
@@ -380,16 +450,34 @@ def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
                     size_bytes=excluded.size_bytes,seeders=excluded.seeders,leechers=excluded.leechers,
                     quality_tags_json=excluded.quality_tags_json,curated_tier=excluded.curated_tier,
                     score=excluded.score,last_seen_at=excluded.last_seen_at,selection_rank=excluded.selection_rank,
-                    seen_in_latest_scan=1,
-                    shared_cache_state=CASE WHEN excluded.shared_cache_state='unknown' THEN releases.shared_cache_state ELSE excluded.shared_cache_state END
-                """, (
+                     seen_in_latest_scan=1,plan_generation_id=excluded.plan_generation_id,
+                     plan_fingerprint=excluded.plan_fingerprint,
+                     shared_cache_state=CASE WHEN excluded.shared_cache_state='unknown' THEN releases.shared_cache_state ELSE excluded.shared_cache_state END
+                 """, (
                     h, sid, str(rel.get("title") or ""), str(rel.get("magnet") or f"magnet:?xt=urn:btih:{h}"),
                     edition_label, edition_kind, edition_confidence, _coverage_kind(units, str(rel.get("coverage_kind") or "unknown")),
                     _json(units), coverage_summary(units), "found", selected_flag,
                     str(rel.get("language") or "unknown"), str(rel.get("language_note") or ""),
                     _json(sources), _json(urls), int(rel.get("size_bytes") or 0), rel.get("seeders"), rel.get("leechers"),
-                    _json(rel.get("quality_tags") or []), str(rel.get("curated_tier") or ""), rel.get("score"), cached_state,
-                    rank_map.get(h), 1, int(prior["first_seen_at"]) if prior else now, now,
+                     _json(rel.get("quality_tags") or []), str(rel.get("curated_tier") or ""), rel.get("score"), cached_state,
+                    rank_map.get(h), 1, plan_generation_id, plan_fingerprint,
+                    int(prior["first_seen_at"]) if prior else now, now,
+                 ))
+                con.execute("""
+                    INSERT INTO release_series(
+                        info_hash,series_id,association_kind,association_confidence,
+                        coverage_units_json,edition_label,selected_by_planner,selection_rank,
+                        first_seen_at,last_seen_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(info_hash,series_id) DO UPDATE SET
+                        coverage_units_json=excluded.coverage_units_json,
+                        edition_label=excluded.edition_label,
+                        selected_by_planner=excluded.selected_by_planner,
+                        selection_rank=excluded.selection_rank,
+                        last_seen_at=excluded.last_seen_at
+                """, (
+                    h, sid, "discovery", str(rel.get("association_confidence") or "inferred"),
+                    _json(units), edition_label, selected_flag, rank_map.get(h), now, now,
                 ))
                 counts["releases_updated" if prior else "releases_added"] += 1
                 _event(con, sid, h, "discovery_candidate", {
@@ -399,6 +487,23 @@ def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
         con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('last_discovery_sync',?)", (str(now),))
     export_json(db_path, base_dir / "database" / media / f"{media}_catalogue.json")
     return counts
+
+
+def _plan_fingerprint(state: dict[str, Any]) -> str:
+    """Fingerprint the current selected plan without using timestamps."""
+    payload = {
+        "media": state.get("media"),
+        "list_sha256": state.get("list_sha256"),
+        "scan_options": state.get("scan_options"),
+        "entries": [
+            {
+                "display_name": entry.get("display_name"),
+                "selected_plan": sorted(normalize_info_hash(x) for x in (entry.get("selected_plan") or []) if normalize_info_hash(x)),
+            }
+            for entry in state.get("entries", [])
+        ],
+    }
+    return hashlib.sha256(_json(payload).encode("utf-8")).hexdigest()
 
 
 def refresh_torbox_snapshot(db_path: Path, account_items: list[dict[str, Any]],
@@ -555,6 +660,120 @@ def update_gd2gd_record(db_path: Path, info_hash: str, *, renamed_name: str = ""
     return True
 
 
+def record_transfer(
+    db_path: Path,
+    transfer_id: str,
+    info_hash: str,
+    *,
+    status: str = "pending",
+    torbox_item_id: Any = None,
+    source_path: str = "",
+    destination_path: str = "",
+    metadata: dict[str, Any] | None = None,
+) -> bool:
+    """Record a TorBox-to-destination transfer without performing it."""
+    h = normalize_info_hash(info_hash)
+    if not h or not transfer_id.strip():
+        raise ValueError("transfer_id and a valid info-hash are required")
+    init_db(db_path)
+    now = _now()
+    with _connect(db_path) as con:
+        if not con.execute("SELECT 1 FROM releases WHERE info_hash=?", (h,)).fetchone():
+            return False
+        con.execute("""
+            INSERT INTO transfers(transfer_id,info_hash,torbox_item_id,status,source_path,
+                                  destination_path,metadata_json,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(transfer_id) DO UPDATE SET
+                info_hash=excluded.info_hash,
+                torbox_item_id=COALESCE(excluded.torbox_item_id,transfers.torbox_item_id),
+                status=excluded.status,
+                source_path=CASE WHEN excluded.source_path<>'' THEN excluded.source_path ELSE transfers.source_path END,
+                destination_path=CASE WHEN excluded.destination_path<>'' THEN excluded.destination_path ELSE transfers.destination_path END,
+                metadata_json=CASE WHEN excluded.metadata_json<>'{}' THEN excluded.metadata_json ELSE transfers.metadata_json END,
+                updated_at=excluded.updated_at
+        """, (transfer_id, h, torbox_item_id, status, source_path, destination_path, _json(metadata or {}), now, now))
+        row = con.execute("SELECT series_id FROM releases WHERE info_hash=?", (h,)).fetchone()
+        _event(con, row["series_id"] if row else None, h, "transfer_recorded", {
+            "transfer_id": transfer_id, "status": status, "torbox_item_id": torbox_item_id,
+        })
+    return True
+
+
+def record_file_mapping(
+    db_path: Path,
+    mapping_id: str,
+    info_hash: str,
+    *,
+    transfer_id: str = "",
+    series_id: str = "",
+    original_torrent_file_path: str = "",
+    original_file_name: str = "",
+    original_file_size: int | None = None,
+    source_file_hash: str = "",
+    torbox_item_id: Any = None,
+    source_gdrive_file_id: str = "",
+    source_gdrive_path: str = "",
+    renamed_file_name: str = "",
+    final_gdrive_file_id: str = "",
+    final_gdrive_path: str = "",
+    destination_file_hash: str = "",
+    transfer_verification_status: str = "pending",
+    rename_status: str = "pending",
+    metadata: dict[str, Any] | None = None,
+) -> bool:
+    """Upsert one original-to-final file lineage record; never erases originals."""
+    h = normalize_info_hash(info_hash)
+    if not h or not mapping_id.strip():
+        raise ValueError("mapping_id and a valid info-hash are required")
+    init_db(db_path)
+    now = _now()
+    with _connect(db_path) as con:
+        if not con.execute("SELECT 1 FROM releases WHERE info_hash=?", (h,)).fetchone():
+            return False
+        fallback_series = con.execute("SELECT series_id FROM releases WHERE info_hash=?", (h,)).fetchone()
+        sid = series_id or (fallback_series["series_id"] if fallback_series else "")
+        con.execute("""
+            INSERT INTO file_mappings(
+                mapping_id,transfer_id,info_hash,series_id,original_torrent_file_path,
+                original_file_name,original_file_size,source_file_hash,torbox_item_id,
+                source_gdrive_file_id,source_gdrive_path,renamed_file_name,final_gdrive_file_id,
+                final_gdrive_path,destination_file_hash,transfer_verification_status,rename_status,
+                metadata_json,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(mapping_id) DO UPDATE SET
+                transfer_id=COALESCE(NULLIF(excluded.transfer_id,''),file_mappings.transfer_id),
+                series_id=COALESCE(NULLIF(excluded.series_id,''),file_mappings.series_id),
+                original_torrent_file_path=CASE WHEN excluded.original_torrent_file_path<>'' THEN excluded.original_torrent_file_path ELSE file_mappings.original_torrent_file_path END,
+                original_file_name=CASE WHEN excluded.original_file_name<>'' THEN excluded.original_file_name ELSE file_mappings.original_file_name END,
+                original_file_size=COALESCE(excluded.original_file_size,file_mappings.original_file_size),
+                source_file_hash=CASE WHEN excluded.source_file_hash<>'' THEN excluded.source_file_hash ELSE file_mappings.source_file_hash END,
+                torbox_item_id=COALESCE(excluded.torbox_item_id,file_mappings.torbox_item_id),
+                source_gdrive_file_id=CASE WHEN excluded.source_gdrive_file_id<>'' THEN excluded.source_gdrive_file_id ELSE file_mappings.source_gdrive_file_id END,
+                source_gdrive_path=CASE WHEN excluded.source_gdrive_path<>'' THEN excluded.source_gdrive_path ELSE file_mappings.source_gdrive_path END,
+                renamed_file_name=CASE WHEN excluded.renamed_file_name<>'' THEN excluded.renamed_file_name ELSE file_mappings.renamed_file_name END,
+                final_gdrive_file_id=CASE WHEN excluded.final_gdrive_file_id<>'' THEN excluded.final_gdrive_file_id ELSE file_mappings.final_gdrive_file_id END,
+                final_gdrive_path=CASE WHEN excluded.final_gdrive_path<>'' THEN excluded.final_gdrive_path ELSE file_mappings.final_gdrive_path END,
+                destination_file_hash=CASE WHEN excluded.destination_file_hash<>'' THEN excluded.destination_file_hash ELSE file_mappings.destination_file_hash END,
+                transfer_verification_status=excluded.transfer_verification_status,
+                rename_status=excluded.rename_status,
+                metadata_json=CASE WHEN excluded.metadata_json<>'{}' THEN excluded.metadata_json ELSE file_mappings.metadata_json END,
+                updated_at=excluded.updated_at
+        """, (
+            mapping_id, transfer_id, h, sid, original_torrent_file_path,
+            original_file_name, original_file_size, source_file_hash, torbox_item_id,
+            source_gdrive_file_id, source_gdrive_path, renamed_file_name, final_gdrive_file_id,
+            final_gdrive_path, destination_file_hash, transfer_verification_status, rename_status,
+            _json(metadata or {}), now, now,
+        ))
+        _event(con, sid or None, h, "file_mapping_recorded", {
+            "mapping_id": mapping_id, "transfer_id": transfer_id,
+            "original_file_name": original_file_name, "renamed_file_name": renamed_file_name,
+            "final_gdrive_path": final_gdrive_path,
+        })
+    return True
+
+
 def export_json(db_path: Path, json_path: Path | None = None) -> Path:
     """Write a stable, human-readable JSON snapshot. SQLite remains authoritative."""
     init_db(db_path)
@@ -573,10 +792,14 @@ def export_json(db_path: Path, json_path: Path | None = None) -> Path:
             "description": "SQLite is authoritative. This JSON is a readable/exportable snapshot; do not hand-edit it as the primary database.",
             "series_count": len(series_rows),
             "release_count": con.execute("SELECT COUNT(*) FROM releases").fetchone()[0],
+            "transfer_count": con.execute("SELECT COUNT(*) FROM transfers").fetchone()[0],
+            "file_mapping_count": con.execute("SELECT COUNT(*) FROM file_mappings").fetchone()[0],
             "event_count": event_count,
             "recent_events_limit": 5000,
             "recent_events": [],
             "series": [],
+            "transfers": [],
+            "file_mappings": [],
         }
         result["recent_events"] = [{
             "event_id": row["event_id"], "series_id": row["series_id"],
@@ -584,8 +807,40 @@ def export_json(db_path: Path, json_path: Path | None = None) -> Path:
             "type": row["event_type"], "data": _loads(row["payload_json"], {}),
             "created_at": row["created_at"],
         } for row in reversed(event_rows)]
+        result["transfers"] = [
+            {
+                "transfer_id": row["transfer_id"], "info_hash": row["info_hash"],
+                "torbox_item_id": row["torbox_item_id"], "status": row["status"],
+                "source_path": row["source_path"], "destination_path": row["destination_path"],
+                "metadata": _loads(row["metadata_json"], {}),
+                "created_at": row["created_at"], "updated_at": row["updated_at"],
+            }
+            for row in con.execute("SELECT * FROM transfers ORDER BY created_at, transfer_id")
+        ]
+        result["file_mappings"] = [
+            {
+                "mapping_id": row["mapping_id"], "transfer_id": row["transfer_id"],
+                "info_hash": row["info_hash"], "series_id": row["series_id"],
+                "original_torrent_file_path": row["original_torrent_file_path"],
+                "original_file_name": row["original_file_name"], "original_file_size": row["original_file_size"],
+                "source_file_hash": row["source_file_hash"], "torbox_item_id": row["torbox_item_id"],
+                "source_gdrive_file_id": row["source_gdrive_file_id"], "source_gdrive_path": row["source_gdrive_path"],
+                "renamed_file_name": row["renamed_file_name"], "final_gdrive_file_id": row["final_gdrive_file_id"],
+                "final_gdrive_path": row["final_gdrive_path"], "destination_file_hash": row["destination_file_hash"],
+                "transfer_verification_status": row["transfer_verification_status"],
+                "rename_status": row["rename_status"], "metadata": _loads(row["metadata_json"], {}),
+                "created_at": row["created_at"], "updated_at": row["updated_at"],
+            }
+            for row in con.execute("SELECT * FROM file_mappings ORDER BY created_at, mapping_id")
+        ]
         for sr in series_rows:
-            releases = con.execute("SELECT * FROM releases WHERE series_id=? ORDER BY selected_by_planner DESC, edition_label COLLATE NOCASE, score DESC, torrent_title COLLATE NOCASE", (sr["series_id"],)).fetchall()
+            releases = con.execute("""
+                SELECT r.* FROM releases r
+                JOIN release_series rs ON rs.info_hash=r.info_hash
+                WHERE rs.series_id=?
+                ORDER BY rs.selected_by_planner DESC, r.edition_label COLLATE NOCASE,
+                         r.score DESC, r.torrent_title COLLATE NOCASE
+            """, (sr["series_id"],)).fetchall()
             release_objects = []
             for rr in releases:
                 cached = rr["shared_cache_state"]
@@ -651,7 +906,13 @@ def export_markdown(db_path: Path, markdown_path: Path | None = None) -> Path:
         lines.append(f"**Series:** {len(series_rows)}  |  **Releases:** {con.execute('SELECT COUNT(*) FROM releases').fetchone()[0]}")
         lines.append("")
         for sr in series_rows:
-            releases = con.execute("SELECT * FROM releases WHERE series_id=? ORDER BY selected_by_planner DESC, edition_label COLLATE NOCASE, score DESC, torrent_title COLLATE NOCASE", (sr["series_id"],)).fetchall()
+            releases = con.execute("""
+                SELECT r.* FROM releases r
+                JOIN release_series rs ON rs.info_hash=r.info_hash
+                WHERE rs.series_id=?
+                ORDER BY rs.selected_by_planner DESC, r.edition_label COLLATE NOCASE,
+                         r.score DESC, r.torrent_title COLLATE NOCASE
+            """, (sr["series_id"],)).fetchall()
             lines.append(f"# {sr['main_english_name']}")
             aliases = []
             aliases.extend(_loads(sr["alternate_english_names_json"], []))

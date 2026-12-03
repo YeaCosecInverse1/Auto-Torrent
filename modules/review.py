@@ -67,6 +67,14 @@ def filter_review_rows(
     return out
 
 
+def parse_review_reason_filter(value: str | None) -> set[str] | None:
+    """Interpret blank, ``all`` and ``*`` as the complete review queue."""
+    text = (value or "").strip()
+    if not text or text.casefold() in {"all", "*"}:
+        return None
+    return {text}
+
+
 def format_review_row(r: dict[str, str]) -> str:
     return (
         f"[{r.get('review_reason', ''):21s}] {r.get('manga', '')} ({r.get('bucket', '')}:{r.get('role', '')}) "
@@ -132,23 +140,35 @@ def interactive_review_session(
         return 0
 
     changed = 0
+    interrupted = False
     print(f"Reviewing {len(targets)} item(s). Commands: [y]es, [n]o (keep review), [d]rop (set no), [q]uit & save.")
-    for pos, row_idx in enumerate(targets, 1):
-        r = rows[row_idx]
-        print(f"\n({pos}/{len(targets)}) {format_review_row(r)}")
-        ans = input_fn("Approve? [y/n/d/q]: ").strip().lower()
-        if ans == "y":
-            r["approved"] = "yes"
-            changed += 1
-        elif ans == "d":
-            r["approved"] = "no"
-            changed += 1
-        elif ans == "q":
-            break
-
-    if changed > 0:
-        bak = write_manifest_with_backup(manifest_path, fields, rows)
-        print(f"Saved {changed} change(s) to {manifest_path} (backup: {bak.name}).")
+    try:
+        for pos, row_idx in enumerate(targets, 1):
+            r = rows[row_idx]
+            print(f"\n({pos}/{len(targets)}) {format_review_row(r)}")
+            ans = input_fn("Approve? [y/n/d/q]: ").strip().lower()
+            if ans == "y":
+                r["approved"] = "yes"
+                changed += 1
+            elif ans == "d":
+                r["approved"] = "no"
+                changed += 1
+            elif ans == "q":
+                break
+            # Persist each decision so a later interruption cannot lose it.
+            if ans in {"y", "d"}:
+                bak = write_manifest_with_backup(manifest_path, fields, rows)
+                print(f"Saved decision {changed} (backup: {bak.name}).")
+    except KeyboardInterrupt:
+        interrupted = True
+        if changed:
+            bak = write_manifest_with_backup(manifest_path, fields, rows)
+            print(f"\nInterrupted; saved {changed} decision(s) (backup: {bak.name}).")
+        else:
+            print("\nInterrupted; no changes made.")
+    if changed > 0 and not interrupted:
+        print(f"Saved {changed} change(s) to {manifest_path}.")
     else:
-        print("No changes made.")
+        if not interrupted and changed == 0:
+            print("No changes made.")
     return changed

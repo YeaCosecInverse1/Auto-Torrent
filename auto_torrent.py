@@ -50,6 +50,23 @@ def build_queue_config(cfg: Settings, **overrides: object) -> QueueConfig:
     )
 
 
+def discovery_source_label(
+    media: str,
+    *,
+    include_sukebei: bool,
+    prowlarr_configured: bool,
+) -> str:
+    """Describe the sources that the discovery scan will actually query."""
+    names = ["Nyaa", "Tokyo Toshokan"]
+    if include_sukebei:
+        names.append("Sukebei")
+    if media == "anime":
+        names.extend(["nekoBT", "AnimeTosho", "SeaDex"])
+    if prowlarr_configured:
+        names.append("configured Prowlarr indexers")
+    return ", ".join(names)
+
+
 def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="auto_torrent.py",
@@ -68,7 +85,7 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_doc.add_argument("--media", choices=plugin_names, default="manga")
 
     p_dis = sub.add_parser("discover", help="Cross-indexer quality/completeness intelligence (read-only discovery)")
-    p_dis.add_argument("media", choices=("anime", "manga"), help="Media type to discover")
+    p_dis.add_argument("media", nargs="?", choices=("anime", "manga"), help="Media type to discover; prompts when omitted")
     p_dis.add_argument("list_path", nargs="?", default=None, help="List path; defaults to the built-in anime/manga list")
     p_dis.add_argument("--no-sukebei", dest="include_sukebei", action="store_false", default=True, help="Skip Sukebei (included by default as a supplementary source)")
     p_dis.add_argument("--no-prowlarr", dest="use_prowlarr", action="store_false", default=True, help="Do not query configured Prowlarr indexers")
@@ -177,6 +194,7 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_s.add_argument("--no-recover-slow", dest="recover_slow", action="store_false", default=None, help="Skip Phase 3 Slow recovery after normal drain")
     p_s.add_argument("--all-account", action="store_true", help="Manage ALL TorBox account torrents (default: managed-only)")
     p_s.add_argument("--from-discovery-plan", action="store_true", help="Submit directly from current discovery selected_plan.csv (English-verified only; separate resumable progress journal)")
+    p_s.add_argument("--allow-legacy-tagging", action="store_true", help="Explicitly allow approved legacy-manifest rows to receive the manga tag when no current plan exists")
     p_s.add_argument("--torbox-key-file", default=None)
 
     p_tag = msub.add_parser(
@@ -224,6 +242,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "discover":
         from modules.intelligence import DiscoveryEngine
 
+        if args.media is None:
+            try:
+                selected_media = input("Discover which media type? [manga/anime]: ").strip().casefold()
+            except (EOFError, KeyboardInterrupt):
+                print("\nDiscovery cancelled.", file=sys.stderr)
+                return 130
+            if selected_media not in {"manga", "anime"}:
+                print("Error: choose exactly 'manga' or 'anime'.", file=sys.stderr)
+                return 2
+            args.media = selected_media
+
         if args.queries < 1 or args.queries > 10:
             print("Error: --queries must be between 1 and 10.", file=sys.stderr)
             return 2
@@ -256,7 +285,14 @@ def main(argv: list[str] | None = None) -> int:
 
         print("Auto-Torrent Intelligence — read-only discovery", flush=True)
         print(f"Media: {args.media} | List: {list_path}", flush=True)
-        print("Sources: Nyaa, Tokyo Toshokan, Sukebei" + (", nekoBT, AnimeTosho, SeaDex" if args.media == "anime" else "") + (", configured Prowlarr indexers" if prowlarr_key else ""), flush=True)
+        print(
+            "Sources: " + discovery_source_label(
+                args.media,
+                include_sukebei=args.include_sukebei,
+                prowlarr_configured=bool(prowlarr_key),
+            ),
+            flush=True,
+        )
         print("No downloads are submitted and no torrent content is downloaded by this command.", flush=True)
         try:
             engine = DiscoveryEngine(paths.base_dir, timeout=args.timeout)
@@ -568,6 +604,7 @@ def main(argv: list[str] | None = None) -> int:
                 trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
                 manifest_path_override=manifest_override,
                 progress_path_override=progress_override,
+                allow_legacy_tagging=args.allow_legacy_tagging,
             )
 
     return 2

@@ -89,6 +89,38 @@ class CatalogueTests(unittest.TestCase):
             self.assertIn("magnet:?xt=urn:btih:", rel["torrent"]["magnet"])
             self.assertIn("# Test Series", md.read_text(encoding="utf-8"))
 
+    def test_same_hash_preserves_many_to_many_series_associations(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            shared = self._release(H1, "Shared publisher pack", ["vol:1"])
+            state_dir = base / "database" / "discovery" / "manga"
+            state_dir.mkdir(parents=True)
+            entries = []
+            for name in ("Series A", "Series B"):
+                entries.append({
+                    "display_name": name,
+                    "aliases": [name],
+                    "metadata": {},
+                    "expected_units": ["vol:1"],
+                    "coverage": {"expected_count": 1, "covered_count": 1},
+                    "source_status": {},
+                    "candidate_count": 1,
+                    "candidates": [shared],
+                    "selected_plan": [H1],
+                })
+            (state_dir / "scan_state.json").write_text(
+                json.dumps({"media": "manga", "entries": entries}), encoding="utf-8"
+            )
+            sync_from_discovery(base)
+            db = base / "database" / "manga" / "manga_catalogue.sqlite3"
+            import sqlite3
+            with sqlite3.connect(db) as con:
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM releases").fetchone()[0], 1)
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM release_series").fetchone()[0], 2)
+                self.assertEqual(con.execute("SELECT COUNT(DISTINCT series_id) FROM release_series WHERE info_hash=?", (H1,)).fetchone()[0], 2)
+            payload = json.loads(db.with_suffix(".json").read_text(encoding="utf-8"))
+            self.assertEqual([len(series["releases"]) for series in payload["series"]], [1, 1])
+
     def test_zero_candidate_series_is_explicitly_not_found(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

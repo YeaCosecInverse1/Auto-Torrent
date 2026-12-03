@@ -114,39 +114,35 @@ chmod +x start.sh
 The launcher creates the standard runtime directories if they are missing and restricts permissions on `auth/` and local key files. Running the Python entrypoint directly is also supported:
 
 ```bash
-python3 auto_torrent.py dashboard
+./start.sh
 ```
 
 The application creates or validates `database/settings.json` on startup. Settings can be edited from the dashboard or through the CLI.
 
 ## Common commands
 
-Run these from the project directory. Use `./start.sh` instead of `python3 auto_torrent.py` if you prefer the launcher.
+Run all operations through `./start.sh`; it validates the runtime, protects credentials,
+and launches the organised dashboard or requested workflow.
 
 | Command | Purpose |
 | --- | --- |
-| `python3 auto_torrent.py dashboard` | Open the interactive dashboard |
-| `python3 auto_torrent.py status` | Show media/database status |
-| `python3 auto_torrent.py doctor` | Check configured search and TorBox connectivity |
-| `python3 auto_torrent.py settings` | Display current settings |
-| `python3 auto_torrent.py settings --set key=value` | Change a setting |
-| `python3 auto_torrent.py settings --reset` | Reset settings to application defaults |
-| `python3 auto_torrent.py manga fetch` | Fetch candidates into the manga state database |
-| `python3 auto_torrent.py manga export` | Export the saved candidates without fetching again |
-| `python3 auto_torrent.py manga run` | Fetch candidates, then export |
-| `python3 auto_torrent.py discover anime` | Cross-index anime releases, compare quality signals, and estimate episode coverage |
-| `python3 auto_torrent.py discover manga` | Cross-index manga releases and estimate volume/chapter coverage |
-| `python3 auto_torrent.py manga review` | Review or approve manifest rows |
-| `python3 auto_torrent.py manga submit` | Preview TorBox submissions (dry-run by default) |
-| `python3 auto_torrent.py manga submit --execute` | Submit the approved legacy manifest live; newly added items are auto-tagged only when their hash is in the current discovery selection (if present) |
-| `python3 auto_torrent.py manga submit --from-discovery-plan` | Preview direct submission from the current English-verified intelligence plan |
-| `python3 auto_torrent.py manga submit --from-discovery-plan --execute` | Submit the current intelligence plan live, with plan-specific resume journal and automatic `manga` tagging |
-| `python3 auto_torrent.py manga catalogue status` | Show acquisition catalogue counts |
-| `python3 auto_torrent.py manga catalogue export-json` | Regenerate JSON and Markdown snapshots from SQLite |
-| `python3 auto_torrent.py manga tag-sync database/discovery/manga/selected_plan.csv --remove-stale-manga-tag` | Preview account-wide tag reconciliation against the current intelligence selection |
-| `python3 auto_torrent.py manga tag-sync database/discovery/manga/selected_plan.csv --remove-stale-manga-tag --execute` | Apply tag reconciliation (never deletes torrents) |
-| `python3 auto_torrent.py queue status` | Show saved queue-supervisor status |
-| `python3 auto_torrent.py queue run` | Preview standalone queue-supervisor actions |
+| `./start.sh` | Open the interactive dashboard |
+| `./start.sh status` | Show media/database status |
+| `./start.sh doctor` | Check configured search and TorBox connectivity |
+| `./start.sh settings` | Display current settings |
+| `./start.sh manga fetch` | Fetch candidates into the manga state database |
+| `./start.sh manga export` | Export the saved candidates without fetching again |
+| `./start.sh manga run` | Fetch candidates, then export |
+| `./start.sh discover` | Choose manga or anime, then run read-only discovery |
+| `./start.sh manga review` | Review or approve manifest rows |
+| `./start.sh manga submit` | Preview TorBox submissions (dry-run by default) |
+| `./start.sh manga submit --execute` | Submit the approved legacy manifest live |
+| `./start.sh manga submit --from-discovery-plan --execute` | Submit the reviewed intelligence plan live |
+| `./start.sh manga catalogue status` | Show acquisition catalogue counts |
+| `./start.sh manga catalogue export-json` | Regenerate JSON and Markdown snapshots |
+| `./start.sh manga tag-sync database/discovery/manga/selected_plan.csv` | Preview tag reconciliation |
+| `./start.sh queue status` | Show saved queue-supervisor status |
+| `./start.sh queue run` | Preview standalone queue-supervisor actions |
 
 A different input list or output directory can be supplied using the command's supported positional argument or `-o/--output` option. Run a command with `--help` to see its available options.
 
@@ -155,14 +151,14 @@ A different input list or output directory can be supplied using the command's s
 The default manga list is `lists/manga/manga-clean.txt`.
 
 ```bash
-python3 auto_torrent.py manga fetch
-python3 auto_torrent.py manga export
+./start.sh manga fetch
+./start.sh manga export
 ```
 
 The combined workflow is:
 
 ```bash
-python3 auto_torrent.py manga run
+./start.sh manga run
 ```
 
 Exporting operates on the saved candidate state. Review the generated manifest and batch files before submitting anything.
@@ -175,10 +171,10 @@ Examples:
 
 ```bash
 # Anime (uses lists/anime/anime-clean.txt by default)
-python3 auto_torrent.py discover anime
+./start.sh discover
 
 # Manga (uses the configured manga list)
-python3 auto_torrent.py discover manga
+./start.sh discover
 
 # Supply a custom list, include language-unknown candidates for manual review,
 # or force fresh HTTP metadata while retaining the parsed torrent-file cache.
@@ -452,4 +448,3 @@ The live submitter also checks whether an approved hash is already in your accou
 ### 3. TorBox API edit safety
 
 TorBox's edit endpoint replaces editable item metadata. The client includes the current item name, all existing tags, alternative hashes, and Airlock state when changing tags; it refuses to send a partial edit if required metadata is missing. The edit applies to your account item and does not edit the shared cached database or another user's item.
-
