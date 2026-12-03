@@ -210,9 +210,23 @@ class NyaaFamilySource(CachedSource):
                         magnet=c.magnet(), size_bytes=c.size_bytes,
                         seeders=c.seeders, leechers=c.leechers,
                         trusted=c.trusted,
-                        language=("english_likely" if self.name == "nyaa" and category in ("1_2", "3_1") else "unknown"),
-                        language_note=(f"English-translated Nyaa category {category}" if self.name == "nyaa" and category in ("1_2", "3_1") else f"tracker category {category}; language not verified"),
-                        quality_tags=quality_tags(c.title), raw={"category": category}
+                        language=(
+                            "english_likely"
+                            if media != "manga" and self.name == "nyaa" and category in ("1_2", "3_1")
+                            else "unknown"
+                        ),
+                        language_note=(
+                            f"English-translated Nyaa category {category}"
+                            if media != "manga" and self.name == "nyaa" and category in ("1_2", "3_1")
+                            else (
+                                f"Nyaa manga category {category} is a discovery/category claim; "
+                                "page language is not verified"
+                                if media == "manga"
+                                else f"tracker category {category}; language not verified"
+                            )
+                        ),
+                        quality_tags=quality_tags(c.title),
+                        raw={"category": category, "language_evidence": "category_claim_only" if media == "manga" else "category"},
                     ))
                 return out, "ok", hit
             except Exception as exc:
@@ -424,6 +438,8 @@ def language_from_title(title: str, media: str, source: str = "") -> tuple[str, 
     if re.search(r"\[(?:raw|jpn|japanese)\]|\braws?\b|\bjapanese audio only\b", t):
         return "non_english", "raw/Japanese-only title signal"
     if re.search(r"\[eng(?:lish)?\]|\benglish\b|\bdual[ ._-]?audio\b|\[en\]", t):
+        if media == "manga":
+            return "english_likely", "English title marker only; manga page language is not independently verified"
         return "english_likely", "English/Dual-Audio title marker"
     if "nyaa" in source:
         return "unknown", "Prowlarr/indexer results may include multiple language categories"
@@ -730,24 +746,24 @@ class DiscoveryEngine:
                 releases, status, cached = source.search(query, media)
             elif source is self.nekobt:
                 if media != "anime":
-                    report[source.name] = {"status": "not_applicable", "results": 0}
+                    report[source.name] = {"status": "not_applicable_for_manga", "applicability": "not_applicable", "results": 0, "queries": 0}
                     return []
                 releases, status, cached = source.search(query)
             elif source is self.animetosho:
                 if media != "anime":
-                    report[source.name] = {"status": "not_applicable", "results": 0}
+                    report[source.name] = {"status": "not_applicable_for_manga", "applicability": "not_applicable", "results": 0, "queries": 0}
                     return []
                 releases, status, cached = source.search(query)
             else:
                 releases, status, cached = [], "not_applicable", False
-            prior = report.get(source.name, {"status": "ok", "results": 0, "queries": 0, "cache_hits": 0})
+            prior = report.get(source.name, {"status": "ok", "applicability": "applicable", "results": 0, "queries": 0, "cache_hits": 0})
             prior["status"] = status; prior["results"] += len(releases); prior["queries"] += 1; prior["cache_hits"] += int(cached)
             if source.name == "nekobt" and getattr(source, "last_errors", None):
                 prior.setdefault("errors", []).extend(source.last_errors)
             report[source.name] = prior
             return releases
         except Exception as exc:
-            prior = report.get(source.name, {"status": "error", "results": 0, "queries": 0, "cache_hits": 0, "errors": []})
+            prior = report.get(source.name, {"status": "error", "applicability": "applicable", "results": 0, "queries": 0, "cache_hits": 0, "errors": []})
             prior["status"] = "partial_error" if prior.get("results") else "error"
             prior["queries"] = prior.get("queries", 0) + 1
             prior.setdefault("errors", []).append(f"{type(exc).__name__}: {exc}")
@@ -969,9 +985,9 @@ class DiscoveryEngine:
 
         if media == "manga":
             global_sources.update({
-                "nekobt": {"status": "not_applicable_manga_search"},
-                "animetosho": {"status": "not_applicable_manga_search"},
-                "seadex": {"status": "anime_only_quality_index"},
+                "nekobt": {"status": "not_applicable_for_manga", "applicability": "not_applicable"},
+                "animetosho": {"status": "not_applicable_for_manga", "applicability": "not_applicable"},
+                "seadex": {"status": "anime_only_quality_index", "applicability": "not_applicable"},
             })
         else:
             global_sources["seadex"] = {"status": "queried_per_title_when_metadata_match_confident"}
