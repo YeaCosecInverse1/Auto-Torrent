@@ -19,3 +19,12 @@ database/manga/_staging_migration.sqlite3
 database/manga/_staging_migration.sqlite3-wal
 database/manga/_staging_migration.sqlite3-shm
 database/_backups/
+
+# Local runtime state and private/operator context — preserve locally, never commit
+cache/
+database/
+auth/
+Context/
+agent-context/
+update.py
+install_into_existing.sh
