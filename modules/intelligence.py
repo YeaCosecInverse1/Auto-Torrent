@@ -623,6 +623,15 @@ class _TokyoRowParser(HTMLParser):
             self.cell = None
             self.depth_td = 0
         elif tag == "tr" and self.row is not None:
+            if self.row.get("category_id") in ("", "0", None):
+                for cell in self.row.get("cells", []):
+                    for link in cell.get("links", []):
+                        match = re.search(r"(?:[?&]cat=)(\d+)", link.get("href", ""))
+                        if match:
+                            self.row["category_id"] = match.group(1)
+                            break
+                    if self.row.get("category_id"):
+                        break
             if self.row.get("category_id") or "category_" in self.row.get("class", ""):
                 self.rows.append(self.row)
             self.row = None

@@ -22,7 +22,8 @@ class CoverageParsingTests(unittest.TestCase):
     def test_tokyo_parser_preserves_category_id(self):
         parser = _TokyoRowParser()
         parser.feed(
-            '<table><tr class="category_3"><td><a type="application/x-bittorrent" '
+            '<table><tr class="category_0"><td><a href="/?cat=3"><span class="sprite_cat-manga"></span></a>'
+            '<a type="application/x-bittorrent" '
             'href="x.torrent">Example Volume 01</a></td></tr></table>'
         )
         self.assertEqual(len(parser.rows), 1)
