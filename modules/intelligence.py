@@ -128,6 +128,13 @@ def _candidate_matches_titles(
     """Require a meaningful title/alias match before expensive inspection or planning."""
     candidate_normal = _normal(candidate_title)
     candidate_tokens = set(candidate_normal.split())
+    # One-word names are especially vulnerable to incidental prose matches
+    # ("Real" in "a real climax"). Treat them as the leading work title, not
+    # as a keyword that may appear anywhere in a release description.
+    candidate_core = re.sub(
+        r"^(?:\s*\[[^\]]+\]\s*)+", "", candidate_title or ""
+    ).strip()
+    candidate_core_tokens = _normal(candidate_core).split()
     candidate_unicode = re.sub(
         r"[^\w]+", "", unicodedata.normalize("NFKC", candidate_title or "").casefold()
     )
@@ -148,8 +155,14 @@ def _candidate_matches_titles(
         if len(tokens) == 1:
             # Ignore broad one-word names when the caller has a more specific
             # compound input alias; otherwise an AniList synonym can match an
-            # unrelated title that merely contains the same common word.
-            if allow_single_token and next(iter(tokens)) in candidate_tokens:
+            # unrelated title that merely contains the same common word. Even
+            # when allowed, require it near the release-title prefix.
+            token = next(iter(tokens))
+            if (
+                allow_single_token
+                and token in candidate_tokens
+                and token in candidate_core_tokens[:5]
+            ):
                 return True
         elif tokens and tokens.issubset(candidate_tokens):
             return True
@@ -1296,8 +1309,15 @@ class DiscoveryEngine:
                         rels, hit = ps.search(query, idx, media)
                         rels, filtered = _filter_media_releases(rels, media)
                         name = "prowlarr:" + str(idx.get("name", idx.get("id")))
-                        prev = source_status.get(name, {"status": "ok", "results": 0, "queries": 0, "cache_hits": 0})
-                        prev["results"] += len(rels); prev["queries"] += 1; prev["cache_hits"] += int(hit); source_status[name] = prev
+                        prev = source_status.get(
+                            name,
+                            {"status": "ok", "results": 0, "queries": 0, "cache_hits": 0},
+                        )
+                        prev["status"] = "partial_error" if prev.get("errors") else "ok"
+                        prev["results"] += len(rels)
+                        prev["queries"] += 1
+                        prev["cache_hits"] = prev.get("cache_hits", 0) + int(hit)
+                        source_status[name] = prev
                         prev["media_filtered"] = prev.get("media_filtered", 0) + filtered
                         for rel in rels:
                             # Restore actual indexer display in source attribution.
@@ -1309,9 +1329,14 @@ class DiscoveryEngine:
                                 all_releases[rel.info_hash] = rel
                     except Exception as exc:
                         name = "prowlarr:" + str(idx.get("name", idx.get("id")))
-                        prev = source_status.get(name, {"status": "error", "results": 0, "queries": 0, "errors": []})
-                        prev["status"] = "partial_error" if prev.get("results") else "error"
-                        prev["queries"] = prev.get("queries", 0) + 1
+                        prev = source_status.get(
+                            name,
+                            {"status": "ok", "results": 0, "queries": 0, "cache_hits": 0, "errors": []},
+                        )
+                        prior_queries = int(prev.get("queries", 0) or 0)
+                        prior_errors = len(prev.get("errors") or [])
+                        prev["status"] = "partial_error" if prior_queries > prior_errors else "error"
+                        prev["queries"] = prior_queries + 1
                         prev.setdefault("errors", []).append(f"{type(exc).__name__}: {exc}")
                         source_status[name] = prev
                         self._log(f"      [WARN] {name}: {type(exc).__name__}: {exc}")

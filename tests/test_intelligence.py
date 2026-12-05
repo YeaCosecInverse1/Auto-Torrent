@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import tempfile
 import unittest
 import urllib.error
@@ -96,6 +97,17 @@ class CoverageParsingTests(unittest.TestCase):
             "[Group] Stalker (1979 film) 1080p",
             ["Stalker", "Stalker (1979 film)", "Сталкер"],
             allow_single_token=False,
+        ))
+
+    def test_single_word_title_matches_prefix_not_incidental_prose(self):
+        self.assertTrue(_candidate_matches_titles(
+            "[Group] Real v01 (Takehiko Inoue)", ["Real", "リアル"]
+        ))
+        self.assertFalse(_candidate_matches_titles(
+            "Extra Girthy Cuckolding Sex That My Husband Can't Do, "
+            "\"Don't You Want to Know What a Real Climax Feels Like?\" "
+            "(chap. 1-10) COOLMIC (English)",
+            ["Real", "リアル"],
         ))
 
     def test_title_filter_preserves_exact_id_seadex_references(self):
@@ -365,6 +377,49 @@ class CacheTests(unittest.TestCase):
 
 
 class DiscoveryWorkflowTests(unittest.TestCase):
+    def test_prowlarr_error_then_success_is_partial_error_without_cache_hits_keyerror(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media_list = root / "manga.txt"
+            media_list.write_text("Example Series | Example Series Alt\n", encoding="utf-8")
+            engine = DiscoveryEngine(root)
+
+            def no_source_results(source, _query, _media, report):
+                report[source.name] = {
+                    "status": "ok", "applicability": "applicable",
+                    "results": 0, "queries": 1, "cache_hits": 0,
+                }
+                return []
+
+            def no_metadata(_aliases, _media, status):
+                status["anilist"] = {"status": "no_match", "queries": 1, "cache_hits": 0}
+                return {"matched": False, "similarity": 0.0}
+
+            with patch.object(engine, "_resolve_metadata", side_effect=no_metadata), \
+                 patch.object(engine, "_search_one", side_effect=no_source_results), \
+                 patch("modules.intelligence.ProwlarrSource.indexers", return_value=[
+                     {"id": 7, "name": "Nyaa.si", "enable": True},
+                 ]), \
+                 patch("modules.intelligence.ProwlarrSource.search", side_effect=[
+                     RuntimeError("HTTP 400"),
+                     ([], False),
+                 ]) as prowlarr_search:
+                out = engine.scan(
+                    media_list, "manga", include_sukebei=False,
+                    use_prowlarr=True, prowlarr_key="test-key",
+                    max_queries_per_entry=2, min_seeders=0, max_inspect=0,
+                    output_dir=root / "isolated",
+                )
+
+            state = json.loads((out / "scan_state.json").read_text(encoding="utf-8"))
+            health = state["entries"][0]["source_status"]["prowlarr:Nyaa.si"]
+            self.assertEqual(prowlarr_search.call_count, 2)
+            self.assertEqual(health["status"], "partial_error")
+            self.assertEqual(health["queries"], 2)
+            self.assertEqual(health["cache_hits"], 0)
+            self.assertEqual(len(health["errors"]), 1)
+            self.assertIn("HTTP 400", health["errors"][0])
+
     def test_scan_writes_reviewable_plan_without_network_or_submission(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
