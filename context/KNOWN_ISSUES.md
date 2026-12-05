@@ -97,8 +97,13 @@ committed test list and isolated output.
 The existing shared 762-row legacy manifest predates archive attestations.
 Although 609 rows are marked approved, the new fail-closed submission gate
 blocks rows lacking verified local file-tree evidence; a read-only dry-run
-found zero eligible entries. Preserve manual approvals before any re-export
-or review.
+found zero eligible entries. The new read-only-by-default
+`manga archive-audit` reports that 520 approved rows across 516 hashes have
+compliant cached trees; 40 approved rows have unsupported packaging and 49
+lack valid cached trees. It also found no approved-row magnet/hash mismatches.
+Its `--apply` option was tested only on temporary fixtures; applying it to the
+production manifest is a local state change that would restore some previously
+approved rows to action eligibility and requires operator approval.
 
 ## 8. Live safety boundary
 

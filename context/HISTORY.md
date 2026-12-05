@@ -187,3 +187,20 @@
 - No production-list scan, TorBox submission, tag/queue mutation, or deletion
   occurred. Isolated scan output:
   `/tmp/opencode/discovery-manga-test-list-archive-20261205-rerun`
+
+## 2026-12-05 — Add safe legacy manifest archive audit
+
+- Read-only audit of the ignored production manifest found 520 of 609 approved
+  rows (516 unique hashes) with cached direct `.cbr`/`.cbz` trees; 40 approved
+  rows had unsupported packaging and 49 lacked valid cached trees.
+- Added `manga archive-audit`, read-only by default. Explicit `--apply` writes
+  only the archive evidence columns, preserves existing decisions, creates a
+  non-overwriting backup, checks for concurrent edits, and performs no TorBox
+  calls.
+- Tested dry-run immutability, evidence classification, approval preservation,
+  backup refusal, idempotency, and CLI behavior.
+- Full suite: 90 tests passed; `py_compile` and `git diff --check` passed.
+- The production archive-audit remained read-only; no local runtime manifest
+  update or TorBox action was performed.
+- Commit `b8264cf` (`feat(manga): audit legacy archive attestations`) pushed
+  to `origin/main`.

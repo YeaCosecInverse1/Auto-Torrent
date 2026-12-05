@@ -204,6 +204,37 @@ reached; it left only isolated partial output at
 - No production-list scan, TorBox submission, tag change, queue control, or
   deletion was performed.
 
+### Legacy manifest archive audit
+
+Command:
+
+```text
+python3 auto_torrent.py manga archive-audit
+```
+
+This command compares the legacy manifest with the locally cached inspected
+file trees; it makes no TorBox API calls and is read-only unless `--apply` is
+provided. The production run reported:
+
+- 762 manifest rows; 609 approved rows.
+- 596 rows total with direct `.cbr`/`.cbz` evidence, 64 unsupported-package
+  rows, one row with no direct comic archive, and 101 rows with missing/invalid
+  file-tree cache.
+- Among approved rows: 520 archive-policy passes across 516 unique hashes,
+  40 unsupported-package rows, and 49 missing/invalid trees.
+- Zero magnet/info-hash mismatches; 762 rows would receive attestation fields.
+- The manifest SHA-256 matched before and after the dry-run, confirming no
+  production runtime write.
+
+Added explicit `--apply` support for future operator-approved local
+attestation. It preserves every approval/review value and unrelated CSV
+columns, writes a separate non-overwriting backup, refuses concurrent edits,
+and only attests from the local cache. `--apply` was tested against temporary
+fixtures only and was not run on the production manifest.
+
+Full suite after this addition: 90 tests passed. `py_compile` and
+`git diff --check` passed. Commit `b8264cf` was pushed to `origin/main`.
+
 ## Live health checks
 
 Command:

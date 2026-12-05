@@ -5,8 +5,8 @@ Last updated: 2026-12-05
 ## Source state
 
 - Branch: `main`
-- Latest validated code commit: `c7ac19a` (pushed to `origin/main`).
-- Latest full automated test result: 86 passed.
+- Latest validated code commit: `b8264cf` (pushed to `origin/main`).
+- Latest full automated test result: 90 passed.
 - Submission and Tag Sync require archive evidence matching the local inspected
   file-tree cache for the same info-hash; submission magnets must resolve to
   that hash.
@@ -62,7 +62,14 @@ latest Git commit.
 - The shared Discovery plan is empty. The legacy
   `database/manga/manifest.csv` has 762 rows (609 approved) but lacks archive
   attestation; its read-only cached-only submit dry-run found zero eligible
-  rows. Preserve manual approvals before any re-export/review.
+  rows.
+- New read-only-by-default command: `python3 auto_torrent.py manga archive-audit`.
+  The production dry-run found 520 approved rows across 516 unique hashes with
+  cache-backed direct comic archives; 40 approved rows have unsupported trees
+  and 49 lack a valid cached tree. It reported no magnet/hash mismatches.
+- `manga archive-audit --apply` was tested only against temporary fixtures, not
+  the production manifest. Do not apply it without operator approval: it would
+  restore matching legacy approvals to submission/Tag Sync eligibility.
 
 ### Anime
 
@@ -91,5 +98,7 @@ latest Git commit.
 Do not perform live mutation. Do not use either older sample output as archive
 evidence. The fresh 50-title output is packaging-verified but review-only and is
 not the production plan. The shared plan is empty and legacy approved rows are
-blocked by the new gate. The 780-title production list remains unscanned; a
-bounded test does not authorize a full scan.
+blocked by the new gate. The archive-audit command can identify and explicitly
+attest safe legacy rows, but its `--apply` has not been authorized or run on the
+production manifest. The 780-title production list remains unscanned; a bounded
+test does not authorize a full scan.

@@ -13,8 +13,8 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest validated code commit: `c7ac19a`, pushed to `origin/main`.
-- Latest full automated test result: 86 passed.
+- Latest validated code commit: `b8264cf`, pushed to `origin/main`.
+- Latest full automated test result: 90 passed.
 
 ## Read before acting
 
@@ -103,6 +103,15 @@ The existing shared legacy manga manifest has 762 rows, including 609 approved
 rows, but predates the archive attestation fields. A read-only cached-only
 submission dry-run found zero eligible rows. Preserve manual approvals before
 any re-export/review.
+
+`python3 auto_torrent.py manga archive-audit` is a new read-only-by-default
+legacy manifest audit. Its production dry-run found 520/609 approved rows
+(516 unique hashes) with cache-backed direct comic archives; the other approved
+rows had 40 unsupported trees and 49 missing/invalid cached trees. `--apply`
+adds only archive evidence and creates a backup, but has not been run against
+the production manifest. Do not apply it without operator approval: doing so
+would restore those previously approved rows to submission/Tag Sync eligibility
+when other gates pass.
 
 ## Handoff update protocol
 
