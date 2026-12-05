@@ -84,3 +84,18 @@
 - Automated suite: 66 tests passed; no new network scan or TorBox action run.
 - Commit: `7c458ef`
   `fix(discovery): reject unrelated title candidates early`
+
+## 2026-12-05 — Bounded live relevance validation
+
+- Backed up all 10 existing anime discovery files to:
+  `/tmp/opencode/anime-discovery-before-relevance-test-20261205-085847-dee9b4`.
+- Confirmed no Discovery process was running before starting.
+- Ran:
+  `./start.sh discover anime /tmp/opencode/anime-smoke-list.txt --refresh --no-sukebei`
+- Result: 5/5 titles completed in 159.4 seconds; the title gate rejected 248
+  unique unrelated candidates before inspection/planning, leaving 375 candidates.
+- The plan still contains 5 entries, one per requested title; all manifest rows
+  remain `approved=review`.
+- AnimeTosho continued to fail DNS lookup; other sources completed.
+- The command confirmed nothing was submitted to TorBox. No TorBox state was
+  changed.

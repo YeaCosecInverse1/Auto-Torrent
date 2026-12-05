@@ -26,13 +26,11 @@ pgrep -af 'auto_torrent.py discover'
    ```
 2. The current anime plan/report were inspected; all five plan rows are
    `approved=review`. Do not submit them.
-3. If validating the new title/alias gate, first back up the entire target
-   discovery directory because a scan overwrites its reports and plan:
-   ```bash
-   cp -a database/discovery/anime /tmp/opencode/anime-discovery-before-relevance-test
-   ```
-   Check that the backup destination does not already exist before copying.
-   No fresh scan has been run with the new filter yet.
+3. The new title/alias gate has already been tested with a bounded live scan.
+   The previous output backup is
+   `/tmp/opencode/anime-discovery-before-relevance-test-20261205-085847-dee9b4`.
+   Do not start another scan without first preserving the current output too.
+   Current anime output uses title-filter version 1 and has 5 review-only rows.
 4. Do not submit anime output through the manga submitter.
 5. Keep manga Tag Sync disabled until a non-empty reviewed manga plan exists.
 6. Do not perform any live TorBox mutation without fresh explicit approval.

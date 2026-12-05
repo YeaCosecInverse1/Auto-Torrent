@@ -30,7 +30,30 @@ tests verify:
 - merged source attribution survives deduplication.
 
 The full suite passed (66 tests). This was a mocked/unit validation only: no
-fresh live Discovery scan was run, and no TorBox actions were run.
+live mutation or TorBox action was run.
+
+### Bounded live title-relevance validation
+
+Before the test, the previous anime discovery directory was copied to:
+
+```text
+/tmp/opencode/anime-discovery-before-relevance-test-20261205-085847-dee9b4
+```
+
+No Discovery process was running. Command:
+
+```text
+./start.sh discover anime /tmp/opencode/anime-smoke-list.txt --refresh --no-sukebei
+```
+
+Observed:
+
+- 5/5 titles completed in 159.4 seconds.
+- 248 unique unrelated candidates were rejected before inspection/planning.
+- 375 candidates remained; the plan contains 5 entries, one per input title.
+- All 5 manifest rows are still `approved=review`.
+- AnimeTosho still fails DNS resolution; Discovery continued using other sources.
+- The command confirmed nothing was submitted to TorBox.
 
 ## Live health checks
 

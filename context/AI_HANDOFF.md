@@ -74,8 +74,10 @@ bounded manga smoke test produced an empty manga plan because the planner
 rejected all candidates under its language/coverage rules.
 
 Discovery now rejects candidates that do not match the requested title/aliases
-before file inspection and planning. The saved smoke-test reports predate this
-filter; no new network scan has been run since the change.
+before file inspection and planning. The bounded anime smoke test was rerun
+after this change: 5/5 titles completed, 248 unrelated candidates were rejected,
+375 remained, and all 5 selected rows remain review-only. The AnimeTosho DNS
+error persists. No TorBox action was performed.
 
 ## Handoff update protocol
 
