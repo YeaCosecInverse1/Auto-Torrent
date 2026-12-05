@@ -178,7 +178,9 @@ excluded from the plan; archives are never opened or extracted.
 TorBox submission and Tag Sync also require the verified-format fields to match
 the locally cached inspected file tree for the same info-hash; the submitted
 magnet must resolve to that exact hash. Older outputs or manually supplied rows
-without matching evidence fail closed and must be regenerated or re-exported.
+without matching evidence fail closed. For an older legacy manifest, use the
+archive audit below to check whether its local cached file trees can safely
+attest the packaging without losing review decisions.
 Discovery does not classify arbitrary list entries perfectly, so mixed lists
 should still be reviewed; the dashboard now makes the list choice explicit
 instead of silently using a different built-in list.
@@ -302,6 +304,25 @@ Then submit the reviewed English-verified plan:
 
 The discovery plan and the older approved manifest are different selection
 files. Do not assume that one is a replacement for the other.
+
+### Recheck an older legacy manifest
+
+Manifests created before archive attestation can be checked against the local
+inspected torrent file-tree cache:
+
+```bash
+./start.sh manga archive-audit
+```
+
+This command is read-only by default and makes no TorBox calls. After reviewing
+the counts, `--apply` explicitly writes the cache-backed archive fields to the
+manifest, preserves all approval/review decisions, and creates a separate
+backup. Rows with missing trees or unsupported packaging remain unverified and
+blocked by the submission and Tag Sync gates:
+
+```bash
+./start.sh manga archive-audit --apply
+```
 
 For long-running work, use a persistent terminal session such as `tmux`.
 

@@ -133,7 +133,7 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_qr.add_argument("--no-recover-slow", dest="recover_slow", action="store_false", default=None, help="Disable Phase 3 Slow recovery")
     p_qr.add_argument("--torbox-key-file", default=None)
 
-    p_media = sub.add_parser("manga", help="Manga module commands (fetch, export, run, review, submit, tag-sync, catalogue)")
+    p_media = sub.add_parser("manga", help="Manga module commands (fetch, export, run, review, archive-audit, submit, tag-sync, catalogue)")
     msub = p_media.add_subparsers(dest="action", required=True)
 
     p_f = msub.add_parser("fetch", help="Fetch candidates into database/manga/state/candidates.json")
@@ -175,6 +175,19 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_rev.add_argument("--cached-only", action="store_true")
     p_rev.add_argument("--approve", action="store_true", help="Batch-approve matching rows")
     p_rev.add_argument("--interactive", action="store_true", help="Review item-by-item interactively")
+
+    p_archive_audit = msub.add_parser(
+        "archive-audit",
+        help="Audit or explicitly attest manifest packaging from local cached file trees (no TorBox calls)",
+    )
+    p_archive_audit.add_argument(
+        "--manifest", default=None,
+        help="Manifest CSV to audit (default: database/manga/manifest.csv)",
+    )
+    p_archive_audit.add_argument(
+        "--apply", action="store_true",
+        help="Write cache-backed archive fields, preserving approval decisions and creating a backup",
+    )
 
     p_s = msub.add_parser("submit", help="Smart TorBox submitter (account+cache first, 55/65m repeating waves + parallel Queue Supervisor)")
     p_s.add_argument("-o", "--output", default=None)
@@ -519,6 +532,41 @@ def main(argv: list[str] | None = None) -> int:
                 if v is not None:
                     ov[k] = v
             return plugin.export(paths, cfg, **ov)
+
+        if args.action == "archive-audit":
+            from modules.archive_manifest import audit_manga_manifest_archives
+
+            manifest_path = paths.resolve_rel(args.manifest) if args.manifest else (db_dir / "manifest.csv")
+            if manifest_path is None:
+                print("Error: manifest path could not be resolved.", file=sys.stderr)
+                return 2
+            try:
+                audit = audit_manga_manifest_archives(
+                    manifest_path,
+                    paths.torrent_cache_dir,
+                    apply=args.apply,
+                )
+            except Exception as exc:
+                print(f"Archive audit failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+                return 2
+
+            print(f"Manifest: {manifest_path}")
+            print(f"Mode: {'APPLY (local manifest only)' if args.apply else 'DRY RUN (no files changed)'}")
+            for key in (
+                "rows", "approved_rows", "archive_policy_pass", "unsupported_archive_format",
+                "no_direct_cbz_cbr", "missing_or_invalid_cached_tree", "invalid_info_hash",
+                "magnet_hash_mismatch_rows", "rows_to_update",
+                "approved_archive_policy_pass_rows", "approved_archive_policy_pass_unique_hashes",
+            ):
+                print(f"{key}: {audit.get(key, 0)}")
+            if audit["applied"]:
+                print(f"Updated manifest; approvals were preserved. Backup: {audit['backup_path']}")
+            elif not args.apply and audit["rows_to_update"]:
+                print("No files were changed. Re-run with --apply to write these archive attestations.")
+            else:
+                print("No archive-field updates were needed.")
+            print("No TorBox API calls were made.")
+            return 0
 
         if args.action == "review":
             manifest = db_dir / "manifest.csv"
