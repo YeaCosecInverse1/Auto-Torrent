@@ -53,6 +53,16 @@ class CoverageParsingTests(unittest.TestCase):
         self.assertFalse(_candidate_matches_titles(
             "A story from the mainland", ["Lain"]
         ))
+        self.assertFalse(_candidate_matches_titles(
+            "I Became the Academy Heroine Stalker",
+            ["Stalker", "Stalker (1979 film)", "Сталкер"],
+            allow_single_token=False,
+        ))
+        self.assertTrue(_candidate_matches_titles(
+            "[Group] Stalker (1979 film) 1080p",
+            ["Stalker", "Stalker (1979 film)", "Сталкер"],
+            allow_single_token=False,
+        ))
 
     def test_title_filter_preserves_exact_id_seadex_references(self):
         matching = Release(

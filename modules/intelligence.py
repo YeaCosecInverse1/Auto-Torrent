@@ -106,7 +106,19 @@ def _filter_media_releases(releases: list["Release"], media: str) -> tuple[list[
     return accepted, rejected
 
 
-def _candidate_matches_titles(candidate_title: str, reference_titles: Iterable[str]) -> bool:
+def _title_match_tokens(title: str) -> set[str]:
+    return {
+        token for token in _normal(title).split()
+        if token not in {"a", "an", "and", "of", "the"}
+    }
+
+
+def _candidate_matches_titles(
+    candidate_title: str,
+    reference_titles: Iterable[str],
+    *,
+    allow_single_token: bool = True,
+) -> bool:
     """Require a meaningful title/alias match before expensive inspection or planning."""
     candidate_normal = _normal(candidate_title)
     candidate_tokens = set(candidate_normal.split())
@@ -117,7 +129,6 @@ def _candidate_matches_titles(candidate_title: str, reference_titles: Iterable[s
         reference = str(reference or "").strip()
         if not reference:
             continue
-        normalized = _normal(reference)
         reference_unicode = re.sub(
             r"[^\w]+", "", unicodedata.normalize("NFKC", reference).casefold()
         )
@@ -127,14 +138,12 @@ def _candidate_matches_titles(candidate_title: str, reference_titles: Iterable[s
             if len(reference_unicode) >= 2 and reference_unicode in candidate_unicode:
                 return True
 
-        tokens = {
-            token for token in normalized.split()
-            if token not in {"a", "an", "and", "of", "the"}
-        }
+        tokens = _title_match_tokens(reference)
         if len(tokens) == 1:
-            # Exact token matching avoids substring false positives (e.g. Lain in
-            # "mainland") while still allowing an explicit acronym alias.
-            if next(iter(tokens)) in candidate_tokens:
+            # Ignore broad one-word names when the caller has a more specific
+            # compound input alias; otherwise an AniList synonym can match an
+            # unrelated title that merely contains the same common word.
+            if allow_single_token and next(iter(tokens)) in candidate_tokens:
                 return True
         elif tokens and tokens.issubset(candidate_tokens):
             return True
@@ -142,7 +151,10 @@ def _candidate_matches_titles(candidate_title: str, reference_titles: Iterable[s
 
 
 def _filter_title_releases(
-    releases: list["Release"], reference_titles: Iterable[str]
+    releases: list["Release"],
+    reference_titles: Iterable[str],
+    *,
+    allow_single_token: bool = True,
 ) -> tuple[list["Release"], int]:
     accepted: list[Release] = []
     rejected = 0
@@ -150,7 +162,9 @@ def _filter_title_releases(
     for release in releases:
         # SeaDex results are already tied to an exact AniList ID. Their display
         # labels are generic curation labels rather than torrent release titles.
-        if release.source == "seadex" or _candidate_matches_titles(release.title, references):
+        if release.source == "seadex" or _candidate_matches_titles(
+            release.title, references, allow_single_token=allow_single_token
+        ):
             accepted.append(release)
         else:
             release.raw["title_filter_rejection"] = "candidate title did not match input title or aliases"
@@ -1140,7 +1154,7 @@ class DiscoveryEngine:
         list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
         scan_options = {
             "media_filter_version": 2,
-            "title_filter_version": 1,
+            "title_filter_version": 2,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
             "prowlarr_url": prowlarr_url if prowlarr_key else "",
             "prowlarr_configured": bool(prowlarr_key),
@@ -1266,14 +1280,20 @@ class DiscoveryEngine:
                 source_status["seadex"] = {"status": "skipped_no_confident_anilist_match", "results": 0}
 
             releases = list(all_releases.values())
-            reference_titles = [display, *aliases]
+            input_titles = [display, *aliases]
+            allow_single_token = not any(
+                len(_title_match_tokens(title)) > 1 for title in input_titles
+            )
+            reference_titles = list(input_titles)
             if metadata.get("matched"):
                 reference_titles.extend(
                     metadata.get(key) or ""
                     for key in ("title_english", "title_romaji", "title_native")
                 )
                 reference_titles.extend(metadata.get("synonyms") or [])
-            releases, title_filtered = _filter_title_releases(releases, reference_titles)
+            releases, title_filtered = _filter_title_releases(
+                releases, reference_titles, allow_single_token=allow_single_token
+            )
             if title_filtered:
                 for rel in all_releases.values():
                     if not rel.raw.get("title_filter_rejection"):
