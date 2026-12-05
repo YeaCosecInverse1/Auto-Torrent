@@ -271,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.media == "anime":
             list_path = paths.media_list_dir("anime") / "anime-clean.txt"
         else:
-            list_path = paths.resolve_rel(cfg.default_manga_list) or (paths.media_list_dir("manga") / "manga-clean.txt")
+            list_path = paths.resolve_rel(cfg.default_manga_list) or (paths.media_list_dir("manga") / "list.md")
         if list_path is None or not list_path.is_file():
             print(f"Error: discovery list not found: {list_path}", file=sys.stderr)
             return 2

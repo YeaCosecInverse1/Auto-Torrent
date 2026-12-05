@@ -87,7 +87,7 @@ class Settings:
     # Key file paths (relative to Auto-Torrent mother folder — never stores raw tokens!)
     torbox_key_file: str = "auth/torbox.key"
     prowlarr_key_file: str = "auth/prowlarr.key"
-    default_manga_list: str = "lists/manga/manga-clean.txt"
+    default_manga_list: str = "lists/manga/list.md"
 
     def validate(self) -> None:
         if not (1 <= int(self.max_uncached) <= 60):
