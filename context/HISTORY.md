@@ -260,3 +260,10 @@
   `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`.
   Scan is in progress; do not duplicate it. It will not sync the shared
   catalogue or submit to TorBox.
+- Expanded the zero-context continuation instructions in `AI_HANDOFF.md` with
+  the exact process check, log-follow command, output files, archive validation
+  requirements, and no-duplicate/no-live-mutation boundaries. No scan or
+  runtime state was changed by this documentation update.
+- Added root `AGENTS.md` as an automatic fresh-session entry point requiring
+  those handoff reads, runtime-state checks, scan de-duplication, safety
+  boundaries, and regular committed handoff updates.

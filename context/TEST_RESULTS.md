@@ -329,6 +329,15 @@ Output is isolated; the scan does not sync the shared catalogue or submit to
 TorBox. Do not start a duplicate Discovery process. Review source health,
 archive evidence, and selected rows when the run completes.
 
+### Zero-context handoff bootstrap
+
+Added root `AGENTS.md` to instruct a fresh agent to read the context handoff,
+check repository/runtime state, avoid duplicate scans and unapproved TorBox
+mutations, and commit/push handoff updates. Expanded `AI_HANDOFF.md` with the
+active scan's exact paths, process check, log-follow command, validation steps,
+and stop boundaries. Documentation-only change; `git diff --check` passed.
+The latest full suite remains 95 passing tests; no application code changed.
+
 ## Live health checks
 
 Command:

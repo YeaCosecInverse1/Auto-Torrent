@@ -5,7 +5,7 @@ Last updated: 2026-12-05
 ## Source state
 
 - Branch: `main`
-- Latest validated code commit: `e4fcca9` (pushed to `origin/main`).
+- Latest code commit: `e4fcca9` (pushed to `origin/main`).
 - Latest full automated test result: 95 passed.
 - Submission and Tag Sync require archive evidence matching the local inspected
   file-tree cache for the same info-hash; submission magnets must resolve to
@@ -81,8 +81,12 @@ latest Git commit.
 - At the operator's direction, full production-list Discovery is running with
   isolated output at
   `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`.
-  Do not start another Discovery process; wait for completion. No TorBox action
-  has occurred.
+  It was launched once with `--refresh`; last observed Python PID was `105031`
+  (background shell handle `sh_245914d79001tYT7BzJv3F5a6B`). Do not launch a
+  duplicate. Full log:
+  `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205.log`.
+  Check the exact process before resuming; see `AI_HANDOFF.md` for commands and
+  post-run validation steps. The scan is isolated and makes no TorBox calls.
 
 ### Anime
 
@@ -112,5 +116,6 @@ Do not perform live TorBox mutation. Do not use either older sample output as
 the production plan. The fresh 50-title output is packaging-verified but
 review-only. The production manifest has been re-attested locally with a
 verified backup; its currently compliant hashes are already complete. The
-operator-directed 780-title scan is running in isolation. Wait for its
-completion and review before recommending any live action.
+operator-directed 780-title scan is running in isolation. Follow
+`AI_HANDOFF.md` to resume/review it, update all context records, and commit/push
+the results before recommending any live action.

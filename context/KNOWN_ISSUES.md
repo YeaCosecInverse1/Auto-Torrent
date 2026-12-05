@@ -63,13 +63,18 @@ A 377-title scan exceeded the 120-second harness timeout and was later stopped
 at 23 completed titles. The checkpoint is resumable. A long scan should run in
 the background with a log and should not be duplicated.
 
-The production manga list has 782 non-comment rows / 780 unique parsed titles;
-the full list has not been scanned. A deterministic 50-title subset is
-committed at `lists/manga/test-list.md` and should be reused for bounded manga
-tests. Its latest isolated scan completed after the archive rule: two
-review-only `One Piece` rows had cache-verified direct `.cbz` trees. Six
-AniList source-health rows had HTTP 404 errors, while Nyaa, Tokyo Toshokan,
-Sukebei, and configured Prowlarr sources completed.
+The production manga list has 782 non-comment rows / 780 unique parsed titles.
+An operator-directed full scan is currently running once, in isolated output:
+`/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`; its
+log is the same path with `.log` appended. Do not duplicate it. The next agent
+must check for the exact running process, inspect the completion report, and
+review all selected rows/archive evidence before making a go/no-go assessment.
+Detailed continuation steps are in `AI_HANDOFF.md`. A deterministic 50-title
+subset is committed at `lists/manga/test-list.md` for future bounded tests.
+The latest 50-title scan after the archive rule selected two review-only
+`One Piece` rows with cache-verified direct `.cbz` trees. Its original six
+AniList HTTP 404 rows are historical; the post-fix rerun recorded six normal
+`no_match` outcomes and zero AniList errors (see issue 9).
 
 The first 50-title run exposed unrelated results for the one-word title
 `Stalker`. Commit `9e7003b` tightened handling when a compound alias

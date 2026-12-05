@@ -13,12 +13,14 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest validated code commit: `e4fcca9`, pushed to `origin/main`.
+- Latest code commit: `e4fcca9`, pushed to `origin/main`.
 - Latest full automated test result: 95 passed.
+- Before acting, check `git status --short --branch` and `git log -5 --oneline`;
+  documentation and handoff commits may be newer than the latest code commit.
 
 ## Read before acting
 
-Read all files in this folder, especially:
+Read the root `AGENTS.md` and all files in this folder, especially:
 
 - `CURRENT_STATE.md`
 - `HISTORY.md`
@@ -27,6 +29,9 @@ Read all files in this folder, especially:
 
 Do not use or request `sudo` for normal project operations. Never read, print,
 copy, or commit credentials. API keys remain under ignored `auth/`.
+Never add or commit the repository's `.git/` directory. Normal Git commits and
+pushes preserve reachable history on `origin`; if an offline history backup is
+requested, use a Git bundle outside the repository rather than nesting `.git`.
 
 ## Current intended workflow
 
@@ -113,11 +118,60 @@ All 516 compliant hashes are already in the completion journal, so the
 cached-only submit dry-run still found zero eligible submissions. The shared
 Discovery plan is empty and Tag Sync remains fail-closed.
 
-The operator-directed full production-list scan is running in isolated output:
-`/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`.
-Do not start a duplicate Discovery process; wait for its background completion,
-then review source health, selected rows, and archive evidence. The scan will
-not sync shared catalogue state or contact TorBox.
+## Immediate continuation — do this before other work
+
+The operator explicitly requested a full scan of the production manga list.
+It was started once, with `--refresh`, in an isolated output directory:
+
+- Input: `lists/manga/list.md` (782 non-comment rows; 780 unique titles)
+- Output: `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`
+- Full log: `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205.log`
+- Command:
+  `python3 auto_torrent.py discover manga lists/manga/list.md --refresh --output-dir /tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`
+- Last observed Python PID: `105031`
+- Background shell handle in the launching session: `sh_245914d79001tYT7BzJv3F5a6B`
+
+**Do not launch a duplicate scan.** First check whether the exact process is
+still running:
+
+```bash
+pgrep -af '^python3 auto_torrent.py discover manga lists/manga/list.md --refresh --output-dir /tmp/opencode/discovery-manga-production-full-archive-anilist-20261205'
+```
+
+If it is running, leave it alone and inspect the existing log with:
+
+```bash
+tail -n 60 -f /tmp/opencode/discovery-manga-production-full-archive-anilist-20261205.log
+```
+
+Ctrl+C stops only `tail`, not Discovery. If no process is running, inspect the
+output directory and log for a completion marker before deciding whether any
+resume is needed; never overwrite this output directory. Expected review files
+include `REPORT.md`, `coverage.csv`, `source_health.csv`, `selected_plan.csv`,
+`manifest.csv`, `candidates.csv`, and `missing_units.csv`.
+
+After completion:
+
+1. Confirm the report says all 780 unique titles completed; capture runtime,
+   candidate count, source-health errors/timeouts, and selected-plan count.
+2. Inspect every selected row. For manga, require direct `.cbz`/`.cbr`
+   evidence verified against `cache/torrents` for the same info-hash; inspect
+   language and review/approval status. A plan row alone is not permission to
+   submit.
+3. Keep this scan isolated. Do not copy its plan into the shared
+   `database/discovery/manga/selected_plan.csv` or mutate the legacy manifest
+   based on scan output without operator approval.
+4. Update `CURRENT_STATE.md`, `KNOWN_ISSUES.md`, `TEST_RESULTS.md`, and
+   `HISTORY.md`; commit and push the reviewed handoff. Report a clear go/no-go.
+5. No TorBox submission, Tag Sync, queue control, or deletion is authorized by
+   the scan request. Get fresh, action-specific operator confirmation before
+   any live mutation.
+
+The isolated scan does not sync shared catalogue state or contact TorBox. The
+shared Discovery plan is empty, and the last cached-only submit dry-run reported
+zero eligible submissions. The legacy manifest attestation is local ignored
+runtime state; preserve both it and
+`database/manga/manifest.csv.pre-archive-attestation.bak`.
 
 ## Handoff update protocol
 
