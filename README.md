@@ -164,7 +164,12 @@ The selected media type is enforced at source and candidate level. Nyaa and
 Tokyo Toshokan use their manga/anime categories, Prowlarr receives the
 corresponding Books/TV category restriction, and candidates with conflicting
 source categories or clear audio/music/print/video signals are excluded before
-torrent inspection. Filtered counts are retained in `source_health.csv`.
+torrent inspection. Discovery also requires a meaningful match between each
+candidate title and the input title/aliases (plus confident AniList titles)
+before file-tree inspection or coverage planning; exact-ID SeaDex references
+are retained. Per-source title-filter counts are recorded in
+`source_health.csv` and the report; these count unique merged candidates
+rejected for that source.
 Discovery does not classify arbitrary list entries perfectly, so mixed lists
 should still be reviewed; the dashboard now makes the list choice explicit
 instead of silently using a different built-in list.

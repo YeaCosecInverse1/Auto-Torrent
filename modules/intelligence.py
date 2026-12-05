@@ -19,6 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
 from html.parser import HTMLParser
@@ -102,6 +103,58 @@ def _filter_media_releases(releases: list["Release"], media: str) -> tuple[list[
             rejected += 1
         else:
             accepted.append(release)
+    return accepted, rejected
+
+
+def _candidate_matches_titles(candidate_title: str, reference_titles: Iterable[str]) -> bool:
+    """Require a meaningful title/alias match before expensive inspection or planning."""
+    candidate_normal = _normal(candidate_title)
+    candidate_tokens = set(candidate_normal.split())
+    candidate_unicode = re.sub(
+        r"[^\w]+", "", unicodedata.normalize("NFKC", candidate_title or "").casefold()
+    )
+    for reference in reference_titles:
+        reference = str(reference or "").strip()
+        if not reference:
+            continue
+        normalized = _normal(reference)
+        reference_unicode = re.sub(
+            r"[^\w]+", "", unicodedata.normalize("NFKC", reference).casefold()
+        )
+        # _normal is Latin-only; retain explicit native-script aliases for titles
+        # that do not have a Latin-script release name.
+        if any(ord(char) > 127 and char.isalnum() for char in reference):
+            if len(reference_unicode) >= 2 and reference_unicode in candidate_unicode:
+                return True
+
+        tokens = {
+            token for token in normalized.split()
+            if token not in {"a", "an", "and", "of", "the"}
+        }
+        if len(tokens) == 1:
+            # Exact token matching avoids substring false positives (e.g. Lain in
+            # "mainland") while still allowing an explicit acronym alias.
+            if next(iter(tokens)) in candidate_tokens:
+                return True
+        elif tokens and tokens.issubset(candidate_tokens):
+            return True
+    return False
+
+
+def _filter_title_releases(
+    releases: list["Release"], reference_titles: Iterable[str]
+) -> tuple[list["Release"], int]:
+    accepted: list[Release] = []
+    rejected = 0
+    references = tuple(reference_titles)
+    for release in releases:
+        # SeaDex results are already tied to an exact AniList ID. Their display
+        # labels are generic curation labels rather than torrent release titles.
+        if release.source == "seadex" or _candidate_matches_titles(release.title, references):
+            accepted.append(release)
+        else:
+            release.raw["title_filter_rejection"] = "candidate title did not match input title or aliases"
+            rejected += 1
     return accepted, rejected
 
 
@@ -896,7 +949,8 @@ class DiscoveryEngine:
             "matched_alias": best_alias,
             "id": best.get("id"), "idMal": best.get("idMal"),
             "title_english": titles.get("english"), "title_romaji": titles.get("romaji"),
-            "title_native": titles.get("native"), "format": best.get("format"),
+            "title_native": titles.get("native"), "synonyms": best.get("synonyms") or [],
+            "format": best.get("format"),
             "status": best.get("status"), "episodes": best.get("episodes"),
             "chapters": best.get("chapters"), "volumes": best.get("volumes"),
             "siteUrl": best.get("siteUrl"), "isAdult": best.get("isAdult"),
@@ -1081,6 +1135,7 @@ class DiscoveryEngine:
         list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
         scan_options = {
             "media_filter_version": 2,
+            "title_filter_version": 1,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
             "prowlarr_url": prowlarr_url if prowlarr_key else "",
             "prowlarr_configured": bool(prowlarr_key),
@@ -1206,6 +1261,29 @@ class DiscoveryEngine:
                 source_status["seadex"] = {"status": "skipped_no_confident_anilist_match", "results": 0}
 
             releases = list(all_releases.values())
+            reference_titles = [display, *aliases]
+            if metadata.get("matched"):
+                reference_titles.extend(
+                    metadata.get(key) or ""
+                    for key in ("title_english", "title_romaji", "title_native")
+                )
+                reference_titles.extend(metadata.get("synonyms") or [])
+            releases, title_filtered = _filter_title_releases(releases, reference_titles)
+            if title_filtered:
+                for rel in all_releases.values():
+                    if not rel.raw.get("title_filter_rejection"):
+                        continue
+                    sources = rel.raw.get("found_in_sources") or [rel.source]
+                    for source_name in sources:
+                        source_row = source_status.setdefault(
+                            str(source_name),
+                            {"status": "ok", "results": 0, "queries": 0, "cache_hits": 0},
+                        )
+                        source_row["title_filtered"] = source_row.get("title_filtered", 0) + 1
+                self._log(
+                    f"    [FILTER] Rejected {title_filtered} unique candidate(s) "
+                    "without a title/alias match before inspection and planning"
+                )
             # First obtain exact episode identity mapping where nekoBT has a media catalogue.
             neko_expected, _episode_id_map = self._enrich_neko_episode_ids(releases, metadata) if media == "anime" else (set(), {})
             # Title-derived coverage is deliberately lower confidence than file-tree/structured episode IDs.
@@ -1347,6 +1425,7 @@ class DiscoveryEngine:
             into.coverage_basis = "+".join(sorted(evidence))
         into.notes = list(dict.fromkeys(into.notes + other.notes))
         into.raw.update(other.raw)
+        into.raw["found_in_sources"] = sorted(sources)
 
     def _write_outputs(self, out_dir: Path, state: dict[str, Any], media: str, *, min_seeders: int,
                        include_unknown_language: bool) -> None:
@@ -1445,14 +1524,18 @@ class DiscoveryEngine:
         srcs: dict[str, dict[str, int]] = {}
         for entry in state["entries"]:
             for src, row in entry.get("source_status", {}).items():
-                item = srcs.setdefault(src, {"ok": 0, "error": 0, "other": 0, "results": 0})
+                item = srcs.setdefault(
+                    src, {"ok": 0, "error": 0, "other": 0, "results": 0, "title_filtered": 0}
+                )
                 st = row.get("status", "other")
                 if st == "ok": item["ok"] += 1
                 elif st in ("error", "partial_error"): item["error"] += 1
                 else: item["other"] += 1
                 item["results"] += int(row.get("results", 0) or 0)
+                item["title_filtered"] += int(row.get("title_filtered", 0) or 0)
         for src, row in sorted(srcs.items()):
-            lines.append(f"- **{src}** — {row['results']} candidates; ok={row['ok']}, errors={row['error']}, skipped/other={row['other']}")
+            filtered_note = f", title-filtered={row['title_filtered']}" if row["title_filtered"] else ""
+            lines.append(f"- **{src}** — {row['results']} candidates{filtered_note}; ok={row['ok']}, errors={row['error']}, skipped/other={row['other']}")
         for src, info in state.get("global_sources", {}).items():
             lines.append(f"- **{src}** — {info.get('status', 'unknown')}: {info.get('error', '')}")
         lines += ["", "## Series coverage and acquisition plan", ""]

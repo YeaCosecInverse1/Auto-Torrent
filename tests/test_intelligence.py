@@ -11,6 +11,8 @@ from modules.intelligence import (
     Release,
     ResponseCache,
     _TokyoRowParser,
+    _candidate_matches_titles,
+    _filter_title_releases,
     _media_filter_reason,
     coverage_from_text,
     score_release,
@@ -28,6 +30,46 @@ class CoverageParsingTests(unittest.TestCase):
         )
         self.assertEqual(len(parser.rows), 1)
         self.assertEqual(parser.rows[0]["category_id"], "3")
+
+    def test_candidate_title_relevance_matches_titles_and_aliases(self):
+        self.assertTrue(_candidate_matches_titles(
+            "[THORA] Jin-Roh_The_Wolf_Brigade_(2000) [1080p]",
+            ["Jin-Roh: The Wolf Brigade"],
+        ))
+        self.assertTrue(_candidate_matches_titles(
+            "[Group] The Orbital Children S01 1080p",
+            ["The Orbital Children", "Chikyuu-gai Shounen Shoujo"],
+        ))
+        self.assertTrue(_candidate_matches_titles(
+            "地球外少年少女 complete series",
+            ["The Orbital Children", "地球外少年少女"],
+        ))
+
+    def test_candidate_title_relevance_rejects_unrelated_and_substring_matches(self):
+        aliases = ["Serial Experiments Lain", "SEL", "玲音"]
+        self.assertFalse(_candidate_matches_titles(
+            "[LbE3L] Oshi no Ko S01-S02 Spanish Dubs", aliases
+        ))
+        self.assertFalse(_candidate_matches_titles(
+            "A story from the mainland", ["Lain"]
+        ))
+
+    def test_title_filter_preserves_exact_id_seadex_references(self):
+        matching = Release(
+            title="[Group] Example Show E01", info_hash="a" * 40, source="nyaa"
+        )
+        unrelated = Release(
+            title="Unrelated Series E01", info_hash="b" * 40, source="nyaa"
+        )
+        seadex = Release(
+            title="[Group] Best curated release", info_hash="c" * 40, source="seadex"
+        )
+        accepted, rejected = _filter_title_releases(
+            [matching, unrelated, seadex], ["Example Show"]
+        )
+        self.assertEqual([release.info_hash for release in accepted], ["a" * 40, "c" * 40])
+        self.assertEqual(rejected, 1)
+        self.assertIn("did not match", unrelated.raw["title_filter_rejection"])
 
     def test_anime_episode_ranges_and_seasons(self):
         units, kind, basis = coverage_from_text(["[Group] Example S01E01-E03 [1080p]"], "anime")
@@ -183,27 +225,37 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                 title="[Group] Example Show E01-E03 [English] 1080p Blu-ray",
                 info_hash="1" * 40, source="nyaa",
                 magnet="magnet:?xt=urn:btih:" + "1" * 40,
+                torrent_url="https://example.invalid/example.torrent",
                 seeders=14, leechers=2, language="english_likely",
                 quality_tags=["1080p", "Blu-ray"],
+            )
+            unrelated = Release(
+                title="[LbE3L] Oshi no Ko S01-S02 Spanish Dubs",
+                info_hash="2" * 40, source="nyaa", seeders=80,
+                torrent_url="https://example.invalid/unrelated.torrent",
             )
 
             def fake_search(source, query, media, report):
                 if source is engine.nyaa:
-                    report[source.name] = {"status": "ok", "results": 1, "queries": 1, "cache_hits": 0}
-                    return [release]
+                    report[source.name] = {"status": "ok", "results": 2, "queries": 1, "cache_hits": 0}
+                    return [release, unrelated]
                 report[source.name] = {"status": "ok", "results": 0, "queries": 1, "cache_hits": 0}
                 return []
 
+            inspected = []
             with patch.object(engine, "_resolve_metadata", return_value={
                 "matched": True, "similarity": 1.0, "id": 123,
                 "title_english": "Example Show", "status": "FINISHED", "episodes": 3,
             }), patch.object(engine, "_search_one", side_effect=fake_search), \
                  patch.object(engine.seadex, "by_anilist_id", return_value=([], "ok", False)), \
-                 patch.object(engine, "_inspect_release_files", return_value=False):
+                 patch.object(
+                     engine, "_inspect_release_files",
+                     side_effect=lambda rel, *_args: inspected.append(rel.info_hash) or False,
+                 ):
                 out = engine.scan(
                     media_list, "anime", include_sukebei=False,
                     use_prowlarr=False, max_queries_per_entry=1,
-                    min_seeders=2, max_inspect=0,
+                    min_seeders=2, max_inspect=10,
                 )
 
             self.assertTrue((out / "REPORT.md").is_file())
@@ -213,6 +265,17 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                 row = next(csv.DictReader(f))
             self.assertEqual(row["percent"], "100.0")
             self.assertEqual(row["completion_status"], "title-claimed-complete-needs-file-list-check")
+            self.assertEqual(inspected, [release.info_hash])
+            state = __import__("json").loads((out / "scan_state.json").read_text(encoding="utf-8"))
+            entry = state["entries"][0]
+            self.assertEqual(entry["candidate_count"], 1)
+            self.assertEqual(entry["source_status"]["nyaa"]["title_filtered"], 1)
+            with (out / "source_health.csv").open(encoding="utf-8", newline="") as f:
+                health = list(csv.DictReader(f))
+            nyaa_health = next(row for row in health if row["source"] == "nyaa")
+            self.assertEqual(nyaa_health["title_filtered"], "1")
+            report = (out / "REPORT.md").read_text(encoding="utf-8")
+            self.assertIn("title-filtered=1", report)
             with (out / "manifest.csv").open(encoding="utf-8", newline="") as f:
                 manifest = list(csv.DictReader(f))
             self.assertEqual(len(manifest), 1)
@@ -221,6 +284,22 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             report = (out / "REPORT.md").read_text(encoding="utf-8")
             self.assertIn("title-only claims", report)
             self.assertIn("Nothing is submitted automatically", report)
+
+    def test_merge_release_preserves_all_source_attributions(self):
+        with tempfile.TemporaryDirectory() as td:
+            engine = DiscoveryEngine(Path(td))
+            original = Release(
+                title="Example Show E01", info_hash="a" * 40, source="nyaa",
+                raw={"found_in_sources": ["nyaa"]},
+            )
+            duplicate = Release(
+                title="Example Show E01", info_hash="a" * 40, source="prowlarr:Nyaa.si",
+                raw={"found_in_sources": ["prowlarr:Nyaa.si"]},
+            )
+            engine._merge_release(original, duplicate)
+            self.assertEqual(
+                original.raw["found_in_sources"], ["nyaa", "prowlarr:Nyaa.si"]
+            )
 
     def test_completed_titles_resume_without_requerying_sources(self):
         with tempfile.TemporaryDirectory() as td:
