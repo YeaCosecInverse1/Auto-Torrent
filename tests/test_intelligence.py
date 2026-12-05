@@ -1,18 +1,22 @@
 from __future__ import annotations
 
 import csv
+import io
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
 from modules.bencode import manga_archive_policy
 from modules.intelligence import (
     DiscoveryEngine,
+    AniListClient,
     Release,
     ResponseCache,
     _TokyoRowParser,
     _candidate_matches_titles,
+    _http_bytes,
     _filter_title_releases,
     _media_filter_reason,
     coverage_from_text,
@@ -321,6 +325,43 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(status["anilist"]["queries"], 2)
             self.assertEqual(status["anilist"]["status"], "partial_error")
             self.assertEqual(status["anilist"]["cache_hits"], 0)
+
+    def test_anilist_graphql_404_not_found_is_a_normal_no_match(self):
+        with tempfile.TemporaryDirectory() as td:
+            body = (
+                b'{"errors":[{"message":"Not Found.","status":404,'
+                b'"locations":[{"line":1,"column":45}]}],"data":{"Media":null}}'
+            )
+            http_error = urllib.error.HTTPError(
+                "https://graphql.anilist.co", 404, "Not Found", {}, io.BytesIO(body)
+            )
+            client = AniListClient(ResponseCache(Path(td) / "responses.sqlite3"), timeout=1)
+            with patch("urllib.request.urlopen", side_effect=http_error):
+                media, similarity, cache_hit = client.search("Aoi Bungaku", "manga")
+
+            self.assertIsNone(media)
+            self.assertEqual(similarity, 0.0)
+            self.assertFalse(cache_hit)
+
+    def test_anilist_unexpected_http_404_payload_stays_an_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            body = b'{"errors":[{"message":"Not Found.","status":404}],"data":{"Other":null}}'
+            http_error = urllib.error.HTTPError(
+                "https://graphql.anilist.co", 404, "Not Found", {}, io.BytesIO(body)
+            )
+            client = AniListClient(ResponseCache(Path(td) / "responses.sqlite3"), timeout=1)
+            with patch("urllib.request.urlopen", side_effect=http_error):
+                with self.assertRaisesRegex(RuntimeError, "unexpected GraphQL response"):
+                    client.search("Aoi Bungaku", "manga")
+
+    def test_unallowed_http_404_is_still_an_error_for_other_sources(self):
+        with tempfile.TemporaryDirectory() as td:
+            http_error = urllib.error.HTTPError(
+                "https://source.example", 404, "Not Found", {}, io.BytesIO(b"not found")
+            )
+            with patch("urllib.request.urlopen", side_effect=http_error):
+                with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+                    _http_bytes("https://source.example", retries=0)
 
 
 class DiscoveryWorkflowTests(unittest.TestCase):

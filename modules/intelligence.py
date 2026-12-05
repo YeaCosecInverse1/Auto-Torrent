@@ -33,6 +33,7 @@ from .core import (
     normalize_info_hash,
     parse_size_bytes,
     format_size_bytes,
+    read_bounded,
 )
 from .manga import parse_nyaa_rss_xml
 from .bencode import (
@@ -228,7 +229,8 @@ def _safe_int(value: Any, default: int | None = None) -> int | None:
 
 def _http_bytes(url: str, *, method: str = "GET", payload: bytes | None = None,
                 headers: dict[str, str] | None = None, timeout: int = DEFAULT_TIMEOUT,
-                max_bytes: int = MAX_RESPONSE_BYTES, retries: int = 2) -> bytes:
+                max_bytes: int = MAX_RESPONSE_BYTES, retries: int = 2,
+                allowed_http_errors: frozenset[int] = frozenset()) -> bytes:
     hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json, application/rss+xml, application/xml, text/xml, text/html, */*"}
     if headers:
         hdrs.update(headers)
@@ -255,6 +257,14 @@ def _http_bytes(url: str, *, method: str = "GET", payload: bytes | None = None,
             if status >= 500 and attempt <= retries:
                 time.sleep(min(15.0, 2 ** attempt))
                 continue
+            if status in allowed_http_errors:
+                try:
+                    return read_bounded(exc, max_bytes=max_bytes)
+                finally:
+                    try:
+                        exc.close()
+                    except Exception:
+                        pass
             raise RuntimeError(f"HTTP {status} from {urllib.parse.urlsplit(url).netloc}") from exc
         except (urllib.error.URLError, TimeoutError, OSError):
             if attempt <= retries:
@@ -528,7 +538,34 @@ class AniListClient(CachedSource):
         query = "query ($search: String, $type: MediaType) { Media(search: $search, type: $type) { id idMal format status episodes chapters volumes siteUrl isAdult title { romaji english native } synonyms } }"
         payload = json.dumps({"query": query, "variables": {"search": title, "type": mediatype}}).encode()
         cache_key = ResponseCache.key(self.name, f"{mediatype}:{title.casefold()}")
-        data, hit = self.cached_json(cache_key, lambda: _json_request(self.endpoint, method="POST", payload=payload, headers={"Content-Type": "application/json"}, timeout=self.timeout))
+        data, hit = self.cached_json(
+            cache_key,
+            lambda: _json_request(
+                self.endpoint,
+                method="POST",
+                payload=payload,
+                headers={"Content-Type": "application/json"},
+                timeout=self.timeout,
+                allowed_http_errors=frozenset({404}),
+            ),
+        )
+        if isinstance(data, dict):
+            errors = data.get("errors") or []
+            has_expected_not_found = any(
+                isinstance(error, dict)
+                and error.get("status") == 404
+                and str(error.get("message", "")).strip().casefold() == "not found."
+                for error in errors
+            )
+            response_data = data.get("data")
+            if has_expected_not_found:
+                if (
+                    isinstance(response_data, dict)
+                    and "Media" in response_data
+                    and response_data["Media"] is None
+                ):
+                    return None, 0.0, hit
+                raise RuntimeError("HTTP 404 from graphql.anilist.co with unexpected GraphQL response")
         media_obj = ((data or {}).get("data") or {}).get("Media")
         if not isinstance(media_obj, dict):
             return None, 0.0, hit
