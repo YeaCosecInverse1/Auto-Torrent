@@ -4,6 +4,9 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
+import os
+import shutil
+import textwrap
 from pathlib import Path
 from typing import Any, Callable
 
@@ -22,6 +25,46 @@ from .review import (
 )
 from .settings import Settings, load_settings, reset_settings, save_settings
 from .torbox import run_submit_waves
+
+
+class _Ui:
+    """Small, terminal-safe presentation layer for the dashboard."""
+
+    def __init__(self) -> None:
+        self.width = max(64, min(shutil.get_terminal_size((88, 24)).columns, 120))
+        self.color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+
+    def paint(self, text: str, code: str) -> str:
+        if not self.color:
+            return text
+        return f"\033[{code}m{text}\033[0m"
+
+    def rule(self, char: str = "-") -> str:
+        return self.paint(char * self.width, "2;36")
+
+    def title(self, text: str) -> None:
+        print(self.paint(f"  {text}", "1;36"))
+
+    def section(self, text: str) -> None:
+        print(f"\n{self.paint(f'  {text.upper()} ', '1;30')} {self.paint('-' * max(1, self.width - len(text) - 5), '2;36')}")
+
+    def value(self, label: str, value: str, *, tone: str = "") -> None:
+        prefix = f"  {label:<20}: "
+        available = max(20, self.width - len(prefix))
+        lines = textwrap.wrap(str(value), width=available) or [""]
+        print(prefix + (self.paint(lines[0], tone) if tone else lines[0]))
+        for line in lines[1:]:
+            print(" " * len(prefix) + line)
+
+    def status(self, label: str, value: str, *, tone: str = "") -> None:
+        self.value(label, value, tone=tone)
+
+    def menu_item(self, key: str, label: str, detail: str = "") -> None:
+        prefix = f"  {key:>3} {label}"
+        if detail:
+            prefix += f"  -  {detail}"
+        for index, line in enumerate(textwrap.wrap(prefix, width=self.width, subsequent_indent=" " * 7)):
+            print(self.paint(line, "1;37" if index == 0 else "0;37"))
 
 
 def _queue_cfg_from_settings(cfg: Settings) -> QueueConfig:
@@ -124,17 +167,21 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
     except FileNotFoundError:
         pass
 
-    line = "=" * 88
-    print(f"\n{line}")
-    print(f"  {_greeting()} — Welcome to Auto-Torrent v2.2.1 | CONTROL CENTER")
-    print(f"  Workspace     : {paths.base_dir}")
-    print(f"  Active module : {plugin.display_name}  |  Available: {', '.join(reg.names())}")
-    print(f"  TorBox auth   : {tb_key_status}")
-    print("-" * 88)
-    print("  [STATUS]")
-    print(
-        f"  Database ({active_media}) : {st['fetched_series']} series fetched | "
-        f"{st['submitted_done']} submitted/in-account | {st['review_waiting']} in review"
+    ui = _Ui()
+    print(f"\n{ui.rule('=')}")
+    ui.title(f"{_greeting()} - Welcome to Auto-Torrent v2.2.1  /  CONTROL CENTER")
+    ui.value("Workspace", str(paths.base_dir))
+    ui.value("Active module", f"{plugin.display_name}  |  Available: {', '.join(reg.names())}")
+    ui.value(
+        "TorBox auth",
+        tb_key_status,
+        tone="1;32" if "MISSING" not in tb_key_status else "1;31",
+    )
+    ui.section("Status")
+    ui.status(
+        f"Database ({active_media})",
+        f"{st['fetched_series']} series fetched | {st['submitted_done']} submitted/in-account | "
+        f"{st['review_waiting']} in review",
     )
     if active_media == "manga":
         selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
@@ -142,49 +189,65 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
             from .catalogue import status_summary
             cat = status_summary(paths.media_db_dir("manga") / "manga_catalogue.sqlite3")
             if cat.get("exists"):
-                print(
-                    "  Acquisition DB : "
+                ui.status(
+                    "Acquisition DB",
                     f"{cat.get('series', 0)} series | {cat.get('releases', 0)} releases | "
                     f"{cat.get('manga_tagged', 0)} manga-tagged | "
-                    f"{cat.get('in_account', 0)} in TorBox"
+                    f"{cat.get('in_account', 0)} in TorBox",
                 )
             else:
-                print("  Acquisition DB : not initialized (run Discovery Intelligence first)")
+                print(ui.paint(
+                    "  Acquisition DB : not initialized (run Discovery Intelligence first)",
+                    "1;33",
+                ))
         except Exception as exc:
-            print(f"  Acquisition DB : unavailable ({type(exc).__name__}: {exc})")
-        print(
-            f"  Discovery plan      : "
-            f"{'READY' if selected_plan.is_file() else 'NOT CREATED — use Discovery Intelligence'}"
+            print(ui.paint(
+                f"  Acquisition DB : unavailable ({type(exc).__name__}: {exc})",
+                "1;31",
+            ))
+        plan_ready = selected_plan.is_file()
+        ui.status(
+            "Discovery plan",
+            "READY" if plan_ready else "NOT CREATED — use Discovery Intelligence",
+            tone="1;32" if plan_ready else "1;33",
         )
-    print(
-        f"  Queue ready         : {st['remaining_cached']} cached (instant) + "
+    ui.status(
+        "Queue ready",
+        f"{st['remaining_cached']} cached (instant) + "
         f"{st['remaining_uncached']} uncached (~{st['estimated_waves']} wave(s) @ "
-        f"{cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown)"
+        f"{cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown)",
     )
-    print(
-        f"  ETA supervisor      : {'ON' if cfg.manage_queue_during_cooldown else 'OFF'} | "
+    ui.status(
+        "ETA supervisor",
+        f"{'ON' if cfg.manage_queue_during_cooldown else 'OFF'} | "
         f"slots={cfg.target_active_slots} (max_long={cfg.max_long_eta_slots}, >{cfg.long_eta_minutes:g}m) | "
-        f"stalled={cfg.stalled_timeout_minutes:g}m | slow_pending={slow_pending} | stalled={stalled_cnt}"
+        f"stalled={cfg.stalled_timeout_minutes:g}m | slow_pending={slow_pending} | stalled={stalled_cnt}",
     )
-    print(
-        f"  Active rules        : rank={cfg.rank_mode} | buckets={cfg.bucket_mode} | "
-        f"addons={'ON' if cfg.include_addons else 'OFF'} | cache_files={st['torrent_cache_entries']}"
+    ui.status(
+        "Active rules",
+        f"rank={cfg.rank_mode} | buckets={cfg.bucket_mode} | "
+        f"addons={'ON' if cfg.include_addons else 'OFF'} | cache_files={st['torrent_cache_entries']}",
     )
-    print("-" * 88)
-    print("  [NOTICES]")
+    ui.section("Notices")
     if "MISSING" in tb_key_status:
-        print("  [PROBLEM] TorBox key is missing; live TorBox actions are unavailable.")
+        print(ui.paint("  ! PROBLEM  TorBox key is missing; live TorBox actions are unavailable.", "1;31"))
     elif st["remaining_cached"] or st["remaining_uncached"]:
-        print(f"  [INFO]    {st['remaining_cached'] + st['remaining_uncached']} approved item(s) are ready for submission.")
+        print(ui.paint(
+            f"  * INFO     {st['remaining_cached'] + st['remaining_uncached']} approved item(s) are ready for submission.",
+            "1;36",
+        ))
     else:
-        print("  [INFO]    No approved items are currently waiting for submission.")
+        print(ui.paint("  * INFO     No approved items are currently waiting for submission.", "2;37"))
     if st["review_waiting"]:
-        print(f"  [WARNING] {st['review_waiting']} manifest item(s) still require review.")
+        print(ui.paint(f"  ! WARNING  {st['review_waiting']} manifest item(s) still require review.", "1;33"))
     if not st.get("lists"):
-        print("  [PROBLEM] No manga input lists were found under lists/.")
+        print(ui.paint("  ! PROBLEM  No manga input lists were found under lists/.", "1;31"))
     if slow_pending or stalled_cnt:
-        print(f"  [WARNING] Queue recovery records: {slow_pending} slow pending, {stalled_cnt} stalled.")
-    print(line)
+        print(ui.paint(
+            f"  ! WARNING  Queue recovery records: {slow_pending} slow pending, {stalled_cnt} stalled.",
+            "1;33",
+        ))
+    print(ui.rule('='))
 
 
 def _show_workflow_guide(paths: AutoTorrentPaths, cfg: Settings) -> None:
@@ -399,24 +462,25 @@ def run_dashboard(
     cfg = load_settings(paths.settings_path)
 
     while True:
+        ui = _Ui()
         _print_banner(paths, reg, active_media, cfg)
-        print("  [WORKFLOW]")
-        print("   1  Fresh Batch Wizard        List -> fetch -> export -> review -> submit")
-        print("   2  Fetch / Update Metadata   Search sources and inspect cached file trees")
-        print("   3  Export & Rank Offline     Build magnets, manifest, audit and batches")
-        print("   4  Review & Triage Queue     Approve or reject candidates safely")
-        print(f"   5  TorBox Submitter          Dry-run, waves and queue supervision ({cfg.max_uncached}/{cfg.cooldown_minutes}m)")
-        print("   6  Import Legacy Data        Preserve old Manga Finder output")
-        print("  [SYSTEM]")
-        print("   7  Doctor & Cache Tools      Connectivity, health and cache maintenance")
-        print("   8  Settings                  Waves, ETA pool, timers and key paths")
-        print("   9  Workflow Guide            Guided operating instructions")
-        print("  [INTELLIGENCE & CATALOGUE]")
-        print("  10. Discovery Intelligence    Choose manga/anime; build a reviewable plan")
-        print("  11. Acquisition Catalogue     Counts, lineage and JSON/Markdown snapshots")
-        print("  12. TorBox Manga Tag Sync     Preview first; tag-only reconciliation")
-        print("  13. Submit Current Selection  Preview first; explicit live confirmation")
-        print("  0. Exit")
+        ui.section("Workflow")
+        ui.menu_item("1", "Fresh Batch Wizard", "list -> fetch -> export -> review -> submit")
+        ui.menu_item("2", "Fetch / Update Metadata", "search sources and inspect cached file trees")
+        ui.menu_item("3", "Export & Rank Offline", "build magnets, manifest, audit and batches")
+        ui.menu_item("4", "Review & Triage Queue", "approve or reject candidates safely")
+        ui.menu_item("5", "TorBox Submitter", f"dry-run, waves and queue supervision ({cfg.max_uncached}/{cfg.cooldown_minutes}m)")
+        ui.menu_item("6", "Import Legacy Data", "preserve old Manga Finder output")
+        ui.section("System")
+        ui.menu_item("7", "Doctor & Cache Tools", "connectivity, health and cache maintenance")
+        ui.menu_item("8", "Settings", "waves, ETA pool, timers and key paths")
+        ui.menu_item("9", "Workflow Guide", "guided operating instructions")
+        ui.section("Discovery & Catalogue")
+        ui.menu_item("10.", "Discovery Intelligence", "choose manga/anime; build a reviewable plan")
+        ui.menu_item("11.", "Acquisition Catalogue", "counts, lineage and JSON/Markdown snapshots")
+        ui.menu_item("12.", "TorBox Manga Tag Sync", "preview first; tag-only reconciliation")
+        ui.menu_item("13.", "Submit Current Selection", "preview first; explicit live confirmation")
+        ui.menu_item("0", "Exit")
 
         choice = _prompt("\nSelect action", "0", input_fn=input_fn)
         plugin = reg.get(active_media)
