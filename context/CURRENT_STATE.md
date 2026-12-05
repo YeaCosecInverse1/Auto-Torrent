@@ -5,9 +5,9 @@ Last updated: 2026-12-05
 ## Source state
 
 - Branch: `main`
-- Latest validated code commit: `9e7003b`
+- Latest validated code commit: `43835db`
 - Remote is pushed and working tree was clean at the last check.
-- Latest full automated test result: 68 passed.
+- Latest full automated test result: 74 passed.
 - The title-relevance filter is committed and pushed; bounded live validation
   completed after the change.
 - `discover --output-dir` now supports isolated reports/checkpoints without
@@ -46,6 +46,13 @@ latest Git commit.
   `/tmp/opencode/discovery-manga-test-list-before-alias-fix-20261205-095712-ae1895`.
 - Neither run changed canonical manga reports/catalogue or submitted anything
   to TorBox.
+- Those sample outputs predate the manga archive-format rule and are stale for
+  packaging review. The new rule requires an inspected direct `.cbr`/`.cbz`
+  file list; `.zip`, `.rar`, `.7z`, PDFs, and unverified packaging are excluded
+  in both Discovery and legacy manga export.
+- Unit/workflow tests passed (74 total). No live scan was rerun after the
+  archive-policy change; regenerate using the committed 50-title test list and
+  an isolated output directory before reviewing a compliant plan.
 
 ### Anime
 
@@ -68,7 +75,7 @@ latest Git commit.
 
 ## Current recommended stopping point
 
-Do not perform live mutation. Review the four rows in the isolated 50-title
-sample plan before deciding on more testing. Use the committed test list for
-subsequent manga tests and isolated output paths. No full 780-title production
-scan or TorBox action has been authorized by the 50-title test request.
+Do not perform live mutation. Do not rely on the old four-row isolated sample
+plan for packaging review. Use `lists/manga/test-list.md` and an isolated output
+directory for the next scan; the 50-title sample does not authorize a full
+780-title production scan or TorBox action.

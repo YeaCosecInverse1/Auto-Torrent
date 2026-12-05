@@ -76,7 +76,20 @@ disambiguates a one-word title. The rerun rejected 31 `Stalker` candidates and
 produced none for that entry. Continue checking for false negatives on other
 ambiguous titles.
 
-## 7. Live safety boundary
+## 7. Manga archive packaging validation
+
+Commit `43835db` now permits manga plans only when an inspected torrent file
+list has direct `.cbr` or `.cbz` files. It rejects generic `.zip`, `.rar`,
+`.7z`, PDF, and uninspected/unknown packaging, without extracting archives.
+This applies to Discovery and legacy manga export.
+
+The earlier 50-title live scan predates this rule; its selected rows are stale
+for packaging review. No fresh live scan has validated the policy yet. The
+default Discovery inspection cap is five candidates per title, so some results
+may remain unverified and be excluded; increase `--max-inspect` (up to 25) when
+needed. Keep using the committed test list and isolated output.
+
+## 8. Live safety boundary
 
 Live authorization was granted during the original session, but it must not be
 assumed in a future session. Confirm before submissions, tag changes, queue

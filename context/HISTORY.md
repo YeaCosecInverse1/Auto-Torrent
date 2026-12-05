@@ -146,3 +146,22 @@
   manga catalogue.
 - Final isolated reports:
   `/tmp/opencode/discovery-manga-test-list-20261205`
+
+## 2026-12-05 — Require standard manga comic archives
+
+- Applied the user's preference for standard `.cbr` / `.cbz` comic files
+  (interpreted `.cdz` as `.cbz`).
+- Discovery and legacy manga export now require an inspected torrent file list
+  with direct `.cbr` or `.cbz` files. Generic `.zip`, `.rar`, `.7z`, PDFs,
+  mixed unsupported formats, and uninspected/unknown packaging are excluded;
+  archives are never extracted.
+- Added an archive-policy reason to reports/candidates and bumped the manga
+  checkpoint option version so stale pre-policy plans cannot be resumed.
+- Added unit, Discovery workflow, and legacy export regression tests.
+- Full automated suite: 74 tests passed; py_compile and `git diff --check`
+  passed. No new live scan or TorBox action was run.
+- The earlier 50-title scan output is stale for this policy. Use
+  `lists/manga/test-list.md` and isolated `--refresh --output-dir` output for
+  the next packaging validation.
+- Commit: `43835db`
+  `feat(manga): require direct CBR and CBZ archives`

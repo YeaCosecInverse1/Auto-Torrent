@@ -13,7 +13,7 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest validated code commit: `9e7003b`
+- Latest validated code commit: `43835db`
 - Working tree was clean after the latest push.
 
 ## Read before acting
@@ -48,6 +48,11 @@ titles, seed `20261205`) unless the operator requests another sample. Use
 `--output-dir /tmp/opencode/<unique-run-name>` so smoke scans do not replace
 shared reports or sync the manga catalogue. Anime tests still require an
 explicit anime list and should use the same isolated-output rule.
+
+Manga plans now require inspected torrent files ending directly in `.cbr` or
+`.cbz`. Generic `.zip`, `.rar`, `.7z`, PDFs, and uninspected/unknown packaging
+are excluded; archives are not extracted. The user's `.cdz` wording was
+interpreted as `.cbz`.
 
 ## Live test authorization
 
@@ -85,7 +90,9 @@ production manga file has 782 non-comment rows and parses to 780 unique titles.
 A 50-title sample scan completed in an isolated directory with four review-only
 plan rows. A title ambiguity found during the first run was fixed and the same
 sample was rerun using title-filter version 2. The full production list has not
-been scanned.
+been scanned. That sample output predates the new comic-archive policy and
+must not be used as a packaging-verified plan; regenerate it with the current
+code before reviewing releases.
 
 ## Handoff update protocol
 

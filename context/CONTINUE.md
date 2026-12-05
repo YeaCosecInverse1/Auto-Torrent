@@ -35,9 +35,9 @@ pgrep -af 'auto_torrent.py discover'
 5. Keep manga Tag Sync disabled until a non-empty reviewed manga plan exists.
 6. Do not perform any live TorBox mutation without fresh explicit approval.
 7. Reuse `lists/manga/test-list.md` (50 unique random titles, seed `20261205`)
-   for upcoming manga testing. Its latest isolated scan completed at
-   `/tmp/opencode/discovery-manga-test-list-20261205`; all four plan rows are
-   `approved=review`.
+   for upcoming manga testing. The latest isolated scan completed at
+   `/tmp/opencode/discovery-manga-test-list-20261205`, but predates the archive
+   filter; do not rely on its four rows for packaging review.
 8. The first run is preserved at
    `/tmp/opencode/discovery-manga-test-list-before-alias-fix-20261205-095712-ae1895`.
    It exposed a single-word alias false positive corrected in commit `9e7003b`;
@@ -46,6 +46,11 @@ pgrep -af 'auto_torrent.py discover'
    Do not assume the 50-title test authorizes a full production-list scan.
 10. For future smoke tests, use `--output-dir` so shared reports and catalogue
     state are not overwritten.
+11. Manga plans now require inspected direct `.cbr`/`.cbz` files; `.zip`,
+    `.rar`, `.7z`, PDFs, and unverified formats are excluded. This is covered
+    by 74 local tests, but no fresh live scan has yet validated the rule. Use
+    `--max-inspect` up to 25 if the default five inspected candidates leave
+    packaging unverified.
 
 ## If modifying code
 
@@ -53,7 +58,7 @@ pgrep -af 'auto_torrent.py discover'
 - Run:
   ```bash
   python3 -m unittest discover -s tests
-  python3 -m py_compile auto_torrent.py modules/intelligence.py
+  python3 -m py_compile auto_torrent.py modules/bencode.py modules/intelligence.py modules/manga.py
   git diff --check
   ```
 - Update `AI_HANDOFF.md`, `CURRENT_STATE.md`, `TEST_RESULTS.md`, and

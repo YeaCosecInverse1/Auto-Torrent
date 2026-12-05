@@ -7,13 +7,13 @@ Last updated: 2026-12-05
 Latest complete suite:
 
 ```text
-68 tests passed
+74 tests passed
 ```
 
 Validation also included:
 
 ```text
-python3 -m py_compile auto_torrent.py modules/intelligence.py
+python3 -m py_compile auto_torrent.py modules/bencode.py modules/intelligence.py modules/manga.py
 git diff --check
 ```
 
@@ -39,7 +39,8 @@ unchanged. Isolated manga scans write their own checkpoints/reports and skip
 the shared manga catalogue sync. Tests verify CLI parsing, output placement,
 and catalogue isolation.
 
-The full test suite now passes **68 tests**.
+At that point, the full test suite passed **68 tests**; the current result is
+74 after adding manga archive-format enforcement tests (see below).
 
 ### Bounded live title-relevance validation
 
@@ -124,6 +125,29 @@ Observed:
 - The isolated run skipped shared catalogue sync; nothing was submitted to
   TorBox.
 - Final output: `/tmp/opencode/discovery-manga-test-list-20261205`.
+- This scan predates the comic-archive filter described below; do not treat its
+  selected rows as compliant with the new packaging preference.
+
+### Manga comic-archive format preference
+
+The user's request for normal `.cbr` / `.cbz` comic archives (interpreting
+`.cdz` as `.cbz`) is implemented in commit `43835db` for both Discovery plans
+and legacy manga export:
+
+- require an inspected torrent file list with direct `.cbr` or `.cbz` files;
+- reject `.zip`, `.rar`, `.7z`, PDF, mixed unsupported formats, and uninspected
+  or unknown packaging;
+- never open or extract torrent contents;
+- bump the manga scan-option version so a resume cannot reuse pre-policy
+  manga plans.
+
+The 74-test suite passed, including policy, Discovery workflow, and legacy
+export tests. `py_compile` and `git diff --check` passed. This was local mocked
+and unit testing only: no new network scan or TorBox action was performed.
+The previous isolated 50-title reports are stale for this rule; use
+`lists/manga/test-list.md` with a fresh `--refresh --output-dir` run before
+reviewing manga package formats. The default per-title inspection limit is 5;
+raise `--max-inspect` if more candidates need file-list verification.
 
 ## Live health checks
 
