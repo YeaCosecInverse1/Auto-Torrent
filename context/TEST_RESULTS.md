@@ -263,6 +263,36 @@ the 50-title scan was not repeated.
 Full suite after this change: 95 tests passed; `py_compile` and
 `git diff --check` passed. Commit `e4fcca9` was pushed to `origin/main`.
 
+### Fresh bounded scan after AniList handling fix
+
+Command:
+
+```text
+python3 auto_torrent.py discover manga lists/manga/test-list.md --refresh \
+  --output-dir /tmp/opencode/discovery-manga-test-list-anilist-no-match-20261205
+```
+
+Observed:
+
+- 50/50 titles completed in 1025.3 seconds; `candidates.csv` has 909 rows.
+- The selected plan has the same two One Piece info-hashes as the prior
+  archive-verified scan. Both remain `english_likely`, `approved=review`, and
+  cache-backed direct `.cbz`; Tag Sync therefore still admits zero hashes.
+- AniList source health: 44 `ok`, 6 `no_match`, 63 query attempts, zero errors.
+  This validates both the specific no-match handling and corrected attempt
+  counts.
+- Prowlarr:Nyaa.si had 49 successful rows and one `partial_error` for A Town
+  Where You Live, with two timeout errors. Its other Prowlarr indexer and
+  native Nyaa, Tokyo Toshokan, and Sukebei completed their checks.
+- `Stalker` again had no candidates; 31 ambiguous results were rejected.
+- Isolated output skipped shared catalogue sync. Nothing was submitted to
+  TorBox and no TorBox state was mutated. The full production list remains
+  unscanned.
+
+The Prowlarr timeout caused that title's step to take 266.2 seconds, but did
+not change its plan because other sources returned candidates. This is one
+observed partial failure, not yet evidence of a persistent outage.
+
 ## Live health checks
 
 Command:

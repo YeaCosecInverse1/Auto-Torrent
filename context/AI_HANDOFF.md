@@ -92,16 +92,16 @@ error persists. No TorBox action was performed.
 
 Discovery also supports `--output-dir` for isolated reports/checkpoints. The
 production manga file has 782 non-comment rows and parses to 780 unique titles.
-The post-policy sample completed 50/50 in 726.2 seconds with 925 candidates.
-Its two selected rows are review-only and their direct `.cbz` files were
-verified against the local cached file trees. AniList source health recorded
-six HTTP 404s; a later probe confirmed that at least one such response is the
-API's normal GraphQL no-match shape. The original bodies were not retained, so
-the six old rows cannot be classified retrospectively. The client now handles
-that exact shape as no-match. The full production list has not been scanned. Output:
-`/tmp/opencode/discovery-manga-test-list-archive-20261205-rerun`.
-The AniList attempt counter is also fixed for future source-health reports; no
-full live scan has been rerun after these metadata fixes.
+A follow-up post-policy scan after the AniList fixes completed 50/50 in
+1025.3 seconds and recorded 909 candidate rows. Its two selected One Piece rows
+are the same hashes as before, remain `approved=review` / `english_likely`, and
+have direct `.cbz` files verified against the local cached trees. AniList now
+reports six normal `no_match` outcomes, 63 attempted queries, and zero errors.
+Prowlarr:Nyaa.si had one `partial_error` entry due to two timeouts for A Town
+Where You Live; other applicable sources completed. Output:
+`/tmp/opencode/discovery-manga-test-list-anilist-no-match-20261205`. The full
+production list has not been scanned and the isolated run did not sync shared
+catalogue state or contact TorBox.
 
 The existing shared legacy manga manifest has 762 rows, including 609 approved
 rows, but predates the archive attestation fields. A read-only cached-only

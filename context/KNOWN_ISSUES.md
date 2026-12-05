@@ -111,12 +111,23 @@ Live authorization was granted during the original session, but it must not be
 assumed in a future session. Confirm before submissions, tag changes, queue
 control, deletions, or stale-tag cleanup.
 
-## 9. Historical AniList HTTP 404 rows need regeneration
+## 9. AniList no-match status — corrected
 
 The 50-title report recorded six HTTP 404s from AniList. A later targeted probe
 returned the GraphQL `Not Found` response with `data.Media=null`, which
 represents a normal no-match. The original bodies were not saved, so the six
 historical rows cannot be classified retrospectively. Commit `e4fcca9` handles
 only that exact response as no-match and keeps unexpected 404 payloads as
-errors; `d2ba2c6` fixes query-attempt counts. Unit tests and a targeted live
-probe pass. The full bounded scan has not been rerun to refresh its report.
+errors; `d2ba2c6` fixes query-attempt counts. A follow-up 50-title scan
+confirmed six `no_match` AniList entries, 63 query attempts, and zero AniList
+errors. The old report remains historical; latest output:
+`/tmp/opencode/discovery-manga-test-list-anilist-no-match-20261205`.
+
+## 10. One transient Prowlarr timeout in bounded manga scan
+
+In the latest 50-title revalidation, `Prowlarr:Nyaa.si` had one
+`partial_error` row for A Town Where You Live with two timed-out alias queries.
+Its other 49 title rows succeeded, as did native Nyaa, Tokyo Toshokan, Sukebei,
+and Prowlarr:Sukebei. The affected title took 266.2 seconds; its planned result
+was unchanged because the other sources still returned candidates. This is one
+observed timeout, not yet evidence of a persistent Prowlarr outage.

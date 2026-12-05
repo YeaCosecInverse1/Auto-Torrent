@@ -236,3 +236,10 @@
   scan was repeated; no TorBox or runtime manifest mutation occurred.
 - Commit `e4fcca9` (`fix(discovery): handle AniList no-match responses`) pushed
   to `origin/main`.
+- Follow-up isolated 50-title run completed 50/50 in 1025.3 seconds with 909
+  candidate rows and the same two review-only One Piece hashes, each backed by
+  cached direct `.cbz` trees. AniList reported six `no_match` results (63
+  queries, zero errors). Prowlarr:Nyaa.si had one partial-error row with two
+  timeouts; the other sources completed. Output:
+  `/tmp/opencode/discovery-manga-test-list-anilist-no-match-20261205`.
+- No shared catalogue sync, production-list scan, or TorBox action occurred.

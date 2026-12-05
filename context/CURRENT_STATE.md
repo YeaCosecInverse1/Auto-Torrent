@@ -45,20 +45,22 @@ latest Git commit.
   `/tmp/opencode/discovery-manga-test-list-20261205`
 - The previous sample-run output is preserved at
   `/tmp/opencode/discovery-manga-test-list-before-alias-fix-20261205-095712-ae1895`.
-- Fresh post-policy scan completed 50/50 in 726.2 seconds with 925 candidates
+- Initial post-policy scan completed 50/50 in 726.2 seconds with 925 candidates
   and two selected `One Piece` rows. Both rows are `english_likely`,
   `approved=review`, and have direct `.cbz` files confirmed by cache-backed
   file-tree validation. Automatic Tag Sync eligibility was zero. Output:
   `/tmp/opencode/discovery-manga-test-list-archive-20261205-rerun`
-- `Stalker` had zero candidates after 31 ambiguous candidates were rejected.
-  The source report recorded six AniList HTTP 404s; Nyaa, Tokyo Toshokan,
-  Sukebei, and both configured Prowlarr indexers completed their 50 title checks.
-- A later one-query AniList probe returned the GraphQL `Not Found` payload with
-  `data.Media=null`, which is a normal metadata no-match. The old response
-  bodies were not retained. Commit `e4fcca9` treats only that exact response as
-  no-match; unexpected 404 payloads remain errors. Commit `d2ba2c6` also fixed
-  failed-attempt counts. Both changes have unit and targeted probe coverage;
-  the full 50-title scan was not rerun.
+- Follow-up scan after commits `d2ba2c6` and `e4fcca9` completed 50/50 in
+  1025.3 seconds with 909 candidate rows and the same two selected One Piece
+  hashes. Both remain review-only, English-likely, and cache-verified `.cbz`.
+- The follow-up source health shows AniList 44 `ok`, 6 `no_match`, 63 attempted
+  queries, and zero errors. Prowlarr:Nyaa.si had 49 `ok` rows and one
+  `partial_error` with two timeouts for A Town Where You Live. Nyaa, Tokyo
+  Toshokan, Sukebei, and Prowlarr:Sukebei completed their title checks.
+- `Stalker` again had no candidates after 31 ambiguous results were rejected.
+  Output: `/tmp/opencode/discovery-manga-test-list-anilist-no-match-20261205`.
+- The follow-up run used isolated output and skipped shared catalogue sync.
+  Nothing was submitted to TorBox; the full production list remains unscanned.
 - An initial scan attempt hit the 120-second harness limit at 5/50 and left
   partial isolated output at
   `/tmp/opencode/discovery-manga-test-list-archive-20261205-105621`.
