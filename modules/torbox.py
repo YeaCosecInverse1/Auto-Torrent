@@ -63,7 +63,10 @@ def load_auto_tag_selection(
     By default, a missing discovery plan returns an empty set and disables
     automatic tagging. ``None`` is returned only when legacy compatibility is
     explicitly enabled by the caller.
+    Uses the Discovery Intelligence cache (intelligence-torrent-files) by default.
     """
+    if archive_cache_dir is None:
+        archive_cache_dir = db_dir.parent.parent / "cache" / "intelligence-torrent-files"
     plan_path = db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
     if not plan_path.is_file():
         return (None if allow_legacy_fallback else set()), plan_path
@@ -743,16 +746,14 @@ def load_eligible_rows(
 
 def materialize_discovery_submit_plan(
     db_dir: Path,
-    *,
-    archive_cache_dir: Path | None = None,
 ) -> tuple[Path, Path, int]:
     """Create a versioned, English-verified submission manifest from selected_plan.csv.
 
     The selected plan is never modified. Each plan checksum gets its own manifest
     and progress file so rerunning a changed selection cannot reuse stale progress.
+    Uses the Discovery Intelligence cache (intelligence-torrent-files) by default.
     """
-    if archive_cache_dir is None:
-        archive_cache_dir = db_dir.parent.parent / "cache" / "torrents"
+    archive_cache_dir = db_dir.parent.parent / "cache" / "intelligence-torrent-files"
     plan_path = db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
     if not plan_path.is_file():
         raise FileNotFoundError(f"Discovery selected_plan.csv not found: {plan_path}; run `discover manga` first")

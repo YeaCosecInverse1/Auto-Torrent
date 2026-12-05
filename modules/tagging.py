@@ -19,6 +19,7 @@ def load_selection_hashes(
     selection_file: Path,
     *,
     archive_cache_dir: Path | None = None,
+    base_dir: Path | None = None,
     include_addons: bool = True,
     include_backups: bool = False,
     allow_english_likely: bool = False,
@@ -29,6 +30,7 @@ def load_selection_hashes(
     selected plan: the caller explicitly supplied the planner's selected_plan.csv;
     only english_verified rows are accepted by default (english_likely is optional).
     No title/size fuzzy matching is ever used for account mutation.
+    Uses the Discovery Intelligence cache (intelligence-torrent-files) by default for Discovery plans.
     """
     if not selection_file.is_file():
         raise FileNotFoundError(f"Selection file not found: {selection_file}")
@@ -47,6 +49,18 @@ def load_selection_hashes(
             "Unsupported selection CSV. Expected approved manifest.csv (approved column) "
             "or discovery selected_plan.csv (media_title column)."
         )
+
+    # Default cache path: Discovery cache for selected plans, legacy cache for approved manifests
+    if archive_cache_dir is None:
+        if base_dir is not None:
+            archive_cache_dir = base_dir / "cache" / (
+                "intelligence-torrent-files" if is_selected_plan else "torrents"
+            )
+        else:
+            # Fallback: try to infer from selection_file path
+            archive_cache_dir = selection_file.parent.parent.parent / "cache" / (
+                "intelligence-torrent-files" if is_selected_plan else "torrents"
+            )
 
     selected: dict[str, dict[str, str]] = {}
     rejected: list[str] = []
@@ -132,9 +146,8 @@ def run_manga_tag_sync(
     try:
         selected, source_kind, rejected = load_selection_hashes(
             selection_file,
-            archive_cache_dir=archive_cache_dir or (
-                base_dir / "cache" / "torrents" if base_dir is not None else None
-            ),
+            archive_cache_dir=archive_cache_dir,
+            base_dir=base_dir,
             include_addons=include_addons,
             include_backups=include_backups,
             allow_english_likely=allow_english_likely,

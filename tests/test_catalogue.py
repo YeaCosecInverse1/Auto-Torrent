@@ -21,8 +21,8 @@ H1 = "0123456789abcdef0123456789abcdef01234567"
 H2 = "1123456789abcdef0123456789abcdef01234567"
 
 
-def cache_archive_tree(base: Path, info_hash: str, filename: str) -> None:
-    cache_dir = base / "cache" / "torrents"
+def cache_archive_tree(base: Path, info_hash: str, filename: str, *, discovery: bool = False) -> None:
+    cache_dir = base / "cache" / ("intelligence-torrent-files" if discovery else "torrents")
     cache_dir.mkdir(parents=True, exist_ok=True)
     (cache_dir / f"{info_hash}.json").write_text(
         json.dumps({"info_hash": info_hash, "files": [filename]}),
@@ -214,8 +214,8 @@ class CatalogueTests(unittest.TestCase):
             ]
             self._state(base, candidates=candidates, selected=[H1, H2])
             sync_from_discovery(base)
-            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz")
-            cache_archive_tree(base, H2, "Test Series/Volume 02.cbr")
+            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz", discovery=True)
+            cache_archive_tree(base, H2, "Test Series/Volume 02.cbr", discovery=True)
             selection = base / "database/discovery/manga/selected_plan.csv"
             selection.parent.mkdir(parents=True, exist_ok=True)
             with selection.open("w", newline="", encoding="utf-8") as f:
@@ -271,8 +271,8 @@ class CatalogueTests(unittest.TestCase):
             plan_dir = base / "database" / "discovery" / "manga"
             db_dir.mkdir(parents=True)
             plan_dir.mkdir(parents=True)
-            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz")
-            cache_archive_tree(base, H2, "Test Series/Volume 02.cbr")
+            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz", discovery=True)
+            cache_archive_tree(base, H2, "Test Series/Volume 02.cbr", discovery=True)
             plan_path = plan_dir / "selected_plan.csv"
             with plan_path.open("w", newline="", encoding="utf-8") as f:
                 writer = csv.DictWriter(f, fieldnames=[
@@ -359,6 +359,59 @@ class CatalogueTests(unittest.TestCase):
                 })
             with self.assertRaisesRegex(ValueError, "matching inspected .cbr/.cbz file tree"):
                 materialize_discovery_submit_plan(db_dir)
+
+    def test_discovery_submit_plan_uses_intelligence_cache_not_legacy_cache(self):
+        """Discovery submission must verify against intelligence-torrent-files cache, not legacy cache."""
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db_dir = base / "database" / "manga"
+            plan_dir = base / "database" / "discovery" / "manga"
+            db_dir.mkdir(parents=True)
+            plan_dir.mkdir(parents=True)
+
+            # Cache file tree ONLY in legacy cache (torrents)
+            legacy_cache = base / "cache" / "torrents"
+            legacy_cache.mkdir(parents=True)
+            (legacy_cache / f"{H1}.json").write_text(
+                json.dumps({"info_hash": H1, "files": ["Test Series/Volume 01.cbz"]}),
+                encoding="utf-8",
+            )
+
+            # Do NOT cache in intelligence-torrent-files
+            intel_cache = base / "cache" / "intelligence-torrent-files"
+            intel_cache.mkdir(parents=True)
+            # Intentionally leave intelligence cache empty
+
+            plan_path = plan_dir / "selected_plan.csv"
+            with plan_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash", "magnet", "title",
+                    "availability", "coverage_units", "manga_archive_verified",
+                    "manga_archive_formats",
+                ])
+                writer.writeheader()
+                writer.writerow({
+                    "media_title": "Test Series", "language": "english_verified",
+                    "info_hash": H1, "magnet": f"magnet:?xt=urn:btih:{H1}",
+                    "title": "Test v01", "availability": "cached",
+                    "coverage_units": "vol:1", "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbz",
+                })
+
+            # Should fail because intelligence-torrent-files cache is empty
+            with self.assertRaisesRegex(ValueError, "matching inspected .cbr/.cbz file tree"):
+                materialize_discovery_submit_plan(db_dir)
+
+            # Now add the file tree to intelligence-torrent-files cache
+            (intel_cache / f"{H1}.json").write_text(
+                json.dumps({"info_hash": H1, "files": ["Test Series/Volume 01.cbz"]}),
+                encoding="utf-8",
+            )
+
+            # Should now succeed
+            manifest, progress, count = materialize_discovery_submit_plan(db_dir)
+            self.assertEqual(count, 1)
+            self.assertEqual(manifest.name, f"manifest-a2d15545de7bdd07.csv")
 
     def test_submission_and_gd2gd_fields_are_appended_without_losing_magnet(self):
         with tempfile.TemporaryDirectory() as td:

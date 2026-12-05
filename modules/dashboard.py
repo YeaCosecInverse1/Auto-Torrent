@@ -288,7 +288,7 @@ def _show_workflow_guide(paths: AutoTorrentPaths, cfg: Settings) -> None:
         Automatically works through `{cfg.slow_filename}` quickest-ETA -> slowest!
 
    Run Queue Supervisor standalone anytime:
-     ./start.sh queue run   (pass --dry-run to preview)
+     ./start.sh queue run   (pass --execute to run live)
 ========================================================================
 """)
 
