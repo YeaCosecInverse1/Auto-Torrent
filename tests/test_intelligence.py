@@ -478,6 +478,7 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             entry = state["entries"][0]
             self.assertEqual(entry["candidate_count"], 1)
             self.assertEqual(entry["source_status"]["nyaa"]["title_filtered"], 1)
+            self.assertEqual(state["scan_options"]["title_filter_version"], 3)
             with (out / "source_health.csv").open(encoding="utf-8", newline="") as f:
                 health = list(csv.DictReader(f))
             nyaa_health = next(row for row in health if row["source"] == "nyaa")

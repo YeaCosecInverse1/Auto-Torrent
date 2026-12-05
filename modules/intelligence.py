@@ -1219,7 +1219,7 @@ class DiscoveryEngine:
         list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
         scan_options = {
             "media_filter_version": 2,
-            "title_filter_version": 2,
+            "title_filter_version": 3,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
             "prowlarr_url": prowlarr_url if prowlarr_key else "",
             "prowlarr_configured": bool(prowlarr_key),
