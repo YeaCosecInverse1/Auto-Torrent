@@ -5,9 +5,11 @@ Last updated: 2026-12-05
 ## Source state
 
 - Branch: `main`
-- Latest validated code commit: `43835db`
-- Remote is pushed and working tree was clean at the last check.
-- Latest full automated test result: 74 passed.
+- Latest validated code commit: `c7ac19a` (pushed to `origin/main`).
+- Latest full automated test result: 86 passed.
+- Submission and Tag Sync require archive evidence matching the local inspected
+  file-tree cache for the same info-hash; submission magnets must resolve to
+  that hash.
 - The title-relevance filter is committed and pushed; bounded live validation
   completed after the change.
 - `discover --output-dir` now supports isolated reports/checkpoints without
@@ -37,22 +39,30 @@ latest Git commit.
   canonical manga output was changed.
 - `lists/manga/test-list.md` is a deterministic 50-title random sample
   (seed `20261205`) and is the required input for upcoming manga tests.
-- The sample scan completed 50/50 in 863.0 seconds using title-filter version 2.
-  It produced 925 candidates and four review-only plan rows. A preceding
-  version-1 run exposed ambiguous `Stalker` matches; these were rejected after
-  the single-word alias fix. Final isolated output:
+- The earlier sample scan completed 50/50 in 863.0 seconds using title-filter
+  version 2 and produced four review-only rows, but predates the archive policy
+  and is stale for packaging review:
   `/tmp/opencode/discovery-manga-test-list-20261205`
 - The previous sample-run output is preserved at
   `/tmp/opencode/discovery-manga-test-list-before-alias-fix-20261205-095712-ae1895`.
-- Neither run changed canonical manga reports/catalogue or submitted anything
-  to TorBox.
-- Those sample outputs predate the manga archive-format rule and are stale for
-  packaging review. The new rule requires an inspected direct `.cbr`/`.cbz`
-  file list; `.zip`, `.rar`, `.7z`, PDFs, and unverified packaging are excluded
-  in both Discovery and legacy manga export.
-- Unit/workflow tests passed (74 total). No live scan was rerun after the
-  archive-policy change; regenerate using the committed 50-title test list and
-  an isolated output directory before reviewing a compliant plan.
+- Fresh post-policy scan completed 50/50 in 726.2 seconds with 925 candidates
+  and two selected `One Piece` rows. Both rows are `english_likely`,
+  `approved=review`, and have direct `.cbz` files confirmed by cache-backed
+  file-tree validation. Automatic Tag Sync eligibility was zero. Output:
+  `/tmp/opencode/discovery-manga-test-list-archive-20261205-rerun`
+- `Stalker` had zero candidates after 31 ambiguous candidates were rejected.
+  AniList had 6 HTTP 404 errors; Nyaa, Tokyo Toshokan, Sukebei, and both
+  configured Prowlarr indexers completed their 50 title checks.
+- An initial scan attempt hit the 120-second harness limit at 5/50 and left
+  partial isolated output at
+  `/tmp/opencode/discovery-manga-test-list-archive-20261205-105621`.
+- The fresh scan skipped shared catalogue sync. No shared manga reports,
+  catalogue, or TorBox state were changed. The full production list remains
+  unscanned.
+- The shared Discovery plan is empty. The legacy
+  `database/manga/manifest.csv` has 762 rows (609 approved) but lacks archive
+  attestation; its read-only cached-only submit dry-run found zero eligible
+  rows. Preserve manual approvals before any re-export/review.
 
 ### Anime
 
@@ -68,14 +78,18 @@ latest Git commit.
 
 ### TorBox
 
-- Doctor passed authentication and reported plan `1`.
-- Live submit test found zero eligible manga rows.
+- Read-only doctor passed Nyaa RSS, Prowlarr connectivity/indexer discovery,
+  and TorBox authentication (plan `1`).
+- `python3 auto_torrent.py manga submit --dry-run --mode cached-only --no-manage-queue`
+  found zero eligible rows in the current legacy manifest; no requests were sent.
 - Live queue test found no active managed downloads.
-- No known TorBox mutation occurred during validation.
+- No TorBox submission, tag change, queue control, or deletion occurred during
+  this audit.
 
 ## Current recommended stopping point
 
-Do not perform live mutation. Do not rely on the old four-row isolated sample
-plan for packaging review. Use `lists/manga/test-list.md` and an isolated output
-directory for the next scan; the 50-title sample does not authorize a full
-780-title production scan or TorBox action.
+Do not perform live mutation. Do not use either older sample output as archive
+evidence. The fresh 50-title output is packaging-verified but review-only and is
+not the production plan. The shared plan is empty and legacy approved rows are
+blocked by the new gate. The 780-title production list remains unscanned; a
+bounded test does not authorize a full scan.

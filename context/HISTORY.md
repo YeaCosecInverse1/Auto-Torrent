@@ -165,3 +165,25 @@
   the next packaging validation.
 - Commit: `43835db`
   `feat(manga): require direct CBR and CBZ archives`
+
+## 2026-12-05 — Verify comic packaging at TorBox boundaries
+
+- Hardened Discovery submission, pending-submit eligibility, and Tag Sync:
+  archive attestations must match the local inspected torrent file tree for
+  the same info-hash; submission magnets must resolve to that exact hash.
+- Added regression tests for forged CSV evidence, legacy export evidence, and
+  cache-backed plan selection.
+- Full suite: 86 tests passed. `py_compile` and `git diff --check` passed.
+- Commit `c7ac19a` (`fix(safety): verify comic archives before TorBox actions`)
+  was pushed to `origin/main`.
+- Fresh bounded isolated scan of `lists/manga/test-list.md`: 50/50 in 726.2
+  seconds, 925 candidates, two review-only One Piece rows. Both were
+  `english_likely` and their local cached file trees contained only direct
+  `.cbz` files. Tag Sync eligibility was zero.
+- `Stalker` had no selected candidates; 31 ambiguous results were filtered.
+  Six AniList requests returned HTTP 404. Other applicable sources completed.
+- Read-only doctor and cached-only submit dry-run passed their safety checks.
+  The dry-run found zero eligible rows in the existing legacy manifest.
+- No production-list scan, TorBox submission, tag/queue mutation, or deletion
+  occurred. Isolated scan output:
+  `/tmp/opencode/discovery-manga-test-list-archive-20261205-rerun`

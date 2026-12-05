@@ -142,12 +142,67 @@ and legacy manga export:
   manga plans.
 
 The 74-test suite passed, including policy, Discovery workflow, and legacy
-export tests. `py_compile` and `git diff --check` passed. This was local mocked
-and unit testing only: no new network scan or TorBox action was performed.
-The previous isolated 50-title reports are stale for this rule; use
-`lists/manga/test-list.md` with a fresh `--refresh --output-dir` run before
-reviewing manga package formats. The default per-title inspection limit is 5;
+export tests. `py_compile` and `git diff --check` passed. At that point this
+was local mocked and unit testing only; the fresh bounded network validation
+below was subsequently completed. The default per-title inspection limit is 5;
 raise `--max-inspect` if more candidates need file-list verification.
+
+### Fail-closed archive evidence at TorBox boundaries
+
+Commit `c7ac19a` adds checks at submission and Tag Sync boundaries:
+
+- CSV archive fields alone are insufficient; the inspected local cached file
+  tree must confirm direct `.cbr`/`.cbz` packaging for the same info-hash.
+- Submission magnets must resolve to the same info-hash.
+- Missing, forged, or mismatched archive evidence is rejected.
+- Regression coverage includes legacy export, Discovery materialization,
+  submission, queue eligibility, and explicit/automatic Tag Sync.
+
+Validation: `python3 -m unittest discover -s tests -q` passed 86 tests;
+`python3 -m py_compile auto_torrent.py modules/*.py tests/*.py` and
+`git diff --check` passed. Commit `c7ac19a` was pushed to `origin/main`.
+
+### Fresh bounded post-policy manga scan
+
+Command:
+
+```text
+python3 auto_torrent.py discover manga lists/manga/test-list.md --refresh \
+  --output-dir /tmp/opencode/discovery-manga-test-list-archive-20261205-rerun
+```
+
+Observed:
+
+- 50/50 titles completed in 726.2 seconds; 925 candidates were recorded.
+- The plan contains two `One Piece` rows; both are `approved=review` /
+  `english_likely`, and both have cache-backed direct `.cbz` file-tree evidence.
+- The underlying trees contain one CBZ for volume 106 and four CBZs for
+  volumes 102–105. No nested bundle or unsupported archive was selected.
+- Cache-backed Tag Sync selection admitted zero hashes.
+- `Stalker` produced no candidates; 31 ambiguous candidates were rejected
+  before inspection/planning.
+- AniList recorded six HTTP 404 errors. Nyaa, Tokyo Toshokan, Sukebei, and both
+  configured Prowlarr indexers completed all 50 title checks.
+- The isolated run skipped shared catalogue sync. Nothing was submitted to
+  TorBox and no TorBox state was mutated.
+
+A preceding attempt stopped at 5/50 when the 120-second harness timeout was
+reached; it left only isolated partial output at
+`/tmp/opencode/discovery-manga-test-list-archive-20261205-105621`.
+
+### Read-only operational checks
+
+- `python3 auto_torrent.py doctor --media manga`: Nyaa RSS and Prowlarr
+  reachable; TorBox authentication passed (plan `1`).
+- `python3 auto_torrent.py status --media manga`: 779 fetched series, 603
+  submitted/in-account, 609 approved, 153 awaiting review, and 1,056 torrent
+  cache entries.
+- `python3 auto_torrent.py manga submit --dry-run --mode cached-only --no-manage-queue`:
+  zero eligible rows. The shared Discovery plan is empty; the existing
+  762-row legacy manifest has no archive attestation and is blocked by the new
+  fail-closed boundary.
+- No production-list scan, TorBox submission, tag change, queue control, or
+  deletion was performed.
 
 ## Live health checks
 

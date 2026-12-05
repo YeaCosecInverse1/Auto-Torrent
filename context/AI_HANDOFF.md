@@ -13,8 +13,8 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest validated code commit: `43835db`
-- Working tree was clean after the latest push.
+- Latest validated code commit: `c7ac19a`, pushed to `origin/main`.
+- Latest full automated test result: 86 passed.
 
 ## Read before acting
 
@@ -54,6 +54,10 @@ Manga plans now require inspected torrent files ending directly in `.cbr` or
 are excluded; archives are not extracted. The user's `.cdz` wording was
 interpreted as `.cbz`.
 
+Discovery submission and Tag Sync also require archive evidence to match the
+local inspected file-tree cache for the same info-hash. Submission magnets must
+resolve to that exact hash; absent or mismatched evidence fails closed.
+
 ## Live test authorization
 
 The operator authorized full live mutation scope during this session, but the
@@ -75,9 +79,10 @@ them before continuing:
 - `database/discovery/anime/selected_plan.csv`
 - `database/manga/queue_state.json`
 
-The latest bounded anime smoke test produced a non-empty anime plan. The latest
-bounded manga smoke test produced an empty manga plan because the planner
-rejected all candidates under its language/coverage rules.
+The latest bounded anime smoke test produced a non-empty anime plan. The shared
+manga Discovery plan is empty. A fresh isolated 50-title manga scan produced
+two review-only `One Piece` rows; both are `english_likely` and therefore
+ineligible for selected-plan submission and automatic Tag Sync.
 
 Discovery now rejects candidates that do not match the requested title/aliases
 before file inspection and planning. The bounded anime smoke test was rerun
@@ -87,12 +92,17 @@ error persists. No TorBox action was performed.
 
 Discovery also supports `--output-dir` for isolated reports/checkpoints. The
 production manga file has 782 non-comment rows and parses to 780 unique titles.
-A 50-title sample scan completed in an isolated directory with four review-only
-plan rows. A title ambiguity found during the first run was fixed and the same
-sample was rerun using title-filter version 2. The full production list has not
-been scanned. That sample output predates the new comic-archive policy and
-must not be used as a packaging-verified plan; regenerate it with the current
-code before reviewing releases.
+The post-policy sample completed 50/50 in 726.2 seconds with 925 candidates.
+Its two selected rows are review-only and their direct `.cbz` files were
+verified against the local cached file trees. Six AniList metadata requests
+returned HTTP 404; other applicable sources completed. The full production
+list has not been scanned. Output:
+`/tmp/opencode/discovery-manga-test-list-archive-20261205-rerun`.
+
+The existing shared legacy manga manifest has 762 rows, including 609 approved
+rows, but predates the archive attestation fields. A read-only cached-only
+submission dry-run found zero eligible rows. Preserve manual approvals before
+any re-export/review.
 
 ## Handoff update protocol
 

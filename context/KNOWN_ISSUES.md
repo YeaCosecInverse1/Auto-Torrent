@@ -65,10 +65,11 @@ the background with a log and should not be duplicated.
 
 The production manga list has 782 non-comment rows / 780 unique parsed titles;
 the full list has not been scanned. A deterministic 50-title subset is
-committed at `lists/manga/test-list.md` and should be reused for upcoming manga
-tests. Its version-2 isolated scan completed; all four plan rows remain review
-only. Six AniList source-health rows had HTTP 404 errors, while other sources
-continued.
+committed at `lists/manga/test-list.md` and should be reused for bounded manga
+tests. Its latest isolated scan completed after the archive rule: two
+review-only `One Piece` rows had cache-verified direct `.cbz` trees. Six
+AniList source-health rows had HTTP 404 errors, while Nyaa, Tokyo Toshokan,
+Sukebei, and configured Prowlarr sources completed.
 
 The first 50-title run exposed unrelated results for the one-word title
 `Stalker`. Commit `9e7003b` tightened handling when a compound alias
@@ -78,16 +79,26 @@ ambiguous titles.
 
 ## 7. Manga archive packaging validation
 
-Commit `43835db` now permits manga plans only when an inspected torrent file
-list has direct `.cbr` or `.cbz` files. It rejects generic `.zip`, `.rar`,
-`.7z`, PDF, and uninspected/unknown packaging, without extracting archives.
-This applies to Discovery and legacy manga export.
+Commit `43835db` permits manga plans only when an inspected torrent file list
+has direct `.cbr` or `.cbz` files. Commit `c7ac19a` additionally requires the
+CSV evidence to match the local inspected file-tree cache at submission and
+Tag Sync boundaries, and validates a submission magnet against the same hash.
+Generic `.zip`, `.rar`, `.7z`, PDF, and uninspected/unknown packaging are
+rejected without extracting archives. This applies to Discovery and legacy
+manga export.
 
-The earlier 50-title live scan predates this rule; its selected rows are stale
-for packaging review. No fresh live scan has validated the policy yet. The
-default Discovery inspection cap is five candidates per title, so some results
-may remain unverified and be excluded; increase `--max-inspect` (up to 25) when
-needed. Keep using the committed test list and isolated output.
+The fresh 50-title validation is bounded and does not establish full-list
+recall. It selected two English-likely, review-only One Piece releases; neither
+is eligible for automatic Tag Sync. The default Discovery inspection cap is
+five candidates per title, so some results may remain unverified and be
+excluded; increase `--max-inspect` (up to 25) when needed. Keep using the
+committed test list and isolated output.
+
+The existing shared 762-row legacy manifest predates archive attestations.
+Although 609 rows are marked approved, the new fail-closed submission gate
+blocks rows lacking verified local file-tree evidence; a read-only dry-run
+found zero eligible entries. Preserve manual approvals before any re-export
+or review.
 
 ## 8. Live safety boundary
 
