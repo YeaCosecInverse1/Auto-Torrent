@@ -5,13 +5,14 @@ Last updated: 2026-12-05
 ## Source state
 
 - Branch: `main`
-- Latest code commit: `e4fcca9` (pushed to `origin/main`).
-- Latest full automated test result: 95 passed.
+- Latest code commit: `3deec44` (pushed to `origin/main`).
+- Latest full automated test result: 97 passed.
 - Submission and Tag Sync require archive evidence matching the local inspected
   file-tree cache for the same info-hash; submission magnets must resolve to
   that hash.
-- The title-relevance filter is committed and pushed; bounded live validation
-  completed after the change.
+- Title-relevance filtering is committed. The version-3 one-word-prefix
+  tightening is unit-tested; the full production scan output predates it and
+  has not been regenerated.
 - `discover --output-dir` now supports isolated reports/checkpoints without
   syncing the shared manga catalogue.
 
@@ -78,15 +79,26 @@ latest Git commit.
 - Cached-only submit dry-run still reports zero eligible rows because all 516
   compliant approved hashes are already in the completion journal. Tag Sync
   eligibility remains zero.
-- At the operator's direction, full production-list Discovery is running with
-  isolated output at
-  `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`.
-  It was launched once with `--refresh`; last observed Python PID was `105031`
-  (background shell handle `sh_245914d79001tYT7BzJv3F5a6B`). Do not launch a
-  duplicate. Full log:
-  `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205.log`.
-  Check the exact process before resuming; see `AI_HANDOFF.md` for commands and
-  post-run validation steps. The scan is isolated and makes no TorBox calls.
+- The operator-directed full production scan completed 780/780 in 11,290.51
+  seconds; output:
+  `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`
+  (log at the same path with `.log` appended). It produced 13,204 candidate
+  rows and seven review-only selections. It skipped shared catalogue sync and
+  made no TorBox calls.
+- The scan was generated with title-filter version 2, before commits `e234f67`
+  and `3deec44`. Its `Real` selection is a false positive; the single-word
+  matcher is now stricter and scan option version 3 invalidates old checkpoints.
+  Do not promote the old plan. A full scan has not yet been rerun with v3.
+- All seven old selected rows were `english_likely` and `approved=review`.
+  Their `.cbz`/`.cbr` evidence was validated against
+  `cache/intelligence-torrent-files`; Tag Sync eligibility was zero.
+- Full scan source health: AniList 693 `ok`, 87 `no_match`, zero errors;
+  Nyaa 779 `ok`, one TLS-timeout `partial_error`; Prowlarr:Nyaa.si 712 `ok`,
+  68 `error` rows (146 HTTP 400 query failures and one `KeyError: cache_hits`
+  telemetry error); Prowlarr:Sukebei, Sukebei, and Tokyo Toshokan each 780 `ok`.
+- The `KeyError` path and partial-error accounting were fixed and covered by
+  tests in `e234f67`; the title filter was tightened and versioned in
+  `3deec44`. The underlying Prowlarr HTTP 400s remain unexplained.
 
 ### Anime
 
@@ -112,10 +124,11 @@ latest Git commit.
 
 ## Current recommended stopping point
 
-Do not perform live TorBox mutation. Do not use either older sample output as
-the production plan. The fresh 50-title output is packaging-verified but
-review-only. The production manifest has been re-attested locally with a
-verified backup; its currently compliant hashes are already complete. The
-operator-directed 780-title scan is running in isolation. Follow
-`AI_HANDOFF.md` to resume/review it, update all context records, and commit/push
-the results before recommending any live action.
+Do not perform live TorBox mutation or promote the isolated production plan.
+The completed full scan contains a title-relevance false positive and was
+generated before the current title-filter fix; Prowlarr also had 68 HTTP-400
+error rows. The shared plan remains empty and Tag Sync eligibility is zero.
+The re-attested legacy manifest has a verified backup and all compliant hashes
+are already complete. A new full scan under title-filter version 3 requires a
+fresh isolated output; do not start one unless requested. Review `AI_HANDOFF.md`
+and `KNOWN_ISSUES.md` before further work.

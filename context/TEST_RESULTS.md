@@ -316,7 +316,7 @@ the backup confirmed all pre-existing column values, including `approved` and
   is empty, so Tag Sync eligibility remains zero.
 - No TorBox API calls or mutations occurred.
 
-### Full production-list scan — in progress
+### Full production-list scan — completed (title-filter v2 snapshot)
 
 Started at the user's direction:
 
@@ -326,17 +326,51 @@ python3 auto_torrent.py discover manga lists/manga/list.md --refresh \
 ```
 
 Output is isolated; the scan does not sync the shared catalogue or submit to
-TorBox. Do not start a duplicate Discovery process. Review source health,
-archive evidence, and selected rows when the run completes.
+TorBox.
+
+Observed:
+
+- 780/780 entries completed in 11,290.51 seconds; 13,204 unique candidate rows;
+  7 selected releases; report coverage summary 43/15,357 units.
+- AniList: 693 `ok`, 87 `no_match`, 931 queries, zero errors.
+- Nyaa: 779 `ok`, one `partial_error` TLS handshake timeout for The Shadow Over
+  Innsmouth.
+- Prowlarr:Nyaa.si: 712 `ok`, 68 `error` rows with 146 HTTP 400 query failures.
+  One additional `KeyError: cache_hits` was recorded for Devilman Crybaby.
+- Prowlarr:Sukebei, native Sukebei, and Tokyo Toshokan each completed 780/780.
+- All seven selected manifest rows were `approved=review` and
+  `english_likely`. Their `.cbr`/`.cbz` file trees match the cached inspection
+  evidence under `cache/intelligence-torrent-files`; Tag Sync eligibility was
+  zero.
+- One selected row for *Real* was an unrelated adult release matched because
+  “real” appeared as an ordinary word. The scan used title-filter v2, so its
+  selected plan is stale after the fix below and must not be promoted.
+- Isolated output skipped shared catalogue sync. No TorBox calls/mutations.
+
+### Regressions found and fixed after the full scan
+
+- Commit `e234f67` requires a one-word title match to occur near the release
+  title's prefix, preventing the observed *Real* false positive. Added a
+  positive `Real` release-name test and a negative test for the unrelated
+  incidental-word match.
+- The same commit fixes Prowlarr source-health aggregation: the first error
+  path now preserves `cache_hits`, and a later successful query is classified
+  as `partial_error` instead of generating a secondary `KeyError`. Added a
+  workflow regression test.
+- Commit `3deec44` advances `title_filter_version` to 3, preventing an old
+  version-2 checkpoint from being silently reused.
+- Full suite after code changes: 97 tests passed. `py_compile` and
+  `git diff --check` passed.
+- The 780-title scan has not been rerun with version 3. The old scan output is
+  retained for audit; do not use its selected plan as current.
 
 ### Zero-context handoff bootstrap
 
-Added root `AGENTS.md` to instruct a fresh agent to read the context handoff,
-check repository/runtime state, avoid duplicate scans and unapproved TorBox
-mutations, and commit/push handoff updates. Expanded `AI_HANDOFF.md` with the
-active scan's exact paths, process check, log-follow command, validation steps,
-and stop boundaries. Documentation-only change; `git diff --check` passed.
-The latest full suite remains 95 passing tests; no application code changed.
+Added root `AGENTS.md` requiring fresh agents to read context state, check Git
+and runtime files, avoid duplicate scans and unapproved TorBox mutations, and
+commit/push handoff updates. Expanded `AI_HANDOFF.md` with full-scan results,
+current code-version caveat, archive-cache path, and exact continuation rules.
+Documentation-only update; `git diff --check` passed.
 
 ## Live health checks
 

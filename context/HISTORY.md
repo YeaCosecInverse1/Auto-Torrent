@@ -258,8 +258,8 @@
   are already completed. No TorBox calls or mutations occurred.
 - Started the full manga production list with `--refresh` and isolated output:
   `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`.
-  Scan is in progress; do not duplicate it. It will not sync the shared
-  catalogue or submit to TorBox.
+  At launch the scan was in progress; it later completed as recorded in the
+  subsequent entry. It did not sync the shared catalogue or submit to TorBox.
 - Expanded the zero-context continuation instructions in `AI_HANDOFF.md` with
   the exact process check, log-follow command, output files, archive validation
   requirements, and no-duplicate/no-live-mutation boundaries. No scan or
@@ -267,3 +267,27 @@
 - Added root `AGENTS.md` as an automatic fresh-session entry point requiring
   those handoff reads, runtime-state checks, scan de-duplication, safety
   boundaries, and regular committed handoff updates.
+
+## 2026-12-05 — Full production scan completed; follow-up fixes pushed
+
+- Full isolated scan of `lists/manga/list.md` completed 780/780 in 11,290.51
+  seconds, with 13,204 candidate rows, seven selected review rows, and
+  43/15,357 reported known coverage units. Output:
+  `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`.
+- AniList: 693 `ok`, 87 `no_match`, zero errors. Nyaa: 779 `ok`, one TLS
+  timeout. Prowlarr:Nyaa.si: 712 `ok`, 68 error rows with 146 HTTP 400 query
+  errors and one `KeyError: cache_hits`; other configured search sources
+  completed all 780 checks.
+- All seven selected rows were review-only and `english_likely`; their direct
+  `.cbz`/`.cbr` evidence was cache-verified in
+  `cache/intelligence-torrent-files`. Tag Sync eligibility was zero.
+- The old title-filter-v2 plan selected an unrelated adult release for *Real*
+  due to an incidental common-word match. Commit `e234f67` adds a single-word
+  prefix-match rule and fixes Prowlarr error telemetry/status handling, with
+  regressions. Commit `3deec44` advances the filter version to 3 so prior
+  checkpoints cannot be silently reused.
+- Full test suite after fixes: 97 passed; compilation and diff checks passed.
+  The full production scan has not been rerun under version 3; its old plan
+  remains audit-only and must not be promoted.
+- No shared catalogue sync, TorBox submission, tag mutation, queue control, or
+  deletion occurred.

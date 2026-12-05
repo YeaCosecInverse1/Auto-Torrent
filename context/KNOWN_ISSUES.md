@@ -22,9 +22,14 @@ records per-source unique rejection counts. Unit/workflow tests pass. A fresh
 five-title anime scan rejected 248 unrelated candidates before inspection and
 planning while retaining a five-entry review-only plan.
 
-The filter is validated only on this bounded sample. Matching is intentionally
-conservative; review for false negatives before applying it to a full list. Do
-not interpret `inspected` as `selected` or `submitted`.
+The full 780-title scan later exposed a false positive: an unrelated adult
+release containing the word “real” was selected for the one-word work *Real*.
+Commit `e234f67` now requires single-word matches near the release-title prefix;
+`3deec44` bumps the title-filter version to 3 so previous checkpoints cannot be
+silently reused. Regression tests pass, but the full scan has not been rerun
+under version 3. Treat its existing plan as review-only audit output, not as a
+current production plan. Matching still needs false-negative review on
+unambiguous one-word manga titles.
 
 ## 3. Small smoke scans overwrite media discovery outputs
 
@@ -64,14 +69,14 @@ at 23 completed titles. The checkpoint is resumable. A long scan should run in
 the background with a log and should not be duplicated.
 
 The production manga list has 782 non-comment rows / 780 unique parsed titles.
-An operator-directed full scan is currently running once, in isolated output:
-`/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`; its
-log is the same path with `.log` appended. Do not duplicate it. The next agent
-must check for the exact running process, inspect the completion report, and
-review all selected rows/archive evidence before making a go/no-go assessment.
-Detailed continuation steps are in `AI_HANDOFF.md`. A deterministic 50-title
-subset is committed at `lists/manga/test-list.md` for future bounded tests.
-The latest 50-title scan after the archive rule selected two review-only
+The operator-directed full scan completed 780/780 in 11,290.51 seconds and
+produced 13,204 candidate rows and seven selected review rows. Output:
+`/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`; log
+is the same path with `.log` appended. This used title-filter version 2 and is
+stale relative to the version-3 false-positive fix; do not promote its plan.
+Detailed results and next steps are in `AI_HANDOFF.md`. A deterministic
+50-title subset is committed at `lists/manga/test-list.md` for future bounded
+tests. The latest 50-title scan after the archive rule selected two review-only
 `One Piece` rows with cache-verified direct `.cbz` trees. Its original six
 AniList HTTP 404 rows are historical; the post-fix rerun recorded six normal
 `no_match` outcomes and zero AniList errors (see issue 9).
@@ -134,3 +139,22 @@ Its other 49 title rows succeeded, as did native Nyaa, Tokyo Toshokan, Sukebei,
 and Prowlarr:Sukebei. The affected title took 266.2 seconds; its planned result
 was unchanged because the other sources still returned candidates. This is one
 observed timeout, not yet evidence of a persistent Prowlarr outage.
+
+## 11. Full manga scan: Prowlarr errors and stale false-positive plan
+
+The full 780-title scan had 68 `error` rows for `Prowlarr:Nyaa.si` (146 HTTP
+400 query failures) and one Nyaa `partial_error` TLS timeout for The Shadow
+Over Innsmouth. AniList returned 693 `ok`, 87 `no_match`, and no errors;
+Prowlarr:Sukebei, native Sukebei, and Tokyo Toshokan each completed 780/780.
+One `KeyError: cache_hits` was also recorded for Devilman Crybaby when the
+Prowlarr error path was followed by a successful query. Commit `e234f67` fixes
+that telemetry/aggregation bug and adds a regression test. The underlying
+HTTP 400s remain unexplained.
+
+The seven selected rows in that scan were all `approved=review` and
+`english_likely`; all had direct `.cbz`/`.cbr` evidence verified against
+`cache/intelligence-torrent-files`, but Tag Sync eligibility was zero. One row
+for *Real* was an unrelated adult release matched by the common word “real”.
+The title-prefix fix is covered by tests, but the old full-list output is not
+recomputed. No scan output was copied to the shared plan and no TorBox action
+occurred. Full test suite after the fixes: 97 passed.
