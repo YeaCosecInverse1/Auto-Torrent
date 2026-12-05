@@ -284,6 +284,44 @@ class CacheTests(unittest.TestCase):
             cache.put("key", {"result": [1, 2, 3]})
             self.assertEqual(cache.get("key"), {"result": [1, 2, 3]})
 
+    def test_anilist_attempt_count_includes_failed_queries(self):
+        with tempfile.TemporaryDirectory() as td:
+            engine = DiscoveryEngine(Path(td))
+            status = {}
+            with patch.object(
+                engine.anilist,
+                "search",
+                side_effect=[
+                    RuntimeError("HTTP 404 from graphql.anilist.co"),
+                    RuntimeError("HTTP 404 from graphql.anilist.co"),
+                ],
+            ) as search:
+                result = engine._resolve_metadata(["Alias One", "Alias Two"], "manga", status)
+
+            self.assertFalse(result["matched"])
+            self.assertEqual(search.call_count, 2)
+            self.assertEqual(status["anilist"]["queries"], 2)
+            self.assertEqual(status["anilist"]["status"], "error")
+            self.assertEqual(len(status["anilist"]["errors"]), 2)
+
+    def test_anilist_keeps_partial_error_when_some_queries_succeed(self):
+        with tempfile.TemporaryDirectory() as td:
+            engine = DiscoveryEngine(Path(td))
+            status = {}
+            with patch.object(
+                engine.anilist,
+                "search",
+                side_effect=[
+                    (None, 0.0, False),
+                    RuntimeError("HTTP 404 from graphql.anilist.co"),
+                ],
+            ):
+                engine._resolve_metadata(["Alias One", "Alias Two"], "manga", status)
+
+            self.assertEqual(status["anilist"]["queries"], 2)
+            self.assertEqual(status["anilist"]["status"], "partial_error")
+            self.assertEqual(status["anilist"]["cache_hits"], 0)
+
 
 class DiscoveryWorkflowTests(unittest.TestCase):
     def test_scan_writes_reviewable_plan_without_network_or_submission(self):

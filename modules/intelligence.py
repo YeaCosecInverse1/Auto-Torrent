@@ -935,11 +935,13 @@ class DiscoveryEngine:
         best_alias = ""
         cache_hits = 0
         queries = 0
+        successful_queries = 0
         errors: list[str] = []
         for alias in aliases[:3]:
+            queries += 1
             try:
                 candidate, sim, cachehit = self.anilist.search(alias, media)
-                queries += 1
+                successful_queries += 1
                 cache_hits += int(cachehit)
             except Exception as exc:
                 errors.append(f"{type(exc).__name__}: {exc}")
@@ -949,7 +951,11 @@ class DiscoveryEngine:
             if sim >= 0.94:
                 break
         status["anilist"] = {
-            "status": "ok" if best else ("partial_error" if errors and queries else "error" if errors else "no_match"),
+            "status": "ok" if best else (
+                "partial_error" if errors and successful_queries
+                else "error" if errors
+                else "no_match"
+            ),
             "similarity": round(best_sim, 3), "matched_alias": best_alias,
             "queries": queries, "cache_hits": cache_hits,
         }
