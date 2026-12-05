@@ -13,7 +13,8 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: `3deec44`, pushed to `origin/main`.
+- Latest code commit: `3deec44`, pushed to `origin/main`; latest handoff
+  documentation commit is recorded by `git log`.
 - Latest full automated test result: 97 passed.
 - Before acting, check `git status --short --branch` and `git log -5 --oneline`;
   documentation and handoff commits may be newer than the latest code commit.
@@ -142,48 +143,48 @@ current production plan.
   matching the common word “real”. Commit `e234f67` tightened single-word
   matching to the release-title prefix and fixed Prowlarr error telemetry;
   `3deec44` bumped `title_filter_version` to 3 so old checkpoints are invalidated.
-  Tests cover both regressions; a corrected full-list rescan is now in progress
-  as detailed below.
+  Tests cover both regressions. The corrected revalidation was interrupted by
+  the operator at 30/780; details are below.
 - Isolated scan skipped shared catalogue sync and made no TorBox calls. The
   shared plan remains empty. Do not promote this output or perform live TorBox
   actions; get fresh, action-specific operator confirmation before mutation.
-- To inspect the completed report, read `REPORT.md`, `source_health.csv`,
-  `selected_plan.csv`, and `manifest.csv` under the output directory. The old
-  output and log are preserved; do not overwrite them. The version-3
-  revalidation is currently running below. For any future full scan, use a new
-  unique output directory and confirm no scan is already running first.
+- The old completed report and the partial v3 checkpoint/log are preserved; do
+  not overwrite them. The partial checkpoint is not a report or production
+  plan. See the stopped-run details below.
 
 The legacy manifest attestation is local ignored runtime state. Preserve it and
 `database/manga/manifest.csv.pre-archive-attestation.bak`.
 
-### Corrected full-list revalidation — currently running
+### Corrected full-list revalidation — interrupted; do not resume as a full scan
 
-The operator's request for the full production audit is being completed against
-the fixed title filter (version 3). This is a revalidation, not a duplicate:
+The corrected title-filter-v3 run was stopped after the operator objected to
+another full-list scan and requested 25–50-title batches:
 
 - Output: `/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205`
 - Log: `/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205.log`
 - Command:
   `python3 auto_torrent.py discover manga lists/manga/list.md --refresh --output-dir /tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205`
-- Last observed Python PID: `136129`
+- Last observed wrapper PID: `136129`; Python child PID: `136136`
 - Background shell handle: `sh_2464bfa5f001B5eiGjO5hDFhkH`
 - `--refresh` clears cached HTTP responses only; verified torrent file-tree
   cache remains intact.
+- Final checkpoint: `scan_progress.json` has `status=interrupted`,
+  `completed_titles=30`, `total_titles=780`, `current_title=Akira`, and
+  `detail=Stopped by user; resumable checkpoint preserved`. No Discovery
+  process is running. Only `scan_progress.json` and `scan_state.json` were
+  present in the output directory at inspection; no completed report exists.
 
-**Do not start another Discovery process.** If continuing in another session,
-check the exact process first:
+**Do not resume this 780-title scan or start another full-list scan.** The
+operator explicitly requested future work be limited to 25–50-title batches.
+Before any bounded batch, use the committed `lists/manga/test-list.md` or a
+clearly scoped subset, a fresh unique `/tmp/opencode/` output directory, and
+review the batch before proceeding. Do not create or promote a production plan
+from this partial checkpoint.
 
-```bash
-pgrep -af '^python3 auto_torrent.py discover manga lists/manga/list.md --refresh --output-dir /tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205'
-```
-
-If active, inspect the existing log with `tail -n 60 -f` on the log path above;
-Ctrl+C stops only `tail`. If complete, inspect the existing output—do not
-overwrite it. Validate 780/780 completion, confirm the *Real* adult false
-positive is no longer selected, review all selected rows and source-health
-failures, and verify direct comic archives against
-`cache/intelligence-torrent-files`. Keep results isolated. Update all context
-records and commit/push the results. No TorBox operation is authorized.
+The earlier v2 scan's Prowlarr HTTP 400s still lack server response details; the
+current error message records only status and host. Any diagnosis must use a
+small, read-only probe or bounded batch and must not expose API credentials.
+No TorBox operation is authorized by Discovery results.
 
 ## Handoff update protocol
 

@@ -362,20 +362,23 @@ Observed:
 - Full suite after code changes: 97 tests passed. `py_compile` and
   `git diff --check` passed.
 - The old scan output is retained for audit; do not use its selected plan as
-  current. A corrected version-3 revalidation is now in progress below.
-- At the operator's original direction to complete the full production audit,
-  started a corrected v3 full-list revalidation in fresh isolated output:
+  current.
+- A corrected v3 run was started in isolated output, then interrupted at the
+  operator's request to stop full-list scans and use 25–50-title batches:
 
   ```text
   python3 auto_torrent.py discover manga lists/manga/list.md --refresh \
     --output-dir /tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205
   ```
 
-  The new scan is in progress. Log:
+  Log:
   `/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205.log`.
-  `--refresh` clears cached HTTP responses only; it preserves verified torrent
-  file trees. Do not duplicate the scan. It will not sync shared catalogue
-  state or contact TorBox. Review results and archive evidence when complete.
+  Checkpoint confirms `status=interrupted`, 30/780 completed, current title
+  `Akira`, detail `Stopped by user; resumable checkpoint preserved`. No process
+  remains active and no completed report was generated. The output is isolated;
+  it did not sync shared catalogue state or contact TorBox. Do not resume it.
+  `--refresh` cleared cached HTTP responses only; verified torrent file trees
+  remain cached.
 
 ### Zero-context handoff bootstrap
 

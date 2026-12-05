@@ -294,5 +294,8 @@
 - Because the full audit was requested before these safety fixes, started one
   corrected full-list revalidation under title-filter v3 in a new isolated
   output: `/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205`.
-  It is running; do not duplicate it. It will not sync the shared catalogue or
-  contact TorBox.
+  At the operator's request, stopped it after 30/780 titles. The saved
+  checkpoint says interrupted/current title `Akira`; no process remains active
+  and no completed report was generated. No shared catalogue sync or TorBox
+  contact occurred. The operator directed that any future scan work use
+  25–50-title batches; do not resume this full-list run.
