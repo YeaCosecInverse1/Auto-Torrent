@@ -1080,7 +1080,8 @@ class DiscoveryEngine:
              use_prowlarr: bool = True, prowlarr_url: str = "http://localhost:9696",
              prowlarr_key: str = "", max_queries_per_entry: int = 3,
              min_seeders: int = 2, max_inspect: int = 5,
-             include_unknown_language: bool = False, resume: bool = True) -> Path:
+             include_unknown_language: bool = False, resume: bool = True,
+             output_dir: Path | None = None) -> Path:
         if media not in ("anime", "manga"):
             raise ValueError("media must be anime or manga")
         if not list_path.is_file():
@@ -1088,7 +1089,11 @@ class DiscoveryEngine:
         entries = self._load_list(list_path)
         if not entries:
             raise ValueError("input list has no media entries")
-        out_dir = self.base_dir / "database" / "discovery" / media
+        out_dir = (
+            Path(output_dir).expanduser().resolve()
+            if output_dir is not None
+            else self.base_dir / "database" / "discovery" / media
+        )
         out_dir.mkdir(parents=True, exist_ok=True)
         state_path = out_dir / "scan_state.json"
         progress_path = out_dir / "scan_progress.json"

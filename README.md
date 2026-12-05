@@ -198,6 +198,18 @@ For a direct anime scan:
 ./start.sh discover anime
 ```
 
+For a bounded/test scan that must not replace the shared production reports:
+
+```bash
+./start.sh discover manga /path/to/test-list.txt \
+  --output-dir /tmp/opencode/discovery-manga-smoke
+```
+
+An isolated output directory stores its own checkpoint and reports and does not
+sync the shared manga catalogue. Without `--output-dir`, Discovery preserves the
+standard `database/discovery/<media>/` output used by the dashboard and existing
+review/submission workflows.
+
 ### Discovery output
 
 Results are written under:

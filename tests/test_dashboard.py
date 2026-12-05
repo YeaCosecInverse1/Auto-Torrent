@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
-from auto_torrent import discovery_source_label
+from auto_torrent import build_parser, discovery_source_label, main
 from modules.dashboard import _pick_list_file, run_dashboard
 from modules.paths import AutoTorrentPaths
 
@@ -35,6 +36,33 @@ class _Registry:
 
 
 class DashboardTests(unittest.TestCase):
+    def test_discover_cli_accepts_isolated_output_directory(self):
+        parser = build_parser(["manga"])
+        args = parser.parse_args([
+            "discover", "manga", "lists/manga/list.md",
+            "--output-dir", "/tmp/opencode/discovery-isolated",
+        ])
+        self.assertEqual(args.output_dir, "/tmp/opencode/discovery-isolated")
+
+    def test_isolated_manga_discovery_does_not_sync_shared_catalogue(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            manga_list = base / "manga.txt"
+            manga_list.write_text("Example Manga\n", encoding="utf-8")
+            output_dir = base / "isolated-discovery"
+            stdout = io.StringIO()
+            with patch("modules.intelligence.DiscoveryEngine") as engine_type, \
+                 patch("modules.catalogue.sync_from_discovery") as sync_catalogue, \
+                 redirect_stdout(stdout):
+                engine_type.return_value.scan.return_value = output_dir
+                rc = main([
+                    "--base-dir", str(base), "discover", "manga", str(manga_list),
+                    "--no-prowlarr", "--output-dir", str(output_dir),
+                ])
+            self.assertEqual(rc, 0)
+            self.assertIn("Skipped shared catalogue sync for isolated output", stdout.getvalue())
+            sync_catalogue.assert_not_called()
+
     def test_discovery_source_banner_matches_effective_flags(self):
         self.assertEqual(
             discovery_source_label(

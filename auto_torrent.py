@@ -88,6 +88,10 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_dis = sub.add_parser("discover", help="Cross-indexer quality/completeness intelligence (read-only discovery)")
     p_dis.add_argument("media", nargs="?", choices=("anime", "manga"), help="Media type to discover; prompts when omitted")
     p_dis.add_argument("list_path", nargs="?", default=None, help="List path; defaults to the built-in anime/manga list")
+    p_dis.add_argument(
+        "--output-dir", default=None,
+        help="Write reports and checkpoints here instead of database/discovery/<media>/",
+    )
     p_dis.add_argument("--no-sukebei", dest="include_sukebei", action="store_false", default=True, help="Skip Sukebei (included by default as a supplementary source)")
     p_dis.add_argument("--no-prowlarr", dest="use_prowlarr", action="store_false", default=True, help="Do not query configured Prowlarr indexers")
     p_dis.add_argument("--prowlarr-key-file", default=None, help="Override Prowlarr API-key file")
@@ -276,6 +280,10 @@ def main(argv: list[str] | None = None) -> int:
         if list_path is None or not list_path.is_file():
             print(f"Error: discovery list not found: {list_path}", file=sys.stderr)
             return 2
+        default_discovery_dir = paths.db_dir / "discovery" / args.media
+        discovery_output_dir = paths.resolve_rel(args.output_dir) if args.output_dir else default_discovery_dir
+        if discovery_output_dir is None:
+            discovery_output_dir = default_discovery_dir
 
         prowlarr_key = ""
         if args.use_prowlarr:
@@ -295,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
         print("No downloads are submitted and no torrent content is downloaded by this command.", flush=True)
+        print(f"Output: {discovery_output_dir}", flush=True)
         try:
             engine = DiscoveryEngine(paths.base_dir, timeout=args.timeout)
             if args.refresh:
@@ -311,9 +320,10 @@ def main(argv: list[str] | None = None) -> int:
                 max_inspect=args.max_inspect,
                 include_unknown_language=args.include_unknown_language,
                 resume=(args.resume and not args.refresh),
+                output_dir=discovery_output_dir,
             )
         except KeyboardInterrupt:
-            progress_path = paths.db_dir / "discovery" / args.media / "scan_progress.json"
+            progress_path = discovery_output_dir / "scan_progress.json"
             if progress_path.is_file():
                 try:
                     progress = json.loads(progress_path.read_text(encoding="utf-8"))
@@ -328,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             print(f"[FATAL] Discovery did not complete: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 2
-        if args.media == "manga":
+        if args.media == "manga" and out_dir.resolve() == default_discovery_dir.resolve():
             try:
                 from modules.catalogue import sync_from_discovery
                 cat_stats = sync_from_discovery(paths.base_dir, "manga")
@@ -337,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"[CATALOGUE] {paths.media_db_dir('manga') / 'manga_catalogue.json'}")
             except Exception as cat_exc:
                 print(f"[WARN CATALOGUE] Discovery finished, but catalogue sync failed: {type(cat_exc).__name__}: {cat_exc}", file=sys.stderr)
+        elif args.media == "manga":
+            print("[CATALOGUE] Skipped shared catalogue sync for isolated output.", flush=True)
         print("\nReview these outputs:")
         for name in ("REPORT.md", "coverage.csv", "selected_plan.csv", "candidates.csv", "manifest.csv", "source_health.csv", "missing_units.csv"):
             print(f"  {out_dir / name}")

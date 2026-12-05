@@ -256,8 +256,11 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                     media_list, "anime", include_sukebei=False,
                     use_prowlarr=False, max_queries_per_entry=1,
                     min_seeders=2, max_inspect=10,
+                    output_dir=root / "isolated-runs" / "anime-smoke",
                 )
 
+            self.assertEqual(out, (root / "isolated-runs" / "anime-smoke").resolve())
+            self.assertFalse((root / "database" / "discovery" / "anime").exists())
             self.assertTrue((out / "REPORT.md").is_file())
             self.assertTrue((out / "selected_plan.csv").is_file())
             self.assertTrue((out / "coverage.csv").is_file())
