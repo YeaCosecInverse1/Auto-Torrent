@@ -13,7 +13,7 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest pushed commit at handoff: `1d4b7de`
+- Latest validated code commit: `7c458ef`
 - Working tree was clean after the latest push.
 
 ## Read before acting
@@ -72,6 +72,10 @@ them before continuing:
 The latest bounded anime smoke test produced a non-empty anime plan. The latest
 bounded manga smoke test produced an empty manga plan because the planner
 rejected all candidates under its language/coverage rules.
+
+Discovery now rejects candidates that do not match the requested title/aliases
+before file inspection and planning. The saved smoke-test reports predate this
+filter; no new network scan has been run since the change.
 
 ## Handoff update protocol
 

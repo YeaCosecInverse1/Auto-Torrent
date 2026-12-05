@@ -5,9 +5,11 @@ Last updated: 2026-12-05
 ## Source state
 
 - Branch: `main`
-- Latest commit: `1d4b7de`
+- Latest validated code commit: `7c458ef`
 - Remote is pushed and working tree was clean at the last check.
-- Latest full automated test result: 62 passed.
+- Latest full automated test result: 66 passed.
+- The title-relevance filter is committed and pushed; saved smoke outputs predate
+  this code change.
 
 ## Runtime state
 
@@ -20,6 +22,7 @@ latest Git commit.
 - A bounded smoke scan used `manga-clean.txt`.
 - Current manga discovery output was generated from the 5-title smoke list.
 - Current manga `selected_plan.csv` is empty.
+- No discovery scan has been run since the title/alias relevance gate was added.
 - Empty-plan Tag Sync refused all changes.
 - The previous 377-title manga scan was interrupted around 23/377 and its state
   backups remain in `database/discovery/manga/`.
@@ -29,6 +32,7 @@ latest Git commit.
 - A bounded 5-title smoke scan completed successfully.
 - Current anime discovery output contains 5 selected review candidates.
 - AnimeTosho had DNS failures.
+- Its saved candidate/report files predate the title/alias relevance gate.
 - No TorBox submission was performed from the anime plan.
 
 ### TorBox
@@ -40,6 +44,7 @@ latest Git commit.
 
 ## Current recommended stopping point
 
-Do not perform more live mutation now. First inspect the anime plan and
-AnimeTosho DNS, then decide whether to implement isolated discovery output and
-stricter query relevance before any full production scan.
+Do not perform live mutation. The next useful validation is a bounded,
+read-only scan with the new relevance filter, but only after backing up the
+entire affected `database/discovery/<media>/` output directory. The saved
+reports are not evidence for the new filter yet.

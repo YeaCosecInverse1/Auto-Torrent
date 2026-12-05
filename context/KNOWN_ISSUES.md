@@ -14,14 +14,16 @@ This appears to be external DNS/network availability, not an application
 crash. Discovery correctly continues and records the error. A future agent
 should verify DNS and consider adding AnimeTosho to the doctor health checks.
 
-## 2. Mixed-title search noise
+## 2. Mixed-title search noise — mitigated in code, live validation pending
 
-Text search endpoints can return unrelated titles for ambiguous queries.
-The planner rejects many of them, but bounded inspection can still examine
-unrelated candidates before final rejection. The anime smoke log showed
-unrelated candidates from other series in the candidate pool.
+Text search endpoints can return unrelated titles for ambiguous queries. Commit
+`7c458ef` adds a title/alias gate before torrent inspection and planning, and
+records per-source unique rejection counts. Unit/workflow tests pass.
 
-Do not interpret `inspected` as `selected` or `submitted`.
+The existing anime smoke outputs predate this change, so the filter has not yet
+been verified against a fresh live source response. Matching is intentionally
+conservative; review for false negatives during a bounded scan. Do not interpret
+`inspected` as `selected` or `submitted`.
 
 ## 3. Small smoke scans overwrite media discovery outputs
 

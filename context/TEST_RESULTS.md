@@ -7,7 +7,7 @@ Last updated: 2026-12-05
 Latest complete suite:
 
 ```text
-62 tests passed
+66 tests passed
 ```
 
 Validation also included:
@@ -16,6 +16,21 @@ Validation also included:
 python3 -m py_compile auto_torrent.py modules/intelligence.py
 git diff --check
 ```
+
+### Title/alias relevance gate
+
+Commit `7c458ef` adds a pre-inspection title/alias relevance filter. Regression
+tests verify:
+
+- matching Latin and native-script aliases are retained;
+- unrelated titles and substring-only false matches are rejected;
+- exact-ID SeaDex references are retained;
+- unrelated candidates do not reach file-tree inspection or planning;
+- per-source rejection counts appear in `source_health.csv` and `REPORT.md`;
+- merged source attribution survives deduplication.
+
+The full suite passed (66 tests). This was a mocked/unit validation only: no
+fresh live Discovery scan was run, and no TorBox actions were run.
 
 ## Live health checks
 

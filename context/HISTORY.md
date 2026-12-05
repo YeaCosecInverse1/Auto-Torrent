@@ -68,3 +68,19 @@
 - Empty-plan live Tag Sync guard: refused to tag or untag anything.
 - Manga smoke: 5/5 completed; no TorBox changes.
 - Anime smoke: 5/5 completed; no TorBox changes.
+
+## 2026-12-05 — Early title/alias relevance filtering
+
+- Investigated unrelated anime candidates in the saved smoke-test pool.
+- Added a conservative title/alias gate before nekoBT enrichment, file-tree
+  inspection, and coverage planning. Confident AniList titles/synonyms are
+  included, while exact-AniList-ID SeaDex references remain eligible.
+- Added unique per-source rejection counts and preserved merged source
+  attribution so those counts remain accurate.
+- Bumped the scan option fingerprint so old checkpoints are not reused.
+- Added regression coverage for alias/native-script matching, unrelated-title
+  rejection, SeaDex preservation, inspection ordering, reports, and source
+  attribution.
+- Automated suite: 66 tests passed; no new network scan or TorBox action run.
+- Commit: `7c458ef`
+  `fix(discovery): reject unrelated title candidates early`

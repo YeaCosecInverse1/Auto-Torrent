@@ -20,18 +20,22 @@ pgrep -af 'auto_torrent.py discover'
 
 ## Safe next actions
 
-1. Check AnimeTosho DNS:
+1. AnimeTosho DNS was checked and still failed to resolve at the last check:
    ```bash
    getent hosts feed.animetosho.org
    ```
-2. Inspect the anime plan and report:
+2. The current anime plan/report were inspected; all five plan rows are
+   `approved=review`. Do not submit them.
+3. If validating the new title/alias gate, first back up the entire target
+   discovery directory because a scan overwrites its reports and plan:
    ```bash
-   head -n 10 database/discovery/anime/selected_plan.csv
-   grep -n -i 'animetosho\|warning\|filtered' database/discovery/anime/REPORT.md
+   cp -a database/discovery/anime /tmp/opencode/anime-discovery-before-relevance-test
    ```
-3. Do not submit anime output through the manga submitter.
-4. Keep manga Tag Sync disabled until a non-empty reviewed manga plan exists.
-5. If testing again, isolate the output directory or make a complete backup first.
+   Check that the backup destination does not already exist before copying.
+   No fresh scan has been run with the new filter yet.
+4. Do not submit anime output through the manga submitter.
+5. Keep manga Tag Sync disabled until a non-empty reviewed manga plan exists.
+6. Do not perform any live TorBox mutation without fresh explicit approval.
 
 ## If modifying code
 
