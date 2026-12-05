@@ -425,7 +425,7 @@ def _run_cli(paths: AutoTorrentPaths, *args: str) -> int:
     return int(completed.returncode)
 
 
-def _run_discovery(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> None:
+def _run_discovery(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[str], str]) -> None:
     """Run Discovery Intelligence from the dashboard."""
     print("\n=== Discovery Intelligence (READ-ONLY) ===")
     print("This searches configured public sources and updates local discovery reports/catalogue.")
@@ -434,6 +434,16 @@ def _run_discovery(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> N
     if discovery_media not in ("manga", "anime"):
         print("[PROBLEM] Choose exactly manga or anime.")
         return
+    default_list = (
+        cfg.default_manga_list
+        if discovery_media == "manga"
+        else "lists/anime/anime-clean.txt"
+    )
+    list_path = _pick_list_file(paths, discovery_media, default_list, input_fn)
+    if not list_path or not list_path.is_file():
+        print(f"[PROBLEM] Discovery list not found: {list_path}")
+        return
+    print(f"[INFO] List: {list_path}")
     include_sukebei = _confirm("Include Sukebei supplementary results?", False, input_fn=input_fn)
     use_prowlarr = _confirm("Use configured Prowlarr indexers?", False, input_fn=input_fn)
     source_policy = ["Nyaa", "Tokyo Toshokan"]
@@ -448,7 +458,7 @@ def _run_discovery(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> N
             discovery_args.append("--no-sukebei")
         if not use_prowlarr:
             discovery_args.append("--no-prowlarr")
-        _run_cli(paths, *discovery_args)
+        _run_cli(paths, *discovery_args, str(list_path))
 
 
 def run_dashboard(
@@ -568,7 +578,7 @@ def run_dashboard(
                 continue
 
             if sub == "f":
-                _run_discovery(paths, input_fn)
+                _run_discovery(paths, cfg, input_fn)
                 continue
 
             if sub == "e":
@@ -614,7 +624,7 @@ def run_dashboard(
                         True,
                         input_fn=input_fn,
                     ):
-                        _run_discovery(paths, input_fn)
+                        _run_discovery(paths, cfg, input_fn)
                 if not _confirm(
                     f"Confirm LIVE TorBox submission (mode={mode}, repeat={repeat}, parallel_queue={manage_q})?",
                     True,
@@ -674,7 +684,7 @@ def run_dashboard(
             _show_workflow_guide(paths, cfg)
 
         elif choice == "10":
-            _run_discovery(paths, input_fn)
+            _run_discovery(paths, cfg, input_fn)
 
         elif choice == "11":
             print("\n=== Manga Acquisition Catalogue ===")

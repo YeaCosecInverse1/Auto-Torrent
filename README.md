@@ -155,9 +155,19 @@ Discovery is useful when you want a more detailed cross-source plan.
 From the dashboard choose **Discovery Intelligence**. It asks:
 
 1. `manga` or `anime`;
-2. whether to include optional Sukebei results;
-3. whether to use configured Prowlarr indexers;
-4. whether to start the read-only scan.
+2. which list file to scan;
+3. whether to include optional Sukebei results;
+4. whether to use configured Prowlarr indexers;
+5. whether to start the read-only scan.
+
+The selected media type is enforced at source and candidate level. Nyaa and
+Tokyo Toshokan use their manga/anime categories, Prowlarr receives the
+corresponding Books/TV category restriction, and candidates with conflicting
+source categories or clear audio/music/print/video signals are excluded before
+torrent inspection. Filtered counts are retained in `source_health.csv`.
+Discovery does not classify arbitrary list entries perfectly, so mixed lists
+should still be reviewed; the dashboard now makes the list choice explicit
+instead of silently using a different built-in list.
 
 The strict native-source choice is:
 

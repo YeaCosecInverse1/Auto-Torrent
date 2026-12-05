@@ -40,6 +40,69 @@ from .bencode import parse_bencode_torrent_files, load_cached_torrent_files, sav
 DEFAULT_TIMEOUT = 20
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 CACHE_TTL_SECONDS = 10 * 60
+PROWLARR_CATEGORY_BY_MEDIA = {"anime": "5000", "manga": "7000"}
+
+
+def _media_filter_reason(release: "Release", media: str) -> str:
+    """Return a reason when a candidate is clearly from another media class."""
+    raw = release.raw or {}
+    expected = {"anime": "anime", "manga": "manga"}[media]
+    category = str(raw.get("category", "")).strip()
+    if category:
+        expected_category = {"anime": {"1", "1_0", "1_1", "1_2", "1_3", "1_4"},
+                             "manga": {"3", "3_0", "3_1", "3_2", "3_3"}}[media]
+        if release.source == "sukebei":
+            expected_category.add({"anime": "1_1", "manga": "1_4"}[media])
+        if category not in expected_category:
+            return f"source category {category!r} is not {expected}"
+
+    categories = raw.get("prowlarr_categories") or []
+    if categories:
+        ids = {str(item.get("id", "")) for item in categories if isinstance(item, dict)}
+        expected_root = PROWLARR_CATEGORY_BY_MEDIA[media]
+        known_roots = {"2000", "3000", "4000", "5000", "6000", "7000", "8000"}
+        roots = {identifier[:1] + "000" for identifier in ids if identifier[:1] + "000" in known_roots}
+        if roots and expected_root not in roots:
+            return f"Prowlarr categories {sorted(ids)} are not {expected}"
+
+    title = release.title.casefold()
+    music_terms = (
+        r"\bmusic(?:\s+video)?\b", r"\bmv\b", r"\bsoundtrack\b", r"\bscores?\b",
+        r"\bost\b", r"\bsong(?:s)?\b", r"\baudio\b", r"\balbum\b", r"\bdiscography\b",
+        r"\bj[- ]?core\b", r"\bvocaloid\b", r"\bflac\b", r"\bmp3\b",
+    )
+    if any(re.search(pattern, title) for pattern in music_terms):
+        return "title contains an audio/music signal"
+
+    if media == "manga":
+        video_terms = (
+            r"\b(?:1080p|2160p|720p|480p)\b", r"\b(?:x264|x265|h264|h265|hevc|av1)\b",
+            r"\b(?:bluray|web[- .]?dl|web[- .]?rip| HDTV|dual audio|subtitles?)\b",
+            r"\b(?:episode|season|complete series|live action|drama)\b",
+        )
+        if any(re.search(pattern, title, re.IGNORECASE) for pattern in video_terms):
+            return "title contains an audiovisual release signal"
+    else:
+        manga_terms = (
+            r"\b(?:manga|manhwa|manhua|comic|comics|scanlation|cbr|cbz)\b",
+            r"\b(?:vol(?:ume)?|chapter|ch)\.?\s*\d",
+        )
+        if any(re.search(pattern, title) for pattern in manga_terms):
+            return "title contains a manga/print release signal"
+    return ""
+
+
+def _filter_media_releases(releases: list["Release"], media: str) -> tuple[list["Release"], int]:
+    accepted: list[Release] = []
+    rejected = 0
+    for release in releases:
+        reason = _media_filter_reason(release, media)
+        if reason:
+            release.raw["media_filter_rejection"] = reason
+            rejected += 1
+        else:
+            accepted.append(release)
+    return accepted, rejected
 
 
 @dataclass
@@ -226,7 +289,7 @@ class NyaaFamilySource(CachedSource):
                             )
                         ),
                         quality_tags=quality_tags(c.title),
-                        raw={"category": category, "language_evidence": "category_claim_only" if media == "manga" else "category"},
+                         raw={"category": category, "language_evidence": "category_claim_only" if media == "manga" else "category"},
                     ))
                 return out, "ok", hit
             except Exception as exc:
@@ -597,7 +660,8 @@ class TokyoToshokanSource(CachedSource):
                                        size_bytes=parse_size_bytes(size_match.group(1).strip()) if size_match else 0,
                                        seeders=_safe_int(seed_match.group(1)) if seed_match else None,
                                        leechers=_safe_int(leech_match.group(1)) if leech_match else None,
-                                       language=lang, language_note=lang_note, quality_tags=quality_tags(title)))
+                                       language=lang, language_note=lang_note, quality_tags=quality_tags(title),
+                                       raw={"category": str(self.categories.get(media, "0"))}))
                 return out, "ok", hit
             except Exception as exc:
                 errors.append(f"{base}: {type(exc).__name__}: {exc}")
@@ -664,7 +728,12 @@ class ProwlarrSource(CachedSource):
 
     def search(self, query: str, indexer: dict[str, Any], media: str) -> tuple[list[Release], bool]:
         idxid = int(indexer["id"])
-        params = urllib.parse.urlencode({"query": query, "type": "search", "indexerIds": str(idxid)})
+        params = urllib.parse.urlencode({
+            "query": query,
+            "type": "search",
+            "indexerIds": str(idxid),
+            "categories": PROWLARR_CATEGORY_BY_MEDIA[media],
+        })
         url = f"{self.base_url}/api/v1/search?{params}"
         key = ResponseCache.key(self.name, f"{idxid}:{url}")
         rows, hit = self.cached_json(key, lambda: _json_request(url, headers={"X-Api-Key": self.api_key}, timeout=self.timeout))
@@ -682,7 +751,8 @@ class ProwlarrSource(CachedSource):
                                magnet=magnet, torrent_url=str(r.get("downloadUrl", "")),
                                size_bytes=_safe_int(r.get("size"), 0) or 0, seeders=seed,
                                leechers=_safe_int(r.get("leechers")), trusted=bool(r.get("isWhitelisted", False)),
-                               language=lang, language_note=note, quality_tags=quality_tags(title), tracker=tracker))
+                                language=lang, language_note=note, quality_tags=quality_tags(title), tracker=tracker,
+                                raw={"prowlarr_categories": r.get("categories") or []}))
         return out, hit
 
 
@@ -756,8 +826,10 @@ class DiscoveryEngine:
                 releases, status, cached = source.search(query)
             else:
                 releases, status, cached = [], "not_applicable", False
+            releases, filtered = _filter_media_releases(releases, media)
             prior = report.get(source.name, {"status": "ok", "applicability": "applicable", "results": 0, "queries": 0, "cache_hits": 0})
             prior["status"] = status; prior["results"] += len(releases); prior["queries"] += 1; prior["cache_hits"] += int(cached)
+            prior["media_filtered"] = prior.get("media_filtered", 0) + filtered
             if source.name == "nekobt" and getattr(source, "last_errors", None):
                 prior.setdefault("errors", []).extend(source.last_errors)
             report[source.name] = prior
@@ -994,6 +1066,7 @@ class DiscoveryEngine:
 
         list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
         scan_options = {
+            "media_filter_version": 2,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
             "prowlarr_url": prowlarr_url if prowlarr_key else "",
             "prowlarr_configured": bool(prowlarr_key),
@@ -1079,9 +1152,11 @@ class DiscoveryEngine:
                 for idx in prowlarr_names:
                     try:
                         rels, hit = ps.search(query, idx, media)
+                        rels, filtered = _filter_media_releases(rels, media)
                         name = "prowlarr:" + str(idx.get("name", idx.get("id")))
                         prev = source_status.get(name, {"status": "ok", "results": 0, "queries": 0, "cache_hits": 0})
                         prev["results"] += len(rels); prev["queries"] += 1; prev["cache_hits"] += int(hit); source_status[name] = prev
+                        prev["media_filtered"] = prev.get("media_filtered", 0) + filtered
                         for rel in rels:
                             # Restore actual indexer display in source attribution.
                             rel.source = name

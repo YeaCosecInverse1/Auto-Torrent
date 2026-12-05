@@ -10,6 +10,7 @@ from modules.intelligence import (
     DiscoveryEngine,
     Release,
     ResponseCache,
+    _media_filter_reason,
     coverage_from_text,
     score_release,
     select_coverage_plan,
@@ -34,6 +35,31 @@ class CoverageParsingTests(unittest.TestCase):
         units, kind, _ = coverage_from_text(["Example Vol. 1-3 Ch. 001-004"], "manga")
         self.assertEqual(set(units), {"vol:1", "vol:2", "vol:3", "ch:1", "ch:2", "ch:3", "ch:4"})
         self.assertEqual(kind, "mixed")
+
+    def test_media_filter_rejects_music_and_wrong_source_categories(self):
+        music = Release(
+            title="[Artist] Album FLAC", info_hash="a" * 40, source="prowlarr",
+            raw={"prowlarr_categories": [{"id": 3000, "name": "Audio"}]},
+        )
+        self.assertIn("not manga", _media_filter_reason(music, "manga"))
+
+        wrong_category = Release(
+            title="Example", info_hash="b" * 40, source="nyaa",
+            raw={"category": "2_1"},
+        )
+        self.assertIn("not manga", _media_filter_reason(wrong_category, "manga"))
+
+    def test_media_filter_keeps_expected_categories(self):
+        manga = Release(
+            title="Example Volume 01", info_hash="c" * 40, source="nyaa",
+            raw={"category": "3_1"},
+        )
+        anime = Release(
+            title="[Group] Example E01 1080p", info_hash="d" * 40, source="nyaa",
+            raw={"category": "1_2"},
+        )
+        self.assertEqual(_media_filter_reason(manga, "manga"), "")
+        self.assertEqual(_media_filter_reason(anime, "anime"), "")
 
 
 class SelectionTests(unittest.TestCase):
