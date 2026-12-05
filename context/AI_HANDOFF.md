@@ -99,23 +99,25 @@ have direct `.cbz` files verified against the local cached trees. AniList now
 reports six normal `no_match` outcomes, 63 attempted queries, and zero errors.
 Prowlarr:Nyaa.si had one `partial_error` entry due to two timeouts for A Town
 Where You Live; other applicable sources completed. Output:
-`/tmp/opencode/discovery-manga-test-list-anilist-no-match-20261205`. The full
-production list has not been scanned and the isolated run did not sync shared
-catalogue state or contact TorBox.
+`/tmp/opencode/discovery-manga-test-list-anilist-no-match-20261205`. At that
+point the full production list had not been scanned; the isolated run did not
+sync shared catalogue state or contact TorBox.
 
-The existing shared legacy manga manifest has 762 rows, including 609 approved
-rows, but predates the archive attestation fields. A read-only cached-only
-submission dry-run found zero eligible rows. Preserve manual approvals before
-any re-export/review.
+At the operator's direction, the shared 762-row legacy manifest was re-attested
+from the local inspected-tree cache. Backup:
+`database/manga/manifest.csv.pre-archive-attestation.bak`. All original column
+values, including approvals and review reasons, were verified unchanged. Of 609
+approved rows, 520 rows across 516 unique hashes pass archive policy; the other
+approved rows include 40 unsupported trees and 49 missing/invalid cached trees.
+All 516 compliant hashes are already in the completion journal, so the
+cached-only submit dry-run still found zero eligible submissions. The shared
+Discovery plan is empty and Tag Sync remains fail-closed.
 
-`python3 auto_torrent.py manga archive-audit` is a new read-only-by-default
-legacy manifest audit. Its production dry-run found 520/609 approved rows
-(516 unique hashes) with cache-backed direct comic archives; the other approved
-rows had 40 unsupported trees and 49 missing/invalid cached trees. `--apply`
-adds only archive evidence and creates a backup, but has not been run against
-the production manifest. Do not apply it without operator approval: doing so
-would restore those previously approved rows to submission/Tag Sync eligibility
-when other gates pass.
+The operator-directed full production-list scan is running in isolated output:
+`/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`.
+Do not start a duplicate Discovery process; wait for its background completion,
+then review source health, selected rows, and archive evidence. The scan will
+not sync shared catalogue state or contact TorBox.
 
 ## Handoff update protocol
 

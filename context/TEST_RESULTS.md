@@ -286,12 +286,48 @@ Observed:
   native Nyaa, Tokyo Toshokan, and Sukebei completed their checks.
 - `Stalker` again had no candidates; 31 ambiguous results were rejected.
 - Isolated output skipped shared catalogue sync. Nothing was submitted to
-  TorBox and no TorBox state was mutated. The full production list remains
-  unscanned.
+  TorBox and no TorBox state was mutated. The full production list was
+  unscanned at that point; its later run is recorded below.
 
 The Prowlarr timeout caused that title's step to take 266.2 seconds, but did
 not change its plan because other sources returned candidates. This is one
 observed partial failure, not yet evidence of a persistent outage.
+
+### Operator-directed legacy manifest re-attestation
+
+Command:
+
+```text
+python3 auto_torrent.py manga archive-audit --apply
+```
+
+Observed: archive fields were updated on the 762-row production manifest and a
+backup was created at
+`database/manga/manifest.csv.pre-archive-attestation.bak`. A comparison against
+the backup confirmed all pre-existing column values, including `approved` and
+`review_reason`, were preserved.
+
+- 520 approved rows / 516 unique hashes pass direct comic archive policy.
+- 40 approved rows have unsupported archive trees; 49 have missing/invalid
+  cached trees; no magnet/hash mismatches.
+- A subsequent read-only audit reported `rows_to_update=0`.
+- Cached-only submission dry-run reports zero eligible rows because all 516
+  compliant hashes are in the completion journal. The shared Discovery plan
+  is empty, so Tag Sync eligibility remains zero.
+- No TorBox API calls or mutations occurred.
+
+### Full production-list scan — in progress
+
+Started at the user's direction:
+
+```text
+python3 auto_torrent.py discover manga lists/manga/list.md --refresh \
+  --output-dir /tmp/opencode/discovery-manga-production-full-archive-anilist-20261205
+```
+
+Output is isolated; the scan does not sync the shared catalogue or submit to
+TorBox. Do not start a duplicate Discovery process. Review source health,
+archive evidence, and selected rows when the run completes.
 
 ## Live health checks
 

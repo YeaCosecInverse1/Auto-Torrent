@@ -94,16 +94,14 @@ five candidates per title, so some results may remain unverified and be
 excluded; increase `--max-inspect` (up to 25) when needed. Keep using the
 committed test list and isolated output.
 
-The existing shared 762-row legacy manifest predates archive attestations.
-Although 609 rows are marked approved, the new fail-closed submission gate
-blocks rows lacking verified local file-tree evidence; a read-only dry-run
-found zero eligible entries. The new read-only-by-default
-`manga archive-audit` reports that 520 approved rows across 516 hashes have
-compliant cached trees; 40 approved rows have unsupported packaging and 49
-lack valid cached trees. It also found no approved-row magnet/hash mismatches.
-Its `--apply` option was tested only on temporary fixtures; applying it to the
-production manifest is a local state change that would restore some previously
-approved rows to action eligibility and requires operator approval.
+The 762-row legacy manifest has been re-attested at the operator's direction;
+original columns, approvals, and review reasons were preserved and a backup
+created. Of 609 approved rows, 520 rows across 516 hashes have compliant
+cached trees; 40 have unsupported packaging and 49 lack valid cached trees.
+No magnet/hash mismatches were found. A cached-only submission dry-run reports
+zero eligible rows because all 516 compliant hashes are already in the
+completion journal. The separate shared Discovery plan is empty and Tag Sync
+remains fail-closed.
 
 ## 8. Live safety boundary
 

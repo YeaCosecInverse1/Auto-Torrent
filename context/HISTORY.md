@@ -243,3 +243,20 @@
   timeouts; the other sources completed. Output:
   `/tmp/opencode/discovery-manga-test-list-anilist-no-match-20261205`.
 - No shared catalogue sync, production-list scan, or TorBox action occurred.
+
+## 2026-12-05 — Re-attest legacy manifest and start production scan
+
+- At the operator's direction, ran
+  `python3 auto_torrent.py manga archive-audit --apply`.
+- Archive evidence was written from local inspected file trees. All 762 rows'
+  original column values, approvals, and review reasons were compared with the
+  created backup and verified unchanged:
+  `database/manga/manifest.csv.pre-archive-attestation.bak`.
+- 520 approved rows across 516 unique hashes pass archive policy; 40 approved
+  rows have unsupported trees and 49 lack valid cached trees. The cached-only
+  submission dry-run reports zero eligible rows because all compliant hashes
+  are already completed. No TorBox calls or mutations occurred.
+- Started the full manga production list with `--refresh` and isolated output:
+  `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`.
+  Scan is in progress; do not duplicate it. It will not sync the shared
+  catalogue or submit to TorBox.

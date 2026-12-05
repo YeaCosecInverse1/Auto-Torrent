@@ -60,24 +60,29 @@ latest Git commit.
 - `Stalker` again had no candidates after 31 ambiguous results were rejected.
   Output: `/tmp/opencode/discovery-manga-test-list-anilist-no-match-20261205`.
 - The follow-up run used isolated output and skipped shared catalogue sync.
-  Nothing was submitted to TorBox; the full production list remains unscanned.
+  Nothing was submitted to TorBox.
 - An initial scan attempt hit the 120-second harness limit at 5/50 and left
   partial isolated output at
   `/tmp/opencode/discovery-manga-test-list-archive-20261205-105621`.
-- The fresh scan skipped shared catalogue sync. No shared manga reports,
-  catalogue, or TorBox state were changed. The full production list remains
-  unscanned.
+- Bounded manga scans skipped shared catalogue sync and did not change shared
+  Discovery reports or catalogue.
 - The shared Discovery plan is empty. The legacy
-  `database/manga/manifest.csv` has 762 rows (609 approved) but lacks archive
-  attestation; its read-only cached-only submit dry-run found zero eligible
-  rows.
+  `database/manga/manifest.csv` has 762 rows (609 approved) and has now been
+  re-attested from cached inspected file trees at the operator's direction.
+  Backup: `database/manga/manifest.csv.pre-archive-attestation.bak`; all
+  pre-existing values, approvals, and review reasons were verified preserved.
 - New read-only-by-default command: `python3 auto_torrent.py manga archive-audit`.
-  The production dry-run found 520 approved rows across 516 unique hashes with
+  The current audit finds 520 approved rows across 516 unique hashes with
   cache-backed direct comic archives; 40 approved rows have unsupported trees
-  and 49 lack a valid cached tree. It reported no magnet/hash mismatches.
-- `manga archive-audit --apply` was tested only against temporary fixtures, not
-  the production manifest. Do not apply it without operator approval: it would
-  restore matching legacy approvals to submission/Tag Sync eligibility.
+  and 49 lack a valid cached tree. No magnet/hash mismatches.
+- Cached-only submit dry-run still reports zero eligible rows because all 516
+  compliant approved hashes are already in the completion journal. Tag Sync
+  eligibility remains zero.
+- At the operator's direction, full production-list Discovery is running with
+  isolated output at
+  `/tmp/opencode/discovery-manga-production-full-archive-anilist-20261205`.
+  Do not start another Discovery process; wait for completion. No TorBox action
+  has occurred.
 
 ### Anime
 
@@ -103,10 +108,9 @@ latest Git commit.
 
 ## Current recommended stopping point
 
-Do not perform live mutation. Do not use either older sample output as archive
-evidence. The fresh 50-title output is packaging-verified but review-only and is
-not the production plan. The shared plan is empty and legacy approved rows are
-blocked by the new gate. The archive-audit command can identify and explicitly
-attest safe legacy rows, but its `--apply` has not been authorized or run on the
-production manifest. The 780-title production list remains unscanned; a bounded
-test does not authorize a full scan.
+Do not perform live TorBox mutation. Do not use either older sample output as
+the production plan. The fresh 50-title output is packaging-verified but
+review-only. The production manifest has been re-attested locally with a
+verified backup; its currently compliant hashes are already complete. The
+operator-directed 780-title scan is running in isolation. Wait for its
+completion and review before recommending any live action.
