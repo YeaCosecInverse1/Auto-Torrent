@@ -137,6 +137,7 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
         f"{st['submitted_done']} submitted/in-account | {st['review_waiting']} in review"
     )
     if active_media == "manga":
+        selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
         try:
             from .catalogue import status_summary
             cat = status_summary(paths.media_db_dir("manga") / "manga_catalogue.sqlite3")
@@ -151,6 +152,10 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
                 print("  Acquisition DB : not initialized (run Discovery Intelligence first)")
         except Exception as exc:
             print(f"  Acquisition DB : unavailable ({type(exc).__name__}: {exc})")
+        print(
+            f"  Discovery plan      : "
+            f"{'READY' if selected_plan.is_file() else 'NOT CREATED — use Discovery Intelligence'}"
+        )
     print(
         f"  Queue ready         : {st['remaining_cached']} cached (instant) + "
         f"{st['remaining_uncached']} uncached (~{st['estimated_waves']} wave(s) @ "
@@ -357,6 +362,32 @@ def _run_cli(paths: AutoTorrentPaths, *args: str) -> int:
     return int(completed.returncode)
 
 
+def _run_discovery(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> None:
+    """Run Discovery Intelligence from the dashboard."""
+    print("\n=== Discovery Intelligence (READ-ONLY) ===")
+    print("This searches configured public sources and updates local discovery reports/catalogue.")
+    print("It does NOT submit torrents to TorBox or download torrent payloads.")
+    discovery_media = _prompt("Media type (manga/anime)", "manga", input_fn=input_fn).casefold()
+    if discovery_media not in ("manga", "anime"):
+        print("[PROBLEM] Choose exactly manga or anime.")
+        return
+    include_sukebei = _confirm("Include Sukebei supplementary results?", False, input_fn=input_fn)
+    use_prowlarr = _confirm("Use configured Prowlarr indexers?", False, input_fn=input_fn)
+    source_policy = ["Nyaa", "Tokyo Toshokan"]
+    if include_sukebei:
+        source_policy.append("Sukebei")
+    if use_prowlarr:
+        source_policy.append("Prowlarr")
+    print(f"[INFO] Sources: {', '.join(source_policy)}")
+    if _confirm(f"Start {discovery_media} discovery now?", True, input_fn=input_fn):
+        discovery_args = ["discover", discovery_media]
+        if not include_sukebei:
+            discovery_args.append("--no-sukebei")
+        if not use_prowlarr:
+            discovery_args.append("--no-prowlarr")
+        _run_cli(paths, *discovery_args)
+
+
 def run_dashboard(
     paths: AutoTorrentPaths,
     reg: PluginRegistry,
@@ -462,13 +493,18 @@ def run_dashboard(
 
         elif choice == "5":
             print("\n=== Smart TorBox Submitter & Queue Supervisor ===")
+            print("  f. Run Discovery Intelligence (creates the current selection plan)")
             print("  a. Dry-run preview (sends nothing)")
             print(f"  b. Smart Wave Loop + Parallel Queue Supervisor ({cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown, {cfg.target_active_slots}-slot ETA pool)")
             print("  c. Single-shot Cached-Only sweep (0 slots, 0 hourly quota)")
             print(f"  d. Single-shot Wave (mylist + cached-only -> up to {cfg.max_uncached} uncached, no sleep)")
             print(f"  e. Standalone Queue Supervisor (force-start {cfg.target_active_slots} slots, Slow/Stalled -> {cfg.slow_filename}/{cfg.stalled_filename}, Phase 3)")
-            sub = _prompt("Choose [a/b/c/d/e]", "b", input_fn=input_fn).lower()
-            if sub not in ("a", "b", "c", "d", "e"):
+            sub = _prompt("Choose [a/b/c/d/e/f]", "b", input_fn=input_fn).lower()
+            if sub not in ("a", "b", "c", "d", "e", "f"):
+                continue
+
+            if sub == "f":
+                _run_discovery(paths, input_fn)
                 continue
 
             if sub == "e":
@@ -507,6 +543,14 @@ def run_dashboard(
                 except FileNotFoundError as exc:
                     print(f"Error: {exc}")
                     continue
+                if active_media == "manga":
+                    selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
+                    if not selected_plan.is_file() and _confirm(
+                        "No discovery plan exists. Run Discovery Intelligence now?",
+                        True,
+                        input_fn=input_fn,
+                    ):
+                        _run_discovery(paths, input_fn)
                 if not _confirm(
                     f"Confirm LIVE TorBox submission (mode={mode}, repeat={repeat}, parallel_queue={manage_q})?",
                     True,
@@ -566,33 +610,7 @@ def run_dashboard(
             _show_workflow_guide(paths, cfg)
 
         elif choice == "10":
-            print("\n=== Discovery Intelligence (READ-ONLY) ===")
-            print("This searches configured public sources and updates local discovery reports/catalogue.")
-            print("It does NOT submit torrents to TorBox or download torrent payloads.")
-            discovery_media = _prompt("Media type (manga/anime)", "manga", input_fn=input_fn).casefold()
-            if discovery_media not in ("manga", "anime"):
-                print("[PROBLEM] Choose exactly manga or anime.")
-                continue
-            print(f"[INFO] Selected media: {discovery_media}")
-            include_sukebei = _confirm(
-                "Include Sukebei supplementary results?", False, input_fn=input_fn
-            )
-            use_prowlarr = _confirm(
-                "Use configured Prowlarr indexers?", False, input_fn=input_fn
-            )
-            source_policy = ["Nyaa", "Tokyo Toshokan"]
-            if include_sukebei:
-                source_policy.append("Sukebei")
-            if use_prowlarr:
-                source_policy.append("Prowlarr")
-            print(f"[INFO] Sources: {', '.join(source_policy)}")
-            if _confirm(f"Start {discovery_media} discovery now?", True, input_fn=input_fn):
-                discovery_args = ["discover", discovery_media]
-                if not include_sukebei:
-                    discovery_args.append("--no-sukebei")
-                if not use_prowlarr:
-                    discovery_args.append("--no-prowlarr")
-                _run_cli(paths, *discovery_args)
+            _run_discovery(paths, input_fn)
 
         elif choice == "11":
             print("\n=== Manga Acquisition Catalogue ===")
