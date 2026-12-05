@@ -171,6 +171,10 @@ disambiguates a one-word title, that broad one-word alias cannot alone admit a
 candidate. Exact-ID SeaDex references are retained. Per-source title-filter
 counts are recorded in `source_health.csv` and the report; these count unique
 merged candidates rejected for that source.
+For manga acquisition plans (Discovery and legacy manga export), the inspected
+torrent file list must contain direct `.cbr` or `.cbz` comic files. Generic
+`.zip`, `.rar`, and `.7z` bundles, PDFs, and uninspected/unknown packaging are
+excluded from the plan; archives are never opened or extracted.
 Discovery does not classify arbitrary list entries perfectly, so mixed lists
 should still be reviewed; the dashboard now makes the list choice explicit
 instead of silently using a different built-in list.

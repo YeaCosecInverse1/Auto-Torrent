@@ -638,6 +638,7 @@ def validate_candidate(
     max_size_bytes: int,
     min_size_bytes: int = 0,
     exclude_pdf: bool = False,
+    require_manga_archives: bool = False,
 ) -> ValidationResult:
     if cand.remake:
         return ValidationResult(False, "remake_flagged")
@@ -649,6 +650,14 @@ def validate_candidate(
     # Fix #1: Reject torrents whose inspected file list proves they are EPUB/MOBI LNs or video/audio!
     if isinstance(cand.file_coverage, dict) and cand.file_coverage.get("non_manga_only") is True:
         return ValidationResult(False, "non_manga_files")
+    if require_manga_archives:
+        archive_policy = (cand.file_coverage or {}).get("manga_archive_policy") or {}
+        if archive_policy.get("accepted") is not True:
+            reason = str(
+                archive_policy.get("reason")
+                or "comic archive format unverified; an inspected file list with direct .cbz/.cbr files is required"
+            )
+            return ValidationResult(False, f"manga_archive_format:{reason}")
 
     raw_clean_aliases = list(dict.fromkeys(sanitize_alias(a) for a in aliases if sanitize_alias(a)))
     primary_norm = normalize_text(raw_clean_aliases[0]) if raw_clean_aliases else ""
@@ -1860,6 +1869,7 @@ class MangaPlugin(MediaPlugin):
                     max_size_bytes=max_size_bytes,
                     min_size_bytes=min_size_bytes,
                     exclude_pdf=exclude_pdf,
+                    require_manga_archives=True,
                 )
                 if vr.valid:
                     bname = resolve_bucket(vr, bucket_mode)

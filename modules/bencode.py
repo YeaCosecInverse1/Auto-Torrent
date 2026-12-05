@@ -9,12 +9,45 @@ from typing import Any
 from .core import MAX_TORRENT_BYTES, atomic_write_text
 
 COMIC_ARCHIVE_EXTS = {".cbz", ".cbr", ".pdf", ".zip", ".rar", ".7z"}
+STANDARD_MANGA_ARCHIVE_EXTS = {".cbz", ".cbr"}
+UNSUPPORTED_MANGA_FORMAT_EXTS = {".pdf", ".zip", ".rar", ".7z"}
 NON_MANGA_FILE_EXTS = {
     ".epub", ".mobi", ".azw3", ".azw", ".kfx", ".fb2", ".lit",
     ".mkv", ".mp4", ".avi", ".webm", ".m4v", ".mov",
     ".mp3", ".flac", ".m4a", ".m4b", ".aac", ".ogg", ".wav", ".opus",
 }
 SIDECAR_EXTS = {".txt", ".nfo", ".sfv", ".url", ".db", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".xml"}
+
+
+def manga_archive_policy(filenames: list[str]) -> dict[str, Any]:
+    """Require direct CBZ/CBR files and reject generic/nested archive formats."""
+    extensions = {
+        Path(name.replace("\\", "/")).suffix.lower()
+        for name in filenames
+        if Path(name.replace("\\", "/")).suffix
+    }
+    accepted = sorted(extensions & STANDARD_MANGA_ARCHIVE_EXTS)
+    unsupported = sorted(extensions & UNSUPPORTED_MANGA_FORMAT_EXTS)
+    if unsupported:
+        reason = (
+            "unsupported comic/archive format(s): "
+            + ", ".join(unsupported)
+            + "; only direct .cbz/.cbr files are accepted"
+        )
+        valid = False
+    elif not accepted:
+        reason = "inspected file list has no direct .cbz or .cbr comic archive"
+        valid = False
+    else:
+        reason = "inspected file list contains direct " + "/".join(accepted) + " comic archive(s)"
+        valid = True
+    return {
+        "accepted": valid,
+        "accepted_extensions": accepted,
+        "unsupported_extensions": unsupported,
+        "reason": reason,
+    }
+
 
 YEAR_RANGE_BRACKET_RE = re.compile(
     r"[\(\[\{]\s*(?:19[5-9]\d|20[0-3]\d)(?:\s*[\-~–—]\s*(?:19[5-9]\d|20[0-3]\d|forever|present|ongoing))?\s*[\)\]\}]",
@@ -255,6 +288,7 @@ def summarize_file_list(
         "file_count": len(targets),
         "file_exts": ext_counts,
         "non_manga_only": has_non_manga_only,
+        "manga_archive_policy": manga_archive_policy(filenames),
         "source": source,
     }
 

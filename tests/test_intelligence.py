@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from modules.bencode import manga_archive_policy
 from modules.intelligence import (
     DiscoveryEngine,
     Release,
@@ -21,6 +22,35 @@ from modules.intelligence import (
 
 
 class CoverageParsingTests(unittest.TestCase):
+    def test_manga_archive_policy_accepts_direct_cbr_and_cbz_only(self):
+        policy = manga_archive_policy([
+            "Series/Volume 01.cbz",
+            "Series/Volume 02.CBR",
+            "Series/readme.txt",
+        ])
+        self.assertTrue(policy["accepted"])
+        self.assertEqual(policy["accepted_extensions"], [".cbr", ".cbz"])
+        self.assertEqual(policy["unsupported_extensions"], [])
+
+    def test_manga_archive_policy_rejects_generic_nested_archives_and_pdf(self):
+        for path in (
+            "Series/Volumes 01-10.zip",
+            "Series/Volumes 01-10.rar",
+            "Series/Volumes 01-10.7z",
+            "Series/Volume 01.pdf",
+        ):
+            with self.subTest(path=path):
+                policy = manga_archive_policy([path])
+                self.assertFalse(policy["accepted"])
+                self.assertIn(Path(path).suffix.lower(), policy["unsupported_extensions"])
+
+        mixed = manga_archive_policy(["Series/Volume 01.cbz", "Series/Extras.rar"])
+        self.assertFalse(mixed["accepted"])
+
+    def test_manga_archive_policy_rejects_unverified_and_non_comic_file_lists(self):
+        self.assertFalse(manga_archive_policy([])["accepted"])
+        self.assertFalse(manga_archive_policy(["Series/Volume 01.epub"])["accepted"])
+
     def test_tokyo_parser_preserves_category_id(self):
         parser = _TokyoRowParser()
         parser.feed(
@@ -126,6 +156,37 @@ class CoverageParsingTests(unittest.TestCase):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_manga_plan_requires_inspected_direct_cbr_or_cbz_files(self):
+        direct_cbz = Release(
+            title="Example Volume 01", info_hash="a" * 40, source="nyaa",
+            seeders=10, language="english_verified", coverage_units=["vol:1"],
+            coverage_basis="file_list",
+            raw={"manga_archive_policy": {
+                "accepted": True, "reason": "direct .cbz comic archive",
+            }},
+        )
+        wrapped_zip = Release(
+            title="Example Volume 02 Complete.zip", info_hash="b" * 40, source="nyaa",
+            seeders=10, language="english_verified", coverage_units=["vol:2"],
+            coverage_basis="title",
+            raw={"manga_archive_policy": {
+                "accepted": False, "reason": "unsupported comic/archive format(s): .zip",
+            }},
+        )
+        uninspected = Release(
+            title="Example Volume 03", info_hash="c" * 40, source="nyaa",
+            seeders=10, language="english_verified", coverage_units=["vol:3"],
+            coverage_basis="title",
+        )
+        selected, coverage = select_coverage_plan(
+            [direct_cbz, wrapped_zip, uninspected],
+            {"vol:1", "vol:2", "vol:3"},
+            require_manga_archives=True,
+        )
+        self.assertEqual([r.info_hash for r in selected], [direct_cbz.info_hash])
+        self.assertIn(".zip", coverage["rejection_reasons"][wrapped_zip.info_hash])
+        self.assertIn("unverified", coverage["rejection_reasons"][uninspected.info_hash])
+
     def test_title_only_100_percent_is_not_strong_complete(self):
         release = Release(
             title="Example E01-E03 [English] 1080p WEB-DL",
@@ -313,6 +374,70 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             self.assertEqual(
                 original.raw["found_in_sources"], ["nyaa", "prowlarr:Nyaa.si"]
             )
+
+    def test_manga_scan_plans_only_inspected_cbz_or_cbr_releases(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media_list = root / "manga.txt"
+            media_list.write_text("Example Manga\n", encoding="utf-8")
+            engine = DiscoveryEngine(root)
+            direct_cbz = Release(
+                title="[Group] Example Manga Volume 01.cbz",
+                info_hash="a" * 40, source="nyaa",
+                magnet="magnet:?xt=urn:btih:" + "a" * 40,
+                torrent_url="https://example.invalid/volume-01.torrent",
+                seeders=10, language="english_verified",
+            )
+            wrapped_zip = Release(
+                title="[Group] Example Manga Volumes 01-10.zip",
+                info_hash="b" * 40, source="nyaa",
+                magnet="magnet:?xt=urn:btih:" + "b" * 40,
+                torrent_url="https://example.invalid/volumes.zip.torrent",
+                seeders=20, language="english_verified",
+            )
+
+            def fake_search(source, query, media, report):
+                report[source.name] = {
+                    "status": "ok", "results": 2 if source is engine.nyaa else 0,
+                    "queries": 1, "cache_hits": 0,
+                }
+                return [direct_cbz, wrapped_zip] if source is engine.nyaa else []
+
+            def fake_inspect(rel, media, aliases):
+                paths = (
+                    ["Example Manga Vol 01.cbz"]
+                    if rel.info_hash == direct_cbz.info_hash
+                    else ["Example Manga Volumes 01-10.zip"]
+                )
+                rel.raw["manga_archive_policy"] = manga_archive_policy(paths)
+                rel.notes.append(
+                    f"comic archive check: {rel.raw['manga_archive_policy']['reason']}"
+                )
+                rel.coverage_basis = "file_list+title"
+                return True
+
+            with patch.object(engine, "_resolve_metadata", return_value={
+                "matched": False, "similarity": 0.0,
+            }), patch.object(engine, "_search_one", side_effect=fake_search), \
+                 patch.object(engine, "_inspect_release_files", side_effect=fake_inspect):
+                out = engine.scan(
+                    media_list, "manga", include_sukebei=False,
+                    use_prowlarr=False, max_queries_per_entry=1,
+                    min_seeders=2, max_inspect=5,
+                    output_dir=root / "isolated-runs" / "manga-smoke",
+                )
+
+            with (out / "selected_plan.csv").open(encoding="utf-8", newline="") as f:
+                plan = list(csv.DictReader(f))
+            self.assertEqual([row["info_hash"] for row in plan], [direct_cbz.info_hash])
+
+            with (out / "candidates.csv").open(encoding="utf-8", newline="") as f:
+                candidates = list(csv.DictReader(f))
+            zip_row = next(row for row in candidates if row["info_hash"] == wrapped_zip.info_hash)
+            self.assertIn(".zip", zip_row["rejection_reason"])
+
+            state = __import__("json").loads((out / "scan_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["scan_options"]["manga_archive_filter_version"], 1)
 
     def test_completed_titles_resume_without_requerying_sources(self):
         with tempfile.TemporaryDirectory() as td:

@@ -35,7 +35,12 @@ from .core import (
     format_size_bytes,
 )
 from .manga import parse_nyaa_rss_xml
-from .bencode import parse_bencode_torrent_files, load_cached_torrent_files, save_cached_torrent_files, summarize_file_list
+from .bencode import (
+    load_cached_torrent_files,
+    parse_bencode_torrent_files,
+    save_cached_torrent_files,
+    summarize_file_list,
+)
 
 
 DEFAULT_TIMEOUT = 20
@@ -1034,6 +1039,10 @@ class DiscoveryEngine:
         summary = summarize_file_list(files, aliases=aliases, source=rel.source)
         if summary:
             rel.raw["file_summary"] = summary
+            if media == "manga":
+                archive_policy = summary["manga_archive_policy"]
+                rel.raw["manga_archive_policy"] = archive_policy
+                rel.notes.append(f"comic archive check: {archive_policy['reason']}")
         rel.raw["file_count"] = len(files)
         rel.notes.append(f"inspected torrent file tree ({len(files)} files)")
         return True
@@ -1163,6 +1172,8 @@ class DiscoveryEngine:
             "min_seeders": int(min_seeders), "max_inspect": int(max_inspect),
             "include_unknown_language": bool(include_unknown_language), "timeout": int(self.timeout),
         }
+        if media == "manga":
+            scan_options["manga_archive_filter_version"] = 1
         state: dict[str, Any] | None = None
         if resume and state_path.is_file():
             try:
@@ -1358,8 +1369,13 @@ class DiscoveryEngine:
             expected = self._expected_units(metadata, media, releases, neko_expected)
             for rel in releases:
                 rel.raw.setdefault("score", score_release(rel, min_seeders=min_seeders))
-            selected, coverage = select_coverage_plan(releases, expected, min_seeders=min_seeders,
-                                                      include_unknown_language=include_unknown_language)
+            selected, coverage = select_coverage_plan(
+                releases,
+                expected,
+                min_seeders=min_seeders,
+                include_unknown_language=include_unknown_language,
+                require_manga_archives=media == "manga",
+            )
             state["entries"].append({
                 "display_name": display, "aliases": aliases, "metadata": metadata,
                 "expected_units": sorted(expected), "source_status": source_status,
@@ -1611,6 +1627,11 @@ class DiscoveryEngine:
                     lines.append(f"  - {rel.title[:120]} — {rel.page_url or 'SeaDex record'}")
             lines.append("")
         lines += ["## Summary", "", f"- Entries: **{len(state['entries'])}**", f"- Unique candidates: **{totals['candidates']}**", f"- Selected releases for review: **{totals['selected']}**", f"- Known coverage units across entries: **{totals['covered']}/{totals['known']}**", f"- Scan elapsed: **{state.get('elapsed_seconds', 0)} seconds**", "", "## Important interpretation", "", "- `100%` means every unit in the selected metadata denominator is represented. It does not prove every special, OVA, recap, bonus, movie, or regional edition is included.", "- Evidence is separated: `structured_metadata` = tracker catalogue episode IDs; `file_list` = contents of the .torrent metadata; `title` = release-name claim only. A title-claimed 100% is not called verified complete.", "- Even strong coverage is a catalogue/file-list check, not a cryptographic verification of downloaded media contents.", "- Manga uses either chapter or volume denominators, never a mixed chapter+volume percentage.", "- Nyaa/Sukebei RSS search windows are bounded; not finding a result is not proof that no torrent exists.", "- AnimeTosho is supplementary: it skips most torrents above 16 GiB and some large remuxes, so it is not the definitive highest-quality catalogue.", "- SeaDex is a curated anime quality reference, not a torrent host or swarm-health source. A SeaDex-only hash is not put in the acquisition manifest until a tracker provides a downloadable, seeded match.", "- Seed counts are time-sensitive snapshots. Recheck the tracker and TorBox before relying on them.", "- Candidate rows default to `approved=review`. Nothing is submitted automatically.", ""]
+        if media == "manga":
+            lines.insert(
+                len(lines) - 1,
+                "- Manga packaging rule: only inspected, direct `.cbr`/`.cbz` files are accepted; `.pdf`, `.zip`, `.rar`, `.7z`, and unverified formats are excluded. Files are not extracted.",
+            )
         atomic_write_text(out_dir / "REPORT.md", "\n".join(lines))
 
 
@@ -1665,11 +1686,28 @@ def score_release(rel: Release, *, min_seeders: int = 2) -> float:
     return score
 
 
-def select_coverage_plan(releases: list[Release], expected: set[str], *, min_seeders: int = 2,
-                         include_unknown_language: bool = False) -> tuple[list[Release], dict[str, Any]]:
+def select_coverage_plan(
+    releases: list[Release],
+    expected: set[str],
+    *,
+    min_seeders: int = 2,
+    include_unknown_language: bool = False,
+    require_manga_archives: bool = False,
+) -> tuple[list[Release], dict[str, Any]]:
     usable: list[Release] = []
     rejection_reasons: dict[str, str] = {}
     for rel in releases:
+        if require_manga_archives:
+            archive_policy = rel.raw.get("manga_archive_policy") or {}
+            if archive_policy.get("accepted") is not True:
+                rejection_reasons[rel.info_hash] = (
+                    "excluded: "
+                    + str(
+                        archive_policy.get("reason")
+                        or "comic archive format unverified; an inspected file list with direct .cbz/.cbr files is required"
+                    )
+                )
+                continue
         if rel.language == "non_english":
             rejection_reasons[rel.info_hash] = "excluded: known non-English candidate"
             continue
