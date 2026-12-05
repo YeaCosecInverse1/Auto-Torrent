@@ -5,9 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
-from modules.core import resolve_secret
+from modules.core import atomic_write_text, resolve_secret
 from modules.dashboard import run_dashboard
 from modules.migrate import import_legacy_manga_output
 from modules.paths import AutoTorrentPaths
@@ -311,6 +312,19 @@ def main(argv: list[str] | None = None) -> int:
                 include_unknown_language=args.include_unknown_language,
                 resume=(args.resume and not args.refresh),
             )
+        except KeyboardInterrupt:
+            progress_path = paths.db_dir / "discovery" / args.media / "scan_progress.json"
+            if progress_path.is_file():
+                try:
+                    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+                    progress["status"] = "interrupted"
+                    progress["detail"] = "Stopped by user; resumable checkpoint preserved"
+                    progress["updated_epoch"] = int(time.time())
+                    atomic_write_text(progress_path, json.dumps(progress, ensure_ascii=False, indent=2) + "\n")
+                except Exception:
+                    pass
+            print("\n[STOPPED] Discovery interrupted; the saved checkpoint is resumable.", file=sys.stderr)
+            return 130
         except Exception as exc:
             print(f"[FATAL] Discovery did not complete: {type(exc).__name__}: {exc}", file=sys.stderr)
             return 2

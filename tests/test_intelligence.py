@@ -10,6 +10,7 @@ from modules.intelligence import (
     DiscoveryEngine,
     Release,
     ResponseCache,
+    _TokyoRowParser,
     _media_filter_reason,
     coverage_from_text,
     score_release,
@@ -18,6 +19,15 @@ from modules.intelligence import (
 
 
 class CoverageParsingTests(unittest.TestCase):
+    def test_tokyo_parser_preserves_category_id(self):
+        parser = _TokyoRowParser()
+        parser.feed(
+            '<table><tr class="category_3"><td><a type="application/x-bittorrent" '
+            'href="x.torrent">Example Volume 01</a></td></tr></table>'
+        )
+        self.assertEqual(len(parser.rows), 1)
+        self.assertEqual(parser.rows[0]["category_id"], "3")
+
     def test_anime_episode_ranges_and_seasons(self):
         units, kind, basis = coverage_from_text(["[Group] Example S01E01-E03 [1080p]"], "anime")
         self.assertEqual(units, ["ep:1", "ep:2", "ep:3"])

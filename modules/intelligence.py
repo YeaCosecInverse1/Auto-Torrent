@@ -592,7 +592,12 @@ class _TokyoRowParser(HTMLParser):
         a = {k: (v or "") for k, v in attrs}
         if tag == "tr":
             classes = a.get("class", "")
-            self.row = {"class": classes, "cells": []}
+            category_match = re.search(r"(?:^|\s)category_(\d+)(?:\s|$)", classes)
+            self.row = {
+                "class": classes,
+                "category_id": category_match.group(1) if category_match else "",
+                "cells": [],
+            }
             self.depth_tr = 1
         elif self.row is not None and tag == "td":
             self.cell = {"class": a.get("class", ""), "text": "", "links": []}
@@ -618,7 +623,7 @@ class _TokyoRowParser(HTMLParser):
             self.cell = None
             self.depth_td = 0
         elif tag == "tr" and self.row is not None:
-            if "category_0" in self.row.get("class", ""):
+            if self.row.get("category_id") or "category_" in self.row.get("class", ""):
                 self.rows.append(self.row)
             self.row = None
             self.depth_tr = 0
@@ -630,9 +635,9 @@ class TokyoToshokanSource(CachedSource):
     categories = {"anime": "1", "manga": "3"}
 
     def search(self, query: str, media: str) -> tuple[list[Release], str, bool]:
-        params = urllib.parse.urlencode({"terms": query, "cat": self.categories.get(media, "0")})
         errors: list[str] = []
         for base in self.bases:
+            params = urllib.parse.urlencode({"terms": query, "type": self.categories.get(media, "0")})
             url = f"{base}/search.php?{params}"
             key = ResponseCache.key(self.name, url)
             try:
@@ -661,7 +666,7 @@ class TokyoToshokanSource(CachedSource):
                                        seeders=_safe_int(seed_match.group(1)) if seed_match else None,
                                        leechers=_safe_int(leech_match.group(1)) if leech_match else None,
                                        language=lang, language_note=lang_note, quality_tags=quality_tags(title),
-                                       raw={"category": str(self.categories.get(media, "0"))}))
+                                       raw={"category": str(row.get("category_id") or self.categories.get(media, "0"))}))
                 return out, "ok", hit
             except Exception as exc:
                 errors.append(f"{base}: {type(exc).__name__}: {exc}")
