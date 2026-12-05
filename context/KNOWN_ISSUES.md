@@ -63,11 +63,18 @@ A 377-title scan exceeded the 120-second harness timeout and was later stopped
 at 23 completed titles. The checkpoint is resumable. A long scan should run in
 the background with a log and should not be duplicated.
 
-The production manga list currently has 782 entries. Only its first 25 were
-scanned in an isolated run; the remaining entries are pending operator
-confirmation because an earlier instruction capped the long scan at 20–25.
-That prefix scan also saw three AniList GraphQL HTTP 404 responses; other
-sources continued.
+The production manga list has 782 non-comment rows / 780 unique parsed titles;
+the full list has not been scanned. A deterministic 50-title subset is
+committed at `lists/manga/test-list.md` and should be reused for upcoming manga
+tests. Its version-2 isolated scan completed; all four plan rows remain review
+only. Six AniList source-health rows had HTTP 404 errors, while other sources
+continued.
+
+The first 50-title run exposed unrelated results for the one-word title
+`Stalker`. Commit `9e7003b` tightened handling when a compound alias
+disambiguates a one-word title. The rerun rejected 31 `Stalker` candidates and
+produced none for that entry. Continue checking for false negatives on other
+ambiguous titles.
 
 ## 7. Live safety boundary
 

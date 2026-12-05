@@ -13,7 +13,7 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest validated code commit: `42153c0`
+- Latest validated code commit: `9e7003b`
 - Working tree was clean after the latest push.
 
 ## Read before acting
@@ -43,10 +43,11 @@ copy, or commit credentials. API keys remain under ignored `auth/`.
 
 ### Testing
 
-Use a temporary small list under `/tmp/opencode/`, normally sampled from
-`lists/manga/manga-clean.txt` or `lists/anime/anime-clean.txt`. Never let a
-small smoke scan overwrite production discovery outputs without first backing
-them up or using an isolated output directory.
+For manga tests, reuse committed `lists/manga/test-list.md` (50 random unique
+titles, seed `20261205`) unless the operator requests another sample. Use
+`--output-dir /tmp/opencode/<unique-run-name>` so smoke scans do not replace
+shared reports or sync the manga catalogue. Anime tests still require an
+explicit anime list and should use the same isolated-output rule.
 
 ## Live test authorization
 
@@ -79,11 +80,12 @@ after this change: 5/5 titles completed, 248 unrelated candidates were rejected,
 375 remained, and all 5 selected rows remain review-only. The AnimeTosho DNS
 error persists. No TorBox action was performed.
 
-Discovery also supports `--output-dir` for isolated reports/checkpoints. A
-bounded prefix scan of the 782-entry production manga list completed the first
-25 entries in an isolated directory; only one row was selected, and it remains
-review-only. The earlier 20–25-title cap still applies unless the operator
-explicitly authorizes scanning the remaining entries.
+Discovery also supports `--output-dir` for isolated reports/checkpoints. The
+production manga file has 782 non-comment rows and parses to 780 unique titles.
+A 50-title sample scan completed in an isolated directory with four review-only
+plan rows. A title ambiguity found during the first run was fixed and the same
+sample was rerun using title-filter version 2. The full production list has not
+been scanned.
 
 ## Handoff update protocol
 

@@ -202,10 +202,12 @@ For a direct anime scan:
 For a bounded/test scan that must not replace the shared production reports:
 
 ```bash
-./start.sh discover manga /path/to/test-list.txt \
+./start.sh discover manga lists/manga/test-list.md \
   --output-dir /tmp/opencode/discovery-manga-smoke
 ```
 
+`lists/manga/test-list.md` is the reusable 50-title random sample for upcoming
+manga tests. Reuse it unless a different test set is explicitly requested.
 An isolated output directory stores its own checkpoint and reports and does not
 sync the shared manga catalogue. Without `--output-dir`, Discovery preserves the
 standard `database/discovery/<media>/` output used by the dashboard and existing

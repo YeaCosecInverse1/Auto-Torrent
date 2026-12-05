@@ -34,13 +34,18 @@ pgrep -af 'auto_torrent.py discover'
 4. Do not submit anime output through the manga submitter.
 5. Keep manga Tag Sync disabled until a non-empty reviewed manga plan exists.
 6. Do not perform any live TorBox mutation without fresh explicit approval.
-7. Review the isolated 25-title manga prefix output at
-   `/tmp/opencode/discovery-manga-production-prefix25-2190370f`.
-   The production list has 782 entries; only 25 were scanned. The operator
-   previously capped a long Discovery run at 20–25 titles, so get explicit
-   confirmation before scanning the remaining 757.
-8. For future smoke tests, use `--output-dir` so shared reports and catalogue
-   state are not overwritten.
+7. Reuse `lists/manga/test-list.md` (50 unique random titles, seed `20261205`)
+   for upcoming manga testing. Its latest isolated scan completed at
+   `/tmp/opencode/discovery-manga-test-list-20261205`; all four plan rows are
+   `approved=review`.
+8. The first run is preserved at
+   `/tmp/opencode/discovery-manga-test-list-before-alias-fix-20261205-095712-ae1895`.
+   It exposed a single-word alias false positive corrected in commit `9e7003b`;
+   the rerun had zero `Stalker` candidates and rejected 31 ambiguous results.
+9. The production list has 782 non-comment rows / 780 unique parsed titles.
+   Do not assume the 50-title test authorizes a full production-list scan.
+10. For future smoke tests, use `--output-dir` so shared reports and catalogue
+    state are not overwritten.
 
 ## If modifying code
 

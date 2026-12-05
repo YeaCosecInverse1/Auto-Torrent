@@ -107,8 +107,9 @@
   manga runs do not sync the shared catalogue.
 - Added CLI and workflow tests for custom output paths and catalogue isolation.
 - Full automated suite: 68 tests passed.
-- `lists/manga/list.md` contains 782 unique entries. To respect the previous
-  20–25-title run limit, generated a temporary list from the first 25 entries
+- `lists/manga/list.md` has 782 non-comment rows and parses to 780 unique
+  entries. To respect the previous 20–25-title run limit, generated a temporary
+  list from the first 25 entries
   and ran:
   `./start.sh discover manga /tmp/opencode/manga-production-prefix25-2190370f.txt --refresh --output-dir /tmp/opencode/discovery-manga-production-prefix25-2190370f`
 - Result: 25/25 completed in 275.7 seconds; 311 candidates across 20 titles;
@@ -118,3 +119,30 @@
 - No TorBox action or shared catalogue update occurred.
 - Remaining production-list entries were not scanned pending confirmation to
   exceed the earlier run limit.
+
+## 2026-12-05 — Reusable 50-title manga test list and validation
+
+- Sampled 50 unique title/alias groups from the production list using Python
+  seed `20261205`; committed as `lists/manga/test-list.md`.
+- Commit: `2b880ac`
+  `test(discovery): add reproducible 50-title manga sample`
+- First isolated scan completed 50/50 in 936.7 seconds with 1,053 candidates
+  and four review-only plan rows. It exposed false relevance matches for the
+  ambiguous one-word title `Stalker` via an AniList synonym.
+- Tightened matching so a single-word alias cannot alone admit a candidate
+  when a more specific compound input alias exists. Bumped title-filter
+  checkpoint version; regression tests cover the ambiguity.
+- Commit: `9e7003b`
+  `fix(discovery): disambiguate broad single-word aliases`
+- Full automated suite: 68 tests passed.
+- Preserved the first run at:
+  `/tmp/opencode/discovery-manga-test-list-before-alias-fix-20261205-095712-ae1895`.
+- Reran the same 50-title list with `--refresh` and isolated output. Result:
+  50/50 in 863.0 seconds, 925 candidates, four selected rows, all
+  `approved=review`. `Stalker` had zero candidates; 31 ambiguous candidates
+  were rejected before inspection.
+- Six AniList source-health rows reported HTTP 404 errors; other discovery
+  sources continued. Nothing was submitted to TorBox or written to the shared
+  manga catalogue.
+- Final isolated reports:
+  `/tmp/opencode/discovery-manga-test-list-20261205`
