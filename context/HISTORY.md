@@ -99,3 +99,22 @@
 - AnimeTosho continued to fail DNS lookup; other sources completed.
 - The command confirmed nothing was submitted to TorBox. No TorBox state was
   changed.
+
+## 2026-12-05 — Isolated output and production-list prefix test
+
+- Added `discover --output-dir` for isolated reports and resumable checkpoints.
+  The standard `database/discovery/<media>/` path remains the default; isolated
+  manga runs do not sync the shared catalogue.
+- Added CLI and workflow tests for custom output paths and catalogue isolation.
+- Full automated suite: 68 tests passed.
+- `lists/manga/list.md` contains 782 unique entries. To respect the previous
+  20–25-title run limit, generated a temporary list from the first 25 entries
+  and ran:
+  `./start.sh discover manga /tmp/opencode/manga-production-prefix25-2190370f.txt --refresh --output-dir /tmp/opencode/discovery-manga-production-prefix25-2190370f`
+- Result: 25/25 completed in 275.7 seconds; 311 candidates across 20 titles;
+  one review-only selected row (`7 Seeds`); five titles had no candidates.
+  Three AniList metadata requests returned HTTP 404; other source searches
+  continued.
+- No TorBox action or shared catalogue update occurred.
+- Remaining production-list entries were not scanned pending confirmation to
+  exceed the earlier run limit.

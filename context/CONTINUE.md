@@ -34,6 +34,13 @@ pgrep -af 'auto_torrent.py discover'
 4. Do not submit anime output through the manga submitter.
 5. Keep manga Tag Sync disabled until a non-empty reviewed manga plan exists.
 6. Do not perform any live TorBox mutation without fresh explicit approval.
+7. Review the isolated 25-title manga prefix output at
+   `/tmp/opencode/discovery-manga-production-prefix25-2190370f`.
+   The production list has 782 entries; only 25 were scanned. The operator
+   previously capped a long Discovery run at 20–25 titles, so get explicit
+   confirmation before scanning the remaining 757.
+8. For future smoke tests, use `--output-dir` so shared reports and catalogue
+   state are not overwritten.
 
 ## If modifying code
 

@@ -32,6 +32,15 @@ tests verify:
 The full suite passed (66 tests). This was a mocked/unit validation only: no
 live mutation or TorBox action was run.
 
+### Isolated output option
+
+Commit `42153c0` adds `--output-dir`. The default shared output remains
+unchanged. Isolated manga scans write their own checkpoints/reports and skip
+the shared manga catalogue sync. Tests verify CLI parsing, output placement,
+and catalogue isolation.
+
+The full test suite now passes **68 tests**.
+
 ### Bounded live title-relevance validation
 
 Before the test, the previous anime discovery directory was copied to:
@@ -54,6 +63,29 @@ Observed:
 - All 5 manifest rows are still `approved=review`.
 - AnimeTosho still fails DNS resolution; Discovery continued using other sources.
 - The command confirmed nothing was submitted to TorBox.
+
+### Bounded production-manga-list prefix test
+
+The production list contains 782 unique entries. To honor the prior 20–25
+title limit, only the first 25 were scanned, using an isolated output path:
+
+```text
+Input:  /tmp/opencode/manga-production-prefix25-2190370f.txt
+Output: /tmp/opencode/discovery-manga-production-prefix25-2190370f
+Command: ./start.sh discover manga /tmp/opencode/manga-production-prefix25-2190370f.txt --refresh --output-dir /tmp/opencode/discovery-manga-production-prefix25-2190370f
+```
+
+Observed:
+
+- 25/25 completed in 275.7 seconds.
+- 311 candidates across 20 input entries; five entries had no candidates.
+- One selected row: `7 Seeds English Complete 37 Volumes`, language
+  `english_likely`, 11 seeders, healthy-swarm, file-list evidence covering 35/35
+  volumes. Its manifest status is `approved=review`.
+- Three AniList metadata lookups returned HTTP 404; source discovery continued.
+- The isolated run did not modify canonical manga reports or sync the shared
+  catalogue. Nothing was submitted to TorBox.
+- The remaining 757 titles were not scanned.
 
 ## Live health checks
 

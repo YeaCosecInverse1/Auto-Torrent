@@ -13,7 +13,7 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest validated code commit: `7c458ef`
+- Latest validated code commit: `42153c0`
 - Working tree was clean after the latest push.
 
 ## Read before acting
@@ -78,6 +78,12 @@ before file inspection and planning. The bounded anime smoke test was rerun
 after this change: 5/5 titles completed, 248 unrelated candidates were rejected,
 375 remained, and all 5 selected rows remain review-only. The AnimeTosho DNS
 error persists. No TorBox action was performed.
+
+Discovery also supports `--output-dir` for isolated reports/checkpoints. A
+bounded prefix scan of the 782-entry production manga list completed the first
+25 entries in an isolated directory; only one row was selected, and it remains
+review-only. The earlier 20–25-title cap still applies unless the operator
+explicitly authorizes scanning the remaining entries.
 
 ## Handoff update protocol
 

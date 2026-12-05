@@ -39,8 +39,11 @@ A small smoke scan can replace the current `REPORT.md`, `selected_plan.csv`,
 and other final files for that media. It preserves old scan state backups, but
 not necessarily every prior report file.
 
-Future agents should add an isolated output option or back up the entire output
-directory before smoke tests. Never assume a smoke plan is the production plan.
+Use `discover --output-dir` for isolated scans; it stores checkpoints/reports
+separately and skips shared catalogue sync. The default remains the
+dashboard-compatible shared directory, so back it up before any scan intended
+to replace the current production outputs. Never assume a smoke plan is the
+production plan.
 
 ## 4. Empty manga plan
 
@@ -59,6 +62,12 @@ discovery outputs. Always inspect the live filesystem.
 A 377-title scan exceeded the 120-second harness timeout and was later stopped
 at 23 completed titles. The checkpoint is resumable. A long scan should run in
 the background with a log and should not be duplicated.
+
+The production manga list currently has 782 entries. Only its first 25 were
+scanned in an isolated run; the remaining entries are pending operator
+confirmation because an earlier instruction capped the long scan at 20–25.
+That prefix scan also saw three AniList GraphQL HTTP 404 responses; other
+sources continued.
 
 ## 7. Live safety boundary
 

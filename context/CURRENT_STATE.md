@@ -5,11 +5,13 @@ Last updated: 2026-12-05
 ## Source state
 
 - Branch: `main`
-- Latest validated code commit: `7c458ef`
+- Latest validated code commit: `42153c0`
 - Remote is pushed and working tree was clean at the last check.
-- Latest full automated test result: 66 passed.
+- Latest full automated test result: 68 passed.
 - The title-relevance filter is committed and pushed; bounded live validation
   completed after the change.
+- `discover --output-dir` now supports isolated reports/checkpoints without
+  syncing the shared manga catalogue.
 
 ## Runtime state
 
@@ -25,6 +27,15 @@ latest Git commit.
 - Empty-plan Tag Sync refused all changes.
 - The previous 377-title manga scan was interrupted around 23/377 and its state
   backups remain in `database/discovery/manga/`.
+- `lists/manga/list.md` has 782 unique entries. An isolated test scanned only
+  its first 25 entries; do not scan the remainder without explicit confirmation
+  because the operator previously capped a long Discovery run at 20–25 titles.
+- Isolated test output:
+  `/tmp/opencode/discovery-manga-production-prefix25-2190370f`
+- That test completed 25/25 in 275.7 seconds, generated 311 candidates across
+  20 entries, and selected one review-only row (`7 Seeds`, English-likely,
+  healthy swarm, file-list evidence for 35/35 volumes). No shared catalogue or
+  canonical manga output was changed.
 
 ### Anime
 
@@ -47,7 +58,7 @@ latest Git commit.
 
 ## Current recommended stopping point
 
-Do not perform live mutation. The title/alias gate has passed a bounded
-read-only anime scan. The new anime outputs are current and completed; do not
-start another scan unless the entire affected output directory is backed up
-first. Keep all five plan rows in review status until manually reviewed.
+Do not perform live mutation. The title/alias gate passed bounded anime and
+manga-prefix scans. Review the isolated manga output and decide whether to
+authorize scanning the remaining 757 production titles. Keep all discovered
+rows in review status until manually reviewed.
