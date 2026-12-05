@@ -361,8 +361,21 @@ Observed:
   version-2 checkpoint from being silently reused.
 - Full suite after code changes: 97 tests passed. `py_compile` and
   `git diff --check` passed.
-- The 780-title scan has not been rerun with version 3. The old scan output is
-  retained for audit; do not use its selected plan as current.
+- The old scan output is retained for audit; do not use its selected plan as
+  current. A corrected version-3 revalidation is now in progress below.
+- At the operator's original direction to complete the full production audit,
+  started a corrected v3 full-list revalidation in fresh isolated output:
+
+  ```text
+  python3 auto_torrent.py discover manga lists/manga/list.md --refresh \
+    --output-dir /tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205
+  ```
+
+  The new scan is in progress. Log:
+  `/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205.log`.
+  `--refresh` clears cached HTTP responses only; it preserves verified torrent
+  file trees. Do not duplicate the scan. It will not sync shared catalogue
+  state or contact TorBox. Review results and archive evidence when complete.
 
 ### Zero-context handoff bootstrap
 

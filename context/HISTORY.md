@@ -291,3 +291,8 @@
   remains audit-only and must not be promoted.
 - No shared catalogue sync, TorBox submission, tag mutation, queue control, or
   deletion occurred.
+- Because the full audit was requested before these safety fixes, started one
+  corrected full-list revalidation under title-filter v3 in a new isolated
+  output: `/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205`.
+  It is running; do not duplicate it. It will not sync the shared catalogue or
+  contact TorBox.

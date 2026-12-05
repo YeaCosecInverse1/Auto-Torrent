@@ -88,7 +88,7 @@ latest Git commit.
 - The scan was generated with title-filter version 2, before commits `e234f67`
   and `3deec44`. Its `Real` selection is a false positive; the single-word
   matcher is now stricter and scan option version 3 invalidates old checkpoints.
-  Do not promote the old plan. A full scan has not yet been rerun with v3.
+  Do not promote the old plan. A v3 revalidation is now running below.
 - All seven old selected rows were `english_likely` and `approved=review`.
   Their `.cbz`/`.cbr` evidence was validated against
   `cache/intelligence-torrent-files`; Tag Sync eligibility was zero.
@@ -99,6 +99,12 @@ latest Git commit.
 - The `KeyError` path and partial-error accounting were fixed and covered by
   tests in `e234f67`; the title filter was tightened and versioned in
   `3deec44`. The underlying Prowlarr HTTP 400s remain unexplained.
+- A corrected full-list revalidation is now running once under title-filter
+  version 3 with isolated output:
+  `/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205`
+  (log at the same path with `.log` appended). Last observed Python PID:
+  `136129`; background shell handle: `sh_2464bfa5f001B5eiGjO5hDFhkH`. Do not
+  launch a duplicate. Follow `AI_HANDOFF.md` to inspect progress/results.
 
 ### Anime
 
@@ -129,6 +135,6 @@ The completed full scan contains a title-relevance false positive and was
 generated before the current title-filter fix; Prowlarr also had 68 HTTP-400
 error rows. The shared plan remains empty and Tag Sync eligibility is zero.
 The re-attested legacy manifest has a verified backup and all compliant hashes
-are already complete. A new full scan under title-filter version 3 requires a
-fresh isolated output; do not start one unless requested. Review `AI_HANDOFF.md`
-and `KNOWN_ISSUES.md` before further work.
+are already complete. A fresh full scan under title-filter version 3 is in
+progress; do not duplicate it. Review `AI_HANDOFF.md` and `KNOWN_ISSUES.md`
+before further work.

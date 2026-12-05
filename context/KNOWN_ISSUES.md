@@ -26,10 +26,12 @@ The full 780-title scan later exposed a false positive: an unrelated adult
 release containing the word “real” was selected for the one-word work *Real*.
 Commit `e234f67` now requires single-word matches near the release-title prefix;
 `3deec44` bumps the title-filter version to 3 so previous checkpoints cannot be
-silently reused. Regression tests pass, but the full scan has not been rerun
-under version 3. Treat its existing plan as review-only audit output, not as a
-current production plan. Matching still needs false-negative review on
-unambiguous one-word manga titles.
+silently reused. Regression tests pass. A corrected full-list revalidation is
+now running in isolated output at
+`/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205`.
+Until it completes, treat the version-2 plan as audit-only, not a current
+production plan. Matching still needs false-negative review on unambiguous
+one-word manga titles.
 
 ## 3. Small smoke scans overwrite media discovery outputs
 
@@ -80,6 +82,10 @@ tests. The latest 50-title scan after the archive rule selected two review-only
 `One Piece` rows with cache-verified direct `.cbz` trees. Its original six
 AniList HTTP 404 rows are historical; the post-fix rerun recorded six normal
 `no_match` outcomes and zero AniList errors (see issue 9).
+
+A second full-list scan using the version-3 title filter is currently running
+in a new isolated output; do not duplicate it. Review the log and results using
+the exact paths in `AI_HANDOFF.md`.
 
 The first 50-title run exposed unrelated results for the one-word title
 `Stalker`. Commit `9e7003b` tightened handling when a compound alias
@@ -155,6 +161,7 @@ The seven selected rows in that scan were all `approved=review` and
 `english_likely`; all had direct `.cbz`/`.cbr` evidence verified against
 `cache/intelligence-torrent-files`, but Tag Sync eligibility was zero. One row
 for *Real* was an unrelated adult release matched by the common word “real”.
-The title-prefix fix is covered by tests, but the old full-list output is not
-recomputed. No scan output was copied to the shared plan and no TorBox action
-occurred. Full test suite after the fixes: 97 passed.
+The title-prefix fix is covered by tests. The old full-list output is not
+recomputed; a fresh v3 full-list revalidation is now in progress. No scan
+output was copied to the shared plan and no TorBox action occurred. Full test
+suite after the fixes: 97 passed.

@@ -142,19 +142,48 @@ current production plan.
   matching the common word “real”. Commit `e234f67` tightened single-word
   matching to the release-title prefix and fixed Prowlarr error telemetry;
   `3deec44` bumped `title_filter_version` to 3 so old checkpoints are invalidated.
-  Tests cover both regressions; the full 780-title scan has not been rerun with
-  version 3.
+  Tests cover both regressions; a corrected full-list rescan is now in progress
+  as detailed below.
 - Isolated scan skipped shared catalogue sync and made no TorBox calls. The
   shared plan remains empty. Do not promote this output or perform live TorBox
   actions; get fresh, action-specific operator confirmation before mutation.
 - To inspect the completed report, read `REPORT.md`, `source_health.csv`,
   `selected_plan.csv`, and `manifest.csv` under the output directory. The old
-  output and log are preserved; do not overwrite them. If an operator requests
-  a fresh full scan using version 3, use a new unique output directory and
-  confirm no scan is already running first.
+  output and log are preserved; do not overwrite them. The version-3
+  revalidation is currently running below. For any future full scan, use a new
+  unique output directory and confirm no scan is already running first.
 
 The legacy manifest attestation is local ignored runtime state. Preserve it and
 `database/manga/manifest.csv.pre-archive-attestation.bak`.
+
+### Corrected full-list revalidation — currently running
+
+The operator's request for the full production audit is being completed against
+the fixed title filter (version 3). This is a revalidation, not a duplicate:
+
+- Output: `/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205`
+- Log: `/tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205.log`
+- Command:
+  `python3 auto_torrent.py discover manga lists/manga/list.md --refresh --output-dir /tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205`
+- Last observed Python PID: `136129`
+- Background shell handle: `sh_2464bfa5f001B5eiGjO5hDFhkH`
+- `--refresh` clears cached HTTP responses only; verified torrent file-tree
+  cache remains intact.
+
+**Do not start another Discovery process.** If continuing in another session,
+check the exact process first:
+
+```bash
+pgrep -af '^python3 auto_torrent.py discover manga lists/manga/list.md --refresh --output-dir /tmp/opencode/discovery-manga-production-full-titlefilter-v3-20261205'
+```
+
+If active, inspect the existing log with `tail -n 60 -f` on the log path above;
+Ctrl+C stops only `tail`. If complete, inspect the existing output—do not
+overwrite it. Validate 780/780 completion, confirm the *Real* adult false
+positive is no longer selected, review all selected rows and source-health
+failures, and verify direct comic archives against
+`cache/intelligence-torrent-files`. Keep results isolated. Update all context
+records and commit/push the results. No TorBox operation is authorized.
 
 ## Handoff update protocol
 
