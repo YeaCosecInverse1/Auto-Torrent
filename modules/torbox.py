@@ -13,12 +13,14 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .bencode import manga_archive_row_is_verified
 from .core import (
     USER_AGENT,
     LockConflictError,
     PidLock,
     RunLogger,
     atomic_write_text,
+    extract_hash_from_magnet,
     http_request_with_retry,
     interruptible_sleep,
     normalize_info_hash,
@@ -51,6 +53,7 @@ COMPLETED_PROGRESS_STATUSES = frozenset({
 def load_auto_tag_selection(
     db_dir: Path,
     *,
+    archive_cache_dir: Path | None = None,
     include_addons: bool = True,
     include_backups: bool = False,
     allow_legacy_fallback: bool = False,
@@ -73,6 +76,8 @@ def load_auto_tag_selection(
         selected: set[str] = set()
         for row in reader:
             if (row.get("language") or "unknown").strip().casefold() != "english_verified":
+                continue
+            if not manga_archive_row_is_verified(row, cache_dir=archive_cache_dir):
                 continue
             role = (row.get("role") or "primary").strip()
             if role in ("addon_range", "addon_single") and not include_addons:
@@ -699,6 +704,7 @@ def load_eligible_rows(
     manifest_path: Path,
     prog_path: Path,
     *,
+    archive_cache_dir: Path | None = None,
     include_addons: bool = True,
     include_backups: bool = False,
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
@@ -721,20 +727,32 @@ def load_eligible_rows(
         role_val = (r.get("role") or "primary").strip()
         if role_val not in allowed_roles:
             continue
+        if not manga_archive_row_is_verified(r, cache_dir=archive_cache_dir):
+            continue
         h = normalize_info_hash(r.get("info_hash", ""))
         if not h or h in already_done or h in seen_req:
             continue
+        magnet = (r.get("magnet") or "").strip() or f"magnet:?xt=urn:btih:{h}"
+        if extract_hash_from_magnet(magnet) != h:
+            continue
+        r["magnet"] = magnet
         seen_req.add(h)
         eligible.append(r)
     return eligible, prog
 
 
-def materialize_discovery_submit_plan(db_dir: Path) -> tuple[Path, Path, int]:
+def materialize_discovery_submit_plan(
+    db_dir: Path,
+    *,
+    archive_cache_dir: Path | None = None,
+) -> tuple[Path, Path, int]:
     """Create a versioned, English-verified submission manifest from selected_plan.csv.
 
     The selected plan is never modified. Each plan checksum gets its own manifest
     and progress file so rerunning a changed selection cannot reuse stale progress.
     """
+    if archive_cache_dir is None:
+        archive_cache_dir = db_dir.parent.parent / "cache" / "torrents"
     plan_path = db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
     if not plan_path.is_file():
         raise FileNotFoundError(f"Discovery selected_plan.csv not found: {plan_path}; run `discover manga` first")
@@ -743,7 +761,10 @@ def materialize_discovery_submit_plan(db_dir: Path) -> tuple[Path, Path, int]:
     with plan_path.open("r", newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         fields = set(reader.fieldnames or [])
-        if not {"media_title", "info_hash", "magnet", "language"}.issubset(fields):
+        if not {
+            "media_title", "info_hash", "magnet", "language",
+            "manga_archive_verified", "manga_archive_formats",
+        }.issubset(fields):
             raise ValueError(f"Malformed discovery selected plan; required columns are missing: {plan_path}")
         source_rows = list(reader)
 
@@ -751,6 +772,9 @@ def materialize_discovery_submit_plan(db_dir: Path) -> tuple[Path, Path, int]:
     seen: set[str] = set()
     rejected = 0
     for row in source_rows:
+        if not manga_archive_row_is_verified(row, cache_dir=archive_cache_dir):
+            rejected += 1
+            continue
         if (row.get("language") or "unknown").strip().casefold() != "english_verified":
             rejected += 1
             continue
@@ -760,7 +784,7 @@ def materialize_discovery_submit_plan(db_dir: Path) -> tuple[Path, Path, int]:
             continue
         seen.add(h)
         magnet = (row.get("magnet") or "").strip() or f"magnet:?xt=urn:btih:{h}"
-        if not magnet.lower().startswith("magnet:?"):
+        if not magnet.lower().startswith("magnet:?") or extract_hash_from_magnet(magnet) != h:
             rejected += 1
             continue
         manifest_rows.append({
@@ -773,6 +797,8 @@ def materialize_discovery_submit_plan(db_dir: Path) -> tuple[Path, Path, int]:
             "coverage_type": "",
             "coverage_summary": (row.get("coverage_units") or "").strip(),
             "coverage_note": (row.get("notes") or "").strip(),
+            "manga_archive_verified": "true",
+            "manga_archive_formats": (row.get("manga_archive_formats") or "").strip(),
             "title": (row.get("title") or "").strip(),
             "size": "",
             "size_bytes": "",
@@ -787,8 +813,8 @@ def materialize_discovery_submit_plan(db_dir: Path) -> tuple[Path, Path, int]:
         })
     if not manifest_rows:
         raise ValueError(
-            f"No English-verified, valid-hash releases in {plan_path}. "
-            "Nothing will be submitted. Check the discovery language and selected-plan output."
+            f"No English-verified releases with a matching inspected .cbr/.cbz file tree in {plan_path}. "
+            "Nothing will be submitted. Refresh discovery and inspect the selected-plan output."
         )
 
     out_dir = db_dir / "discovery_submit"
@@ -796,7 +822,8 @@ def materialize_discovery_submit_plan(db_dir: Path) -> tuple[Path, Path, int]:
     manifest_path = out_dir / f"manifest-{plan_hash}.csv"
     progress_path = out_dir / f"progress-{plan_hash}.json"
     fieldnames = ["manga", "bucket", "role", "approved", "verified", "review_reason",
-                  "coverage_type", "coverage_summary", "coverage_note", "title", "size",
+                  "coverage_type", "coverage_summary", "coverage_note",
+                  "manga_archive_verified", "manga_archive_formats", "title", "size",
                   "size_bytes", "seeders", "cached", "editions", "info_hash", "magnet",
                   "nyaa_url", "language", "source"]
     tmp = manifest_path.with_suffix(".csv.tmp")
@@ -845,12 +872,14 @@ def run_submit_waves(
 ) -> int:
     manifest_path = manifest_path_override or (db_dir / "manifest.csv")
     prog_path = progress_path_override or (db_dir / "progress.json")
+    archive_cache_dir = db_dir.parent.parent / "cache" / "torrents"
     if not manifest_path.is_file():
         print(f"Error: manifest.csv not found in {db_dir} (run `export` first)", file=sys.stderr)
         return 2
 
     eligible, _prog = load_eligible_rows(
-        manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
+        manifest_path, prog_path, archive_cache_dir=archive_cache_dir,
+        include_addons=include_addons, include_backups=include_backups,
     )
 
     # The current intelligence selection controls the keep-tag. The legacy
@@ -858,7 +887,8 @@ def run_submit_waves(
     # manga label when a current discovery plan exists.
     try:
         auto_tag_hashes, auto_tag_plan_path = load_auto_tag_selection(
-            db_dir, include_addons=include_addons, include_backups=include_backups,
+            db_dir, archive_cache_dir=archive_cache_dir,
+            include_addons=include_addons, include_backups=include_backups,
             allow_legacy_fallback=allow_legacy_tagging,
         )
         if auto_tag_hashes is None:
@@ -988,11 +1018,13 @@ def run_submit_waves(
             if runtime is not None:
                 with runtime.state_lock:
                     eligible, prog = load_eligible_rows(
-                        manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
+                        manifest_path, prog_path, archive_cache_dir=archive_cache_dir,
+                        include_addons=include_addons, include_backups=include_backups
                     )
             else:
                 eligible, prog = load_eligible_rows(
-                    manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
+                    manifest_path, prog_path, archive_cache_dir=archive_cache_dir,
+                    include_addons=include_addons, include_backups=include_backups
                 )
 
             if not eligible:
@@ -1281,11 +1313,13 @@ def run_submit_waves(
             if runtime is not None:
                 with runtime.state_lock:
                     remaining_rows, _ = load_eligible_rows(
-                        manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
+                        manifest_path, prog_path, archive_cache_dir=archive_cache_dir,
+                        include_addons=include_addons, include_backups=include_backups
                     )
             else:
                 remaining_rows, _ = load_eligible_rows(
-                    manifest_path, prog_path, include_addons=include_addons, include_backups=include_backups
+                    manifest_path, prog_path, archive_cache_dir=archive_cache_dir,
+                    include_addons=include_addons, include_backups=include_backups
                 )
             logger.log(
                 f"Wave #{wave} summary: cached_added={wave_cached}, uncached_queued={wave_uncached}, "

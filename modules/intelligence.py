@@ -1478,6 +1478,9 @@ class DiscoveryEngine:
             for rel in releases:
                 score = score_release(rel, min_seeders=min_seeders)
                 row = rel.to_dict(); row["media_title"] = entry["display_name"]; row["score"] = round(score, 2)
+                archive_policy = rel.raw.get("manga_archive_policy") or {}
+                row["manga_archive_verified"] = str(archive_policy.get("accepted") is True).lower()
+                row["manga_archive_formats"] = ", ".join(archive_policy.get("accepted_extensions", []))
                 row["selected"] = rel.info_hash in selected_hashes
                 row["selection_reason"] = entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, "")
                 row["rejection_reason"] = entry.get("coverage", {}).get("rejection_reasons", {}).get(rel.info_hash, "")
@@ -1500,9 +1503,15 @@ class DiscoveryEngine:
                         "cached": "" if rel.cached is None else rel.cached,
                         "editions": ", ".join(rel.quality_tags), "info_hash": rel.info_hash,
                         "magnet": rel.magnet or f"magnet:?xt=urn:btih:{rel.info_hash}", "nyaa_url": rel.page_url,
+                        "manga_archive_verified": str(
+                            (rel.raw.get("manga_archive_policy") or {}).get("accepted") is True
+                        ).lower(),
+                        "manga_archive_formats": ", ".join(
+                            (rel.raw.get("manga_archive_policy") or {}).get("accepted_extensions", [])
+                        ),
                     })
 
-        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "selected", "selection_reason", "rejection_reason"]
+        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "selected", "selection_reason", "rejection_reason", "manga_archive_verified", "manga_archive_formats"]
         with (out_dir / "candidates.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=all_fields, extrasaction="ignore"); w.writeheader()
             for row in all_candidates:
@@ -1510,11 +1519,11 @@ class DiscoveryEngine:
                 row["quality_tags"] = ", ".join(row.get("quality_tags", [])); row["coverage_units"] = ", ".join(row.get("coverage_units", []))
                 w.writerow(row)
 
-        manifest_fields = ["manga", "bucket", "role", "approved", "verified", "review_reason", "coverage_type", "coverage_summary", "coverage_note", "selection_reason", "title", "size", "size_bytes", "seeders", "cached", "editions", "info_hash", "magnet", "nyaa_url"]
+        manifest_fields = ["manga", "bucket", "role", "approved", "verified", "review_reason", "coverage_type", "coverage_summary", "coverage_note", "selection_reason", "manga_archive_verified", "manga_archive_formats", "title", "size", "size_bytes", "seeders", "cached", "editions", "info_hash", "magnet", "nyaa_url"]
         with (out_dir / "manifest.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=manifest_fields); w.writeheader(); w.writerows(selected_rows)
         atomic_write_text(out_dir / "magnets.md", "\n".join(r["magnet"] for r in selected_rows) + ("\n" if selected_rows else ""))
-        plan_fields = ["media_title", "rank", "title", "score", "source", "found_in_sources", "curated_tier", "language", "seeders", "availability", "quality_tags", "coverage_units", "info_hash", "magnet", "page_url", "notes", "selection_reason"]
+        plan_fields = ["media_title", "rank", "title", "score", "source", "found_in_sources", "curated_tier", "language", "seeders", "availability", "quality_tags", "coverage_units", "info_hash", "magnet", "page_url", "notes", "selection_reason", "manga_archive_verified", "manga_archive_formats"]
         with (out_dir / "selected_plan.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=plan_fields); w.writeheader()
             for entry in state["entries"]:
@@ -1522,6 +1531,7 @@ class DiscoveryEngine:
                 selected_releases = [Release.from_dict(x) for x in entry.get("candidates", []) if x.get("info_hash") in selected_hashes]
                 selected_releases.sort(key=lambda r: score_release(r, min_seeders=min_seeders), reverse=True)
                 for rank, rel in enumerate(selected_releases, 1):
+                    archive_policy = rel.raw.get("manga_archive_policy") or {}
                     w.writerow({"media_title": entry["display_name"], "rank": rank, "title": rel.title,
                         "score": round(score_release(rel, min_seeders=min_seeders), 2), "source": rel.source,
                         "found_in_sources": ", ".join(rel.raw.get("found_in_sources", [rel.source])),
@@ -1529,7 +1539,9 @@ class DiscoveryEngine:
                         "availability": availability_label(rel, min_seeders), "quality_tags": ", ".join(rel.quality_tags),
                         "coverage_units": ", ".join(rel.coverage_units), "info_hash": rel.info_hash,
                          "magnet": rel.magnet, "page_url": rel.page_url, "notes": "; ".join(rel.notes),
-                         "selection_reason": entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, "")})
+                         "selection_reason": entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, ""),
+                         "manga_archive_verified": str(archive_policy.get("accepted") is True).lower(),
+                         "manga_archive_formats": ", ".join(archive_policy.get("accepted_extensions", []))})
         coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "completion_status", "denominator_confidence", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
         with (out_dir / "coverage.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=coverage_fields); w.writeheader()

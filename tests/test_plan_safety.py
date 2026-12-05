@@ -35,6 +35,34 @@ class PlanSafetyTests(unittest.TestCase):
             selected, _path = load_auto_tag_selection(db_dir)
             self.assertEqual(selected, set())
 
+    def test_current_plan_without_comic_archive_attestation_is_not_tag_eligible(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td) / "database" / "manga"
+            db_dir.mkdir(parents=True)
+            plan = Path(td) / "database" / "discovery" / "manga"
+            plan.mkdir(parents=True)
+            (plan / "selected_plan.csv").write_text(
+                "media_title,language,info_hash\n"
+                f"Example,english_verified,{'a' * 40}\n",
+                encoding="utf-8",
+            )
+            selected, _path = load_auto_tag_selection(db_dir)
+            self.assertEqual(selected, set())
+
+    def test_forged_archive_fields_without_local_tree_do_not_enable_auto_tagging(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td) / "database" / "manga"
+            db_dir.mkdir(parents=True)
+            plan = Path(td) / "database" / "discovery" / "manga"
+            plan.mkdir(parents=True)
+            (plan / "selected_plan.csv").write_text(
+                "media_title,language,info_hash,manga_archive_verified,manga_archive_formats\n"
+                f"Example,english_verified,{'a' * 40},true,.cbz\n",
+                encoding="utf-8",
+            )
+            selected, _path = load_auto_tag_selection(db_dir)
+            self.assertEqual(selected, set())
+
 
 if __name__ == "__main__":
     unittest.main()

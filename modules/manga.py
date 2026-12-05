@@ -1964,6 +1964,12 @@ class MangaPlugin(MediaPlugin):
                     "approved": approved_cell,
                     "verified": str(verified).lower(),
                     "review_reason": review_reason,
+                    "manga_archive_verified": str(
+                        ((cand.file_coverage or {}).get("manga_archive_policy") or {}).get("accepted") is True
+                    ).lower(),
+                    "manga_archive_formats": ", ".join(
+                        ((cand.file_coverage or {}).get("manga_archive_policy") or {}).get("accepted_extensions", [])
+                    ),
                     "coverage_type": cov.coverage_type,
                     "coverage_summary": cov.summary(),
                     "coverage_note": cov.note,
@@ -1983,6 +1989,7 @@ class MangaPlugin(MediaPlugin):
 
         m_fields = [
             "manga", "bucket", "role", "approved", "verified", "review_reason",
+            "manga_archive_verified", "manga_archive_formats",
             "coverage_type", "coverage_summary", "coverage_note",
             "title", "size", "size_bytes", "seeders", "cached", "editions",
             "info_hash", "magnet", "nyaa_url",

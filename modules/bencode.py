@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .core import MAX_TORRENT_BYTES, atomic_write_text
+from .core import MAX_TORRENT_BYTES, atomic_write_text, normalize_info_hash
 
 COMIC_ARCHIVE_EXTS = {".cbz", ".cbr", ".pdf", ".zip", ".rar", ".7z"}
 STANDARD_MANGA_ARCHIVE_EXTS = {".cbz", ".cbr"}
@@ -47,6 +47,38 @@ def manga_archive_policy(filenames: list[str]) -> dict[str, Any]:
         "unsupported_extensions": unsupported,
         "reason": reason,
     }
+
+
+def manga_archive_row_is_verified(
+    row: dict[str, Any],
+    *,
+    cache_dir: Path | None = None,
+) -> bool:
+    """Require a CSV attestation corroborated by the cached inspected tree."""
+    if str(row.get("manga_archive_verified", "")).strip().casefold() != "true":
+        return False
+    formats = {
+        value.strip().casefold().lstrip(".")
+        for value in str(row.get("manga_archive_formats", "")).split(",")
+        if value.strip()
+    }
+    if not formats or not formats.issubset({"cbz", "cbr"}):
+        return False
+    if cache_dir is None:
+        return False
+
+    info_hash = normalize_info_hash(str(row.get("info_hash", "")))
+    if not info_hash:
+        return False
+    filenames = load_cached_torrent_files(cache_dir, info_hash)
+    if not filenames:
+        return False
+    policy = manga_archive_policy(filenames)
+    actual_formats = {
+        value.casefold().lstrip(".")
+        for value in policy.get("accepted_extensions", [])
+    }
+    return policy.get("accepted") is True and formats == actual_formats
 
 
 YEAR_RANGE_BRACKET_RE = re.compile(
@@ -294,18 +326,33 @@ def summarize_file_list(
 
 
 def load_cached_torrent_files(cache_dir: Path, info_hash: str) -> list[str] | None:
-    p = cache_dir / f"{info_hash.lower()}.json"
+    normalized_hash = normalize_info_hash(info_hash)
+    if not normalized_hash:
+        return None
+    p = cache_dir / f"{normalized_hash}.json"
     if not p.is_file():
         return None
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("files"), list):
-            return [str(x) for x in data["files"]]
+        if (
+            isinstance(data, dict)
+            and normalize_info_hash(str(data.get("info_hash", ""))) == normalized_hash
+            and isinstance(data.get("files"), list)
+            and data["files"]
+            and all(isinstance(x, str) and x for x in data["files"])
+        ):
+            return list(data["files"])
     except Exception:
         pass
     return None
 
 
 def save_cached_torrent_files(cache_dir: Path, info_hash: str, files: list[str]) -> None:
-    p = cache_dir / f"{info_hash.lower()}.json"
-    atomic_write_text(p, json.dumps({"info_hash": info_hash.lower(), "files": files}, ensure_ascii=False) + "\n")
+    normalized_hash = normalize_info_hash(info_hash)
+    if not normalized_hash:
+        raise ValueError("Cannot cache torrent file tree without a valid info-hash")
+    p = cache_dir / f"{normalized_hash}.json"
+    atomic_write_text(
+        p,
+        json.dumps({"info_hash": normalized_hash, "files": files}, ensure_ascii=False) + "\n",
+    )

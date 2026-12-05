@@ -175,6 +175,10 @@ For manga acquisition plans (Discovery and legacy manga export), the inspected
 torrent file list must contain direct `.cbr` or `.cbz` comic files. Generic
 `.zip`, `.rar`, and `.7z` bundles, PDFs, and uninspected/unknown packaging are
 excluded from the plan; archives are never opened or extracted.
+TorBox submission and Tag Sync also require the verified-format fields to match
+the locally cached inspected file tree for the same info-hash; the submitted
+magnet must resolve to that exact hash. Older outputs or manually supplied rows
+without matching evidence fail closed and must be regenerated or re-exported.
 Discovery does not classify arbitrary list entries perfectly, so mixed lists
 should still be reviewed; the dashboard now makes the list choice explicit
 instead of silently using a different built-in list.

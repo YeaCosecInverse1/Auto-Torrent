@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .bencode import manga_archive_row_is_verified
 from .core import normalize_info_hash
 from .torbox import TorBoxClient
 
@@ -17,6 +18,7 @@ ALLOWED_ROLES = {"primary", "addon_range", "addon_single", "backup_high_seeders"
 def load_selection_hashes(
     selection_file: Path,
     *,
+    archive_cache_dir: Path | None = None,
     include_addons: bool = True,
     include_backups: bool = False,
     allow_english_likely: bool = False,
@@ -71,6 +73,10 @@ def load_selection_hashes(
             if (row.get("approved") or "").strip().casefold() != "yes":
                 continue
 
+        if not manga_archive_row_is_verified(row, cache_dir=archive_cache_dir):
+            rejected.append(f"{title}: direct .cbr/.cbz packaging is not verified")
+            continue
+
         h = normalize_info_hash(row.get("info_hash", ""))
         if not h:
             rejected.append(f"{title}: missing or invalid info_hash")
@@ -106,6 +112,7 @@ def run_manga_tag_sync(
     client: TorBoxClient | None = None,
     catalogue_db_path: Path | None = None,
     base_dir: Path | None = None,
+    archive_cache_dir: Path | None = None,
     check_shared_cache: bool = True,
 ) -> int:
     """Reconcile current TorBox account with the chosen manga selection.
@@ -125,6 +132,9 @@ def run_manga_tag_sync(
     try:
         selected, source_kind, rejected = load_selection_hashes(
             selection_file,
+            archive_cache_dir=archive_cache_dir or (
+                base_dir / "cache" / "torrents" if base_dir is not None else None
+            ),
             include_addons=include_addons,
             include_backups=include_backups,
             allow_english_likely=allow_english_likely,

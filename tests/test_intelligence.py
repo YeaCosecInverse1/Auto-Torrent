@@ -430,6 +430,8 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             with (out / "selected_plan.csv").open(encoding="utf-8", newline="") as f:
                 plan = list(csv.DictReader(f))
             self.assertEqual([row["info_hash"] for row in plan], [direct_cbz.info_hash])
+            self.assertEqual(plan[0]["manga_archive_verified"], "true")
+            self.assertEqual(plan[0]["manga_archive_formats"], ".cbz")
 
             with (out / "candidates.csv").open(encoding="utf-8", newline="") as f:
                 candidates = list(csv.DictReader(f))

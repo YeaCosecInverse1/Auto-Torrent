@@ -1,12 +1,78 @@
 from __future__ import annotations
 
+import csv
+import json
+import tempfile
 import unittest
+from dataclasses import asdict
+from pathlib import Path
 
-from modules.bencode import summarize_file_list
-from modules.manga import Candidate, validate_candidate
+from modules.bencode import manga_archive_row_is_verified, summarize_file_list
+from modules.manga import Candidate, MangaPlugin, validate_candidate
+from modules.paths import AutoTorrentPaths
+from modules.settings import Settings
 
 
 class MangaArchivePolicyTests(unittest.TestCase):
+    def test_submission_attestation_accepts_only_verified_cbz_or_cbr_extensions(self):
+        info_hash = "a" * 40
+        row = {
+            "info_hash": info_hash,
+            "manga_archive_verified": "true",
+            "manga_archive_formats": ".cbz, .cbr",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td)
+            (cache / f"{info_hash}.json").write_text(json.dumps({
+                "info_hash": info_hash,
+                "files": ["Example/Volume 01.cbz", "Example/Volume 02.cbr"],
+            }), encoding="utf-8")
+            self.assertTrue(manga_archive_row_is_verified(row, cache_dir=cache))
+            self.assertFalse(manga_archive_row_is_verified(row))
+
+            row["manga_archive_formats"] = ".cbz, .zip"
+            self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))
+            row["manga_archive_formats"] = ""
+            self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))
+            row["manga_archive_formats"] = ".cbz, .cbr"
+            row["manga_archive_verified"] = "false"
+            self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))
+
+    def test_submission_attestation_must_match_cached_file_tree_and_hash(self):
+        info_hash = "a" * 40
+        row = {
+            "info_hash": info_hash,
+            "manga_archive_verified": "true",
+            "manga_archive_formats": ".cbz",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td)
+            cache_file = cache / f"{info_hash}.json"
+            cache_file.write_text(json.dumps({
+                "info_hash": info_hash,
+                "files": ["Example Series/Volume 01.cbz"],
+            }), encoding="utf-8")
+            self.assertTrue(manga_archive_row_is_verified(row, cache_dir=cache))
+
+            cache_file.write_text(json.dumps({
+                "info_hash": info_hash,
+                "files": ["Example Series/Volume 01.zip"],
+            }), encoding="utf-8")
+            self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))
+
+            cache_file.write_text(json.dumps({
+                "info_hash": "b" * 40,
+                "files": ["Example Series/Volume 01.cbz"],
+            }), encoding="utf-8")
+            self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))
+
+            row["manga_archive_formats"] = ".cbr"
+            cache_file.write_text(json.dumps({
+                "info_hash": info_hash,
+                "files": ["Example Series/Volume 01.cbz"],
+            }), encoding="utf-8")
+            self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))
+
     def _candidate(self, files: list[str] | None) -> Candidate:
         return Candidate(
             title="[Group] Example Series Vol. 01-02 Complete",
@@ -63,6 +129,68 @@ class MangaArchivePolicyTests(unittest.TestCase):
         )
         self.assertFalse(result.valid)
         self.assertIn("unverified", result.reason)
+
+    def test_legacy_export_writes_archive_attestation_and_drops_generic_bundle(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            paths = AutoTorrentPaths(base)
+            state_dir = paths.media_db_dir("manga") / "state"
+            state_dir.mkdir(parents=True)
+            accepted = Candidate(
+                title="[Group] Example Series Vol. 01",
+                info_hash="a" * 40,
+                size_str="10 MiB",
+                size_bytes=10 * 1024 * 1024,
+                seeders=10,
+                leechers=1,
+                trusted=False,
+                remake=False,
+                page_url="https://example.invalid/cbz",
+                file_coverage=summarize_file_list(
+                    ["Example Series/Volume 01.cbz"], aliases=["Example Series"],
+                ),
+            )
+            rejected = Candidate(
+                title="[Group] Example Series Vol. 01-10",
+                info_hash="b" * 40,
+                size_str="100 MiB",
+                size_bytes=100 * 1024 * 1024,
+                seeders=20,
+                leechers=1,
+                trusted=False,
+                remake=False,
+                page_url="https://example.invalid/zip",
+                file_coverage=summarize_file_list(
+                    ["Example Series/Volumes 01-10.zip"], aliases=["Example Series"],
+                ),
+            )
+            (state_dir / "candidates.json").write_text(json.dumps({
+                "schema_version": 3,
+                "entries": {
+                    "example series": {
+                        "display_name": "Example Series",
+                        "aliases": ["Example Series"],
+                        "candidates": [asdict(accepted), asdict(rejected)],
+                    },
+                },
+                "latest_entry_keys": ["example series"],
+            }), encoding="utf-8")
+
+            rc = MangaPlugin().export(paths, Settings(), batches=False)
+            self.assertEqual(rc, 0)
+            with (paths.media_db_dir("manga") / "manifest.csv").open(
+                encoding="utf-8", newline="",
+            ) as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["info_hash"], "a" * 40)
+            self.assertEqual(rows[0]["manga_archive_verified"], "true")
+            self.assertEqual(rows[0]["manga_archive_formats"], ".cbz")
+            with (paths.media_db_dir("manga") / "audit.csv").open(
+                encoding="utf-8", newline="",
+            ) as f:
+                audit = list(csv.DictReader(f))
+            self.assertTrue(any(row["reason"].startswith("manga_archive_format:") for row in audit))
 
 
 if __name__ == "__main__":

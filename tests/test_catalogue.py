@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import tempfile
 import unittest
@@ -18,6 +19,15 @@ from modules.torbox import materialize_discovery_submit_plan, run_submit_waves
 
 H1 = "0123456789abcdef0123456789abcdef01234567"
 H2 = "1123456789abcdef0123456789abcdef01234567"
+
+
+def cache_archive_tree(base: Path, info_hash: str, filename: str) -> None:
+    cache_dir = base / "cache" / "torrents"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / f"{info_hash}.json").write_text(
+        json.dumps({"info_hash": info_hash, "files": [filename]}),
+        encoding="utf-8",
+    )
 
 
 class CatalogueTests(unittest.TestCase):
@@ -204,14 +214,28 @@ class CatalogueTests(unittest.TestCase):
             ]
             self._state(base, candidates=candidates, selected=[H1, H2])
             sync_from_discovery(base)
+            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz")
+            cache_archive_tree(base, H2, "Test Series/Volume 02.cbr")
             selection = base / "database/discovery/manga/selected_plan.csv"
             selection.parent.mkdir(parents=True, exist_ok=True)
-            import csv
             with selection.open("w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=["media_title", "language", "info_hash", "magnet", "title"])
+                writer = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash", "magnet", "title",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
                 writer.writeheader()
-                writer.writerow({"media_title": "Test Series", "language": "english_verified", "info_hash": H1, "magnet": f"magnet:?xt=urn:btih:{H1}", "title": "Test Series v01"})
-                writer.writerow({"media_title": "Test Series", "language": "english_verified", "info_hash": H2, "magnet": f"magnet:?xt=urn:btih:{H2}", "title": "Test Series v02"})
+                writer.writerow({
+                    "media_title": "Test Series", "language": "english_verified",
+                    "info_hash": H1, "magnet": f"magnet:?xt=urn:btih:{H1}",
+                    "title": "Test Series v01", "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbz",
+                })
+                writer.writerow({
+                    "media_title": "Test Series", "language": "english_verified",
+                    "info_hash": H2, "magnet": f"magnet:?xt=urn:btih:{H2}",
+                    "title": "Test Series v02", "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbr",
+                })
 
             class FakeTorBox:
                 def __init__(self):
@@ -247,13 +271,30 @@ class CatalogueTests(unittest.TestCase):
             plan_dir = base / "database" / "discovery" / "manga"
             db_dir.mkdir(parents=True)
             plan_dir.mkdir(parents=True)
-            import csv
+            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz")
+            cache_archive_tree(base, H2, "Test Series/Volume 02.cbr")
             plan_path = plan_dir / "selected_plan.csv"
             with plan_path.open("w", newline="", encoding="utf-8") as f:
-                writer = csv.DictWriter(f, fieldnames=["media_title", "language", "info_hash", "magnet", "title", "availability", "coverage_units"])
+                writer = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash", "magnet", "title",
+                    "availability", "coverage_units", "manga_archive_verified",
+                    "manga_archive_formats",
+                ])
                 writer.writeheader()
-                writer.writerow({"media_title": "Test Series", "language": "english_verified", "info_hash": H1, "magnet": f"magnet:?xt=urn:btih:{H1}", "title": "Test v01", "availability": "cached", "coverage_units": "vol:1"})
-                writer.writerow({"media_title": "Test Series", "language": "unknown", "info_hash": H2, "magnet": f"magnet:?xt=urn:btih:{H2}", "title": "Test v02", "availability": "seeded", "coverage_units": "vol:2"})
+                writer.writerow({
+                    "media_title": "Test Series", "language": "english_verified",
+                    "info_hash": H1, "magnet": f"magnet:?xt=urn:btih:{H1}",
+                    "title": "Test v01", "availability": "cached",
+                    "coverage_units": "vol:1", "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbz",
+                })
+                writer.writerow({
+                    "media_title": "Test Series", "language": "unknown",
+                    "info_hash": H2, "magnet": f"magnet:?xt=urn:btih:{H2}",
+                    "title": "Test v02", "availability": "seeded",
+                    "coverage_units": "vol:2", "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbr",
+                })
             manifest, progress, count = materialize_discovery_submit_plan(db_dir)
             self.assertEqual(count, 1)
             self.assertTrue(manifest.exists())
@@ -263,6 +304,8 @@ class CatalogueTests(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["info_hash"], H1)
             self.assertEqual(rows[0]["approved"], "yes")
+            self.assertEqual(rows[0]["manga_archive_verified"], "true")
+            self.assertEqual(rows[0]["manga_archive_formats"], ".cbz")
             self.assertEqual(rows[0]["cached"], "True")
 
             # A dry-run through the normal wave engine reads the versioned manifest
@@ -273,6 +316,49 @@ class CatalogueTests(unittest.TestCase):
                 manifest_path_override=manifest, progress_path_override=progress,
             )
             self.assertEqual(rc, 0)
+
+    def test_discovery_submit_plan_rejects_old_plan_without_archive_attestation(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db_dir = base / "database" / "manga"
+            plan_dir = base / "database" / "discovery" / "manga"
+            db_dir.mkdir(parents=True)
+            plan_dir.mkdir(parents=True)
+            plan_path = plan_dir / "selected_plan.csv"
+            with plan_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(
+                    f,
+                    fieldnames=["media_title", "language", "info_hash", "magnet"],
+                )
+                writer.writeheader()
+                writer.writerow({
+                    "media_title": "Stale plan", "language": "english_verified",
+                    "info_hash": H1, "magnet": f"magnet:?xt=urn:btih:{H1}",
+                })
+            with self.assertRaisesRegex(ValueError, "required columns"):
+                materialize_discovery_submit_plan(db_dir)
+
+    def test_discovery_submit_plan_rejects_forged_archive_fields_without_cached_tree(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db_dir = base / "database" / "manga"
+            plan_dir = base / "database" / "discovery" / "manga"
+            db_dir.mkdir(parents=True)
+            plan_dir.mkdir(parents=True)
+            plan_path = plan_dir / "selected_plan.csv"
+            with plan_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash", "magnet",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
+                writer.writeheader()
+                writer.writerow({
+                    "media_title": "Forged attestation", "language": "english_verified",
+                    "info_hash": H1, "magnet": f"magnet:?xt=urn:btih:{H1}",
+                    "manga_archive_verified": "true", "manga_archive_formats": ".cbz",
+                })
+            with self.assertRaisesRegex(ValueError, "matching inspected .cbr/.cbz file tree"):
+                materialize_discovery_submit_plan(db_dir)
 
     def test_submission_and_gd2gd_fields_are_appended_without_losing_magnet(self):
         with tempfile.TemporaryDirectory() as td:

@@ -8,12 +8,21 @@ from pathlib import Path
 from unittest.mock import patch
 
 from modules.tagging import load_selection_hashes, run_manga_tag_sync
-from modules.torbox import TorBoxClient, run_submit_waves
+from modules.torbox import TorBoxClient, load_eligible_rows, run_submit_waves
 
 
 H1 = "0123456789abcdef0123456789abcdef01234567"
 H2 = "1123456789abcdef0123456789abcdef01234567"
 H3 = "2123456789abcdef0123456789abcdef01234567"
+
+
+def cache_archive_tree(base: Path, info_hash: str, filename: str) -> None:
+    cache_dir = base / "cache" / "torrents"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / f"{info_hash}.json").write_text(
+        json.dumps({"info_hash": info_hash, "files": [filename]}),
+        encoding="utf-8",
+    )
 
 
 def account_item(tid: int, h: str, name: str, tags: list[str] | None = None) -> dict:
@@ -60,11 +69,21 @@ class SelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "manifest.csv"
             with path.open("w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fieldnames=["manga", "role", "approved", "info_hash"])
+                w = csv.DictWriter(f, fieldnames=[
+                    "manga", "role", "approved", "info_hash",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
                 w.writeheader()
-                w.writerow({"manga": "Selected", "role": "primary", "approved": "yes", "info_hash": H1})
+                w.writerow({
+                    "manga": "Selected", "role": "primary", "approved": "yes",
+                    "info_hash": H1, "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbz",
+                })
                 w.writerow({"manga": "Review only", "role": "primary", "approved": "review", "info_hash": H2})
-            selected, kind, _ = load_selection_hashes(path)
+            cache_archive_tree(Path(td), H1, "Selected/Volume 01.cbz")
+            selected, kind, _ = load_selection_hashes(
+                path, archive_cache_dir=Path(td) / "cache" / "torrents",
+            )
             self.assertEqual(kind, "approved-manifest")
             self.assertEqual(set(selected), {H1})
 
@@ -72,12 +91,21 @@ class SelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "selected_plan.csv"
             with path.open("w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fieldnames=["media_title", "language", "info_hash"])
+                w = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
                 w.writeheader()
-                w.writerow({"media_title": "English", "language": "english_verified", "info_hash": H1})
+                w.writerow({
+                    "media_title": "English", "language": "english_verified", "info_hash": H1,
+                    "manga_archive_verified": "true", "manga_archive_formats": "cbr",
+                })
                 w.writerow({"media_title": "Unknown", "language": "unknown", "info_hash": H2})
                 w.writerow({"media_title": "Likely", "language": "english_likely", "info_hash": H3})
-            selected, kind, rejected = load_selection_hashes(path)
+            cache_archive_tree(Path(td), H1, "English/Volume 01.cbr")
+            selected, kind, rejected = load_selection_hashes(
+                path, archive_cache_dir=Path(td) / "cache" / "torrents",
+            )
             self.assertEqual(kind, "discovery-selected-plan")
             self.assertEqual(set(selected), {H1})
             self.assertEqual(len(rejected), 2)
@@ -91,6 +119,92 @@ class SelectionTests(unittest.TestCase):
                 w.writerow({"manga": "Not approved", "role": "primary", "approved": "review", "info_hash": H1})
             rc = run_manga_tag_sync(selection_file=path, output_dir=Path(td) / "out", torbox_key="x", client=FakeClient([]))
             self.assertEqual(rc, 2)
+
+    def test_approved_manifest_without_verified_comic_format_is_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "manifest.csv"
+            with path.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=["manga", "role", "approved", "info_hash"])
+                w.writeheader()
+                w.writerow({"manga": "Old plan", "role": "primary", "approved": "yes", "info_hash": H1})
+            selected, _kind, rejected = load_selection_hashes(path)
+            self.assertEqual(selected, {})
+            self.assertIn("packaging is not verified", rejected[0])
+
+    def test_tag_sync_rejects_forged_archive_fields_without_local_tree(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            path = root / "manifest.csv"
+            with path.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=[
+                    "manga", "role", "approved", "info_hash",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
+                w.writeheader()
+                w.writerow({
+                    "manga": "Forged", "role": "primary", "approved": "yes",
+                    "info_hash": H1, "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbz",
+                })
+            selected, _kind, rejected = load_selection_hashes(
+                path, archive_cache_dir=root / "cache" / "torrents",
+            )
+            self.assertEqual(selected, {})
+            self.assertIn("packaging is not verified", rejected[0])
+
+    def test_submitter_rejects_unverified_legacy_manifest_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            manifest = Path(td) / "manifest.csv"
+            progress = Path(td) / "progress.json"
+            with manifest.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=["approved", "role", "info_hash"])
+                w.writeheader()
+                w.writerow({"approved": "yes", "role": "primary", "info_hash": H1})
+            eligible, _ = load_eligible_rows(manifest, progress)
+            self.assertEqual(eligible, [])
+
+    def test_submitter_cannot_forge_archive_fields_without_cached_tree(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest = root / "manifest.csv"
+            progress = root / "progress.json"
+            with manifest.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=[
+                    "approved", "role", "info_hash", "magnet",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
+                w.writeheader()
+                w.writerow({
+                    "approved": "yes", "role": "primary", "info_hash": H1,
+                    "magnet": f"magnet:?xt=urn:btih:{H1}",
+                    "manga_archive_verified": "true", "manga_archive_formats": "cbz",
+                })
+            eligible, _ = load_eligible_rows(
+                manifest, progress, archive_cache_dir=root / "cache" / "torrents",
+            )
+            self.assertEqual(eligible, [])
+
+    def test_submitter_rejects_magnet_hash_mismatch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest = root / "manifest.csv"
+            progress = root / "progress.json"
+            cache_archive_tree(root, H1, "Example/volume.cbz")
+            with manifest.open("w", newline="", encoding="utf-8") as f:
+                w = csv.DictWriter(f, fieldnames=[
+                    "approved", "role", "info_hash", "magnet",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
+                w.writeheader()
+                w.writerow({
+                    "approved": "yes", "role": "primary", "info_hash": H1,
+                    "magnet": f"magnet:?xt=urn:btih:{H2}",
+                    "manga_archive_verified": "true", "manga_archive_formats": "cbz",
+                })
+            eligible, _ = load_eligible_rows(
+                manifest, progress, archive_cache_dir=root / "cache" / "torrents",
+            )
+            self.assertEqual(eligible, [])
 
 
 class TorBoxSafeEditTests(unittest.TestCase):
@@ -125,17 +239,28 @@ class TorBoxSafeEditTests(unittest.TestCase):
 class SyncWorkflowTests(unittest.TestCase):
     def _manifest(self, path: Path):
         with path.open("w", newline="", encoding="utf-8") as f:
-            w = csv.DictWriter(f, fieldnames=["manga", "role", "approved", "info_hash"])
+            w = csv.DictWriter(f, fieldnames=[
+                "manga", "role", "approved", "info_hash",
+                "manga_archive_verified", "manga_archive_formats",
+            ])
             w.writeheader()
-            w.writerow({"manga": "Selected manga", "role": "primary", "approved": "yes", "info_hash": H1})
+            w.writerow({
+                "manga": "Selected manga", "role": "primary", "approved": "yes",
+                "info_hash": H1, "manga_archive_verified": "true",
+                "manga_archive_formats": ".cbz",
+            })
 
     def test_dry_run_does_not_mutate_account(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             manifest = root / "manifest.csv"
             self._manifest(manifest)
+            cache_archive_tree(root, H1, "Selected manga/Volume 01.cbz")
             client = FakeClient([account_item(1, H1, "Selected manga"), account_item(2, H2, "Other", ["manga", "favorite"])])
-            rc = run_manga_tag_sync(selection_file=manifest, output_dir=root / "out", torbox_key="x", client=client)
+            rc = run_manga_tag_sync(
+                selection_file=manifest, output_dir=root / "out", torbox_key="x", client=client,
+                archive_cache_dir=root / "cache" / "torrents",
+            )
             self.assertEqual(rc, 0)
             self.assertEqual(client.updated, [])
             with (root / "out" / "torbox_manga_tag_audit.csv").open(encoding="utf-8") as f:
@@ -148,6 +273,7 @@ class SyncWorkflowTests(unittest.TestCase):
             root = Path(td)
             manifest = root / "manifest.csv"
             self._manifest(manifest)
+            cache_archive_tree(root, H1, "Selected manga/Volume 01.cbz")
             client = FakeClient([
                 account_item(1, H1, "Selected manga", ["favorite"]),
                 account_item(2, H2, "Old selection", ["manga", "favorite"]),
@@ -155,6 +281,7 @@ class SyncWorkflowTests(unittest.TestCase):
             rc = run_manga_tag_sync(
                 selection_file=manifest, output_dir=root / "out", torbox_key="x",
                 execute=True, remove_stale_tag=True, client=client, sleep_seconds=0,
+                archive_cache_dir=root / "cache" / "torrents",
             )
             self.assertEqual(rc, 0)
             self.assertEqual(client.updated, [(1, ["favorite", "manga"]), (2, ["favorite"])])
@@ -167,13 +294,18 @@ class SubmitAutoTagTests(unittest.TestCase):
             db = root / "database" / "manga"
             db.mkdir(parents=True)
             with (db / "manifest.csv").open("w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fieldnames=["manga", "title", "info_hash", "magnet", "approved", "role", "bucket", "cached"])
+                w = csv.DictWriter(f, fieldnames=[
+                    "manga", "title", "info_hash", "magnet", "approved", "role", "bucket", "cached",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
                 w.writeheader()
                 w.writerow({
                     "manga": "Test Manga", "title": "Test Manga release", "info_hash": H1,
                     "magnet": f"magnet:?xt=urn:btih:{H1}", "approved": "yes", "role": "primary",
-                    "bucket": "test", "cached": "True",
+                    "bucket": "test", "cached": "True", "manga_archive_verified": "true",
+                    "manga_archive_formats": "cbz",
                 })
+            cache_archive_tree(root, H1, "Test Manga/Volume 01.cbz")
 
             class SubmitClient:
                 def __init__(self):
@@ -219,19 +351,32 @@ class SubmitAutoTagTests(unittest.TestCase):
             db = root / "database" / "manga"
             db.mkdir(parents=True)
             with (db / "manifest.csv").open("w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fieldnames=["manga", "title", "info_hash", "magnet", "approved", "role", "bucket", "cached"])
+                w = csv.DictWriter(f, fieldnames=[
+                    "manga", "title", "info_hash", "magnet", "approved", "role", "bucket", "cached",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
                 w.writeheader()
                 w.writerow({
                     "manga": "Legacy approved but no longer selected", "title": "Old release", "info_hash": H1,
                     "magnet": f"magnet:?xt=urn:btih:{H1}", "approved": "yes", "role": "primary",
-                    "bucket": "test", "cached": "True",
+                    "bucket": "test", "cached": "True", "manga_archive_verified": "true",
+                    "manga_archive_formats": "cbz",
                 })
+            cache_archive_tree(root, H1, "Old release.cbz")
             plan_dir = root / "database" / "discovery" / "manga"
             plan_dir.mkdir(parents=True)
             with (plan_dir / "selected_plan.csv").open("w", newline="", encoding="utf-8") as f:
-                w = csv.DictWriter(f, fieldnames=["media_title", "language", "role", "info_hash"])
+                w = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "role", "info_hash",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
                 w.writeheader()
-                w.writerow({"media_title": "Different selected release", "language": "english_verified", "role": "primary", "info_hash": H2})
+                w.writerow({
+                    "media_title": "Different selected release", "language": "english_verified",
+                    "role": "primary", "info_hash": H2, "manga_archive_verified": "true",
+                    "manga_archive_formats": "cbz",
+                })
+            cache_archive_tree(root, H2, "Different selected release.cbz")
 
             class SubmitClient:
                 def __init__(self):

@@ -468,6 +468,7 @@ class TorBoxQueueSupervisor:
                 eligible, _ = load_eligible_rows(
                     self.manifest_path,
                     self.progress_path,
+                    archive_cache_dir=self.db_dir.parent.parent / "cache" / "torrents",
                     include_addons=self.include_addons,
                     include_backups=self.include_backups,
                 )
