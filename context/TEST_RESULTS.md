@@ -235,6 +235,20 @@ fixtures only and was not run on the production manifest.
 Full suite after this addition: 90 tests passed. `py_compile` and
 `git diff --check` passed. Commit `b8264cf` was pushed to `origin/main`.
 
+### AniList query-attempt telemetry
+
+Review of the fresh manga scan showed six AniList HTTP 404 errors and
+`queries=0` in those source-health rows. AniList had been incrementing the
+query count only after a successful response. Commit `d2ba2c6` moves the
+increment before the request and tracks successful requests separately, so
+all-failed entries remain `error` and partial success remains `partial_error`.
+Two regression tests cover those cases.
+
+`python3 -m unittest discover -s tests -q`: 92 tests passed.
+`python3 -m py_compile auto_torrent.py modules/*.py tests/*.py` and
+`git diff --check` passed. No live scan was rerun after this telemetry change;
+the external AniList 404s remain unresolved.
+
 ## Live health checks
 
 Command:

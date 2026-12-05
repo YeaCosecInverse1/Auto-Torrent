@@ -5,8 +5,8 @@ Last updated: 2026-12-05
 ## Source state
 
 - Branch: `main`
-- Latest validated code commit: `b8264cf` (pushed to `origin/main`).
-- Latest full automated test result: 90 passed.
+- Latest validated code commit: `d2ba2c6` (pushed to `origin/main`).
+- Latest full automated test result: 92 passed.
 - Submission and Tag Sync require archive evidence matching the local inspected
   file-tree cache for the same info-hash; submission magnets must resolve to
   that hash.
@@ -53,6 +53,10 @@ latest Git commit.
 - `Stalker` had zero candidates after 31 ambiguous candidates were rejected.
   AniList had 6 HTTP 404 errors; Nyaa, Tokyo Toshokan, Sukebei, and both
   configured Prowlarr indexers completed their 50 title checks.
+- The recorded AniList failures were actual HTTP errors, but the old source
+  report undercounted attempted queries as zero. Commit `d2ba2c6` fixes attempt
+  telemetry while preserving `error` versus `partial_error` status. The
+  post-fix telemetry has unit coverage only; no new live scan was run.
 - An initial scan attempt hit the 120-second harness limit at 5/50 and left
   partial isolated output at
   `/tmp/opencode/discovery-manga-test-list-archive-20261205-105621`.

@@ -110,3 +110,13 @@ approved rows to action eligibility and requires operator approval.
 Live authorization was granted during the original session, but it must not be
 assumed in a future session. Confirm before submissions, tag changes, queue
 control, deletions, or stale-tag cleanup.
+
+## 9. AniList returned HTTP 404 during bounded manga validation
+
+Six metadata lookups in the 50-title manga sample returned HTTP 404 from
+`graphql.anilist.co`; source discovery continued. These were genuine HTTP
+errors, not AniList's normal successful response with no matching media.
+Commit `d2ba2c6` fixes source-health telemetry so failed attempts count in
+`queries` while all-failed requests remain `error` and mixed outcomes remain
+`partial_error`. Regression tests pass, but no post-fix live scan has been run;
+the external 404 availability issue remains unresolved.

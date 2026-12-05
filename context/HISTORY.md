@@ -204,3 +204,18 @@
   update or TorBox action was performed.
 - Commit `b8264cf` (`feat(manga): audit legacy archive attestations`) pushed
   to `origin/main`.
+
+## 2026-12-05 — Correct AniList query-attempt telemetry
+
+- Reviewed the six AniList HTTP 404 errors from the bounded manga scan.
+- Found `source_health.csv` reported `queries=0` for entries where every
+  request failed because attempts were counted only after successful responses.
+- Updated metadata resolution to count each attempted alias before the request,
+  while keeping all-failed requests as `error` and mixed outcomes as
+  `partial_error`.
+- Added regression tests for all-failed and partial-error cases.
+- Full suite: 92 tests passed; `py_compile` and `git diff --check` passed.
+- No follow-up live scan was run; the HTTP 404s remain an external availability
+  issue. No TorBox or runtime manifest mutation occurred.
+- Commit `d2ba2c6` (`fix(discovery): count failed AniList attempts`) pushed to
+  `origin/main`.
