@@ -219,3 +219,20 @@
   issue. No TorBox or runtime manifest mutation occurred.
 - Commit `d2ba2c6` (`fix(discovery): count failed AniList attempts`) pushed to
   `origin/main`.
+
+## 2026-12-05 — Treat AniList GraphQL no-match as no-match
+
+- A targeted read-only probe for `Aoi Bungaku` returned HTTP 404 with AniList's
+  GraphQL `Not Found.` error and `data.Media=null`, indicating a normal
+  no-match rather than an endpoint outage.
+- AniList requests now permit reading a bounded 404 response body and treat
+  only that exact GraphQL shape as no-match. Other/malformed 404 responses
+  remain errors; other sources retain normal HTTP 404 error handling.
+- Added tests for the expected no-match body, unexpected AniList 404 payloads,
+  and unchanged 404 handling for other sources.
+- Full suite: 95 tests passed; `py_compile` and `git diff --check` passed.
+- The old 50-title scan's error bodies were not retained, so it was not
+  possible to classify all six recorded AniList 404s retrospectively. No full
+  scan was repeated; no TorBox or runtime manifest mutation occurred.
+- Commit `e4fcca9` (`fix(discovery): handle AniList no-match responses`) pushed
+  to `origin/main`.

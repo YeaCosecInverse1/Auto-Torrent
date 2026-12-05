@@ -13,8 +13,8 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest validated code commit: `d2ba2c6`, pushed to `origin/main`.
-- Latest full automated test result: 92 passed.
+- Latest validated code commit: `e4fcca9`, pushed to `origin/main`.
+- Latest full automated test result: 95 passed.
 
 ## Read before acting
 
@@ -94,13 +94,14 @@ Discovery also supports `--output-dir` for isolated reports/checkpoints. The
 production manga file has 782 non-comment rows and parses to 780 unique titles.
 The post-policy sample completed 50/50 in 726.2 seconds with 925 candidates.
 Its two selected rows are review-only and their direct `.cbz` files were
-verified against the local cached file trees. Six AniList metadata requests
-returned HTTP 404; other applicable sources completed. The full production
-list has not been scanned. Output:
+verified against the local cached file trees. AniList source health recorded
+six HTTP 404s; a later probe confirmed that at least one such response is the
+API's normal GraphQL no-match shape. The original bodies were not retained, so
+the six old rows cannot be classified retrospectively. The client now handles
+that exact shape as no-match. The full production list has not been scanned. Output:
 `/tmp/opencode/discovery-manga-test-list-archive-20261205-rerun`.
-The six AniList 404s were genuine source errors. A later fix makes
-`source_health.csv` count failed query attempts correctly; no live scan has
-been rerun after that telemetry fix.
+The AniList attempt counter is also fixed for future source-health reports; no
+full live scan has been rerun after these metadata fixes.
 
 The existing shared legacy manga manifest has 762 rows, including 609 approved
 rows, but predates the archive attestation fields. A read-only cached-only

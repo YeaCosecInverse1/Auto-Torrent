@@ -247,7 +247,21 @@ Two regression tests cover those cases.
 `python3 -m unittest discover -s tests -q`: 92 tests passed.
 `python3 -m py_compile auto_torrent.py modules/*.py tests/*.py` and
 `git diff --check` passed. No live scan was rerun after this telemetry change;
-the external AniList 404s remain unresolved.
+the source-health telemetry fix was pushed in commit `d2ba2c6`.
+
+A subsequent bounded one-query probe for `Aoi Bungaku` returned HTTP 404 with
+AniList's GraphQL error `Not Found.` and `data.Media=null`. This is a normal
+metadata no-match. The scan's original response bodies were not retained, so
+the six old 404 rows cannot all be classified retrospectively. Commit
+`e4fcca9` now allows AniList's 404 body through the bounded HTTP reader and
+treats only that exact GraphQL response as no-match; unexpected/malformed
+responses remain errors and other sources still treat HTTP 404 as an error.
+Tests cover expected and unexpected AniList 404s and confirm other sources'
+behavior is unchanged. The targeted live probe returned `media_found=False`;
+the 50-title scan was not repeated.
+
+Full suite after this change: 95 tests passed; `py_compile` and
+`git diff --check` passed. Commit `e4fcca9` was pushed to `origin/main`.
 
 ## Live health checks
 

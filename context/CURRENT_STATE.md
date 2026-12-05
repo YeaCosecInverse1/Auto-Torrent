@@ -5,8 +5,8 @@ Last updated: 2026-12-05
 ## Source state
 
 - Branch: `main`
-- Latest validated code commit: `d2ba2c6` (pushed to `origin/main`).
-- Latest full automated test result: 92 passed.
+- Latest validated code commit: `e4fcca9` (pushed to `origin/main`).
+- Latest full automated test result: 95 passed.
 - Submission and Tag Sync require archive evidence matching the local inspected
   file-tree cache for the same info-hash; submission magnets must resolve to
   that hash.
@@ -51,12 +51,14 @@ latest Git commit.
   file-tree validation. Automatic Tag Sync eligibility was zero. Output:
   `/tmp/opencode/discovery-manga-test-list-archive-20261205-rerun`
 - `Stalker` had zero candidates after 31 ambiguous candidates were rejected.
-  AniList had 6 HTTP 404 errors; Nyaa, Tokyo Toshokan, Sukebei, and both
-  configured Prowlarr indexers completed their 50 title checks.
-- The recorded AniList failures were actual HTTP errors, but the old source
-  report undercounted attempted queries as zero. Commit `d2ba2c6` fixes attempt
-  telemetry while preserving `error` versus `partial_error` status. The
-  post-fix telemetry has unit coverage only; no new live scan was run.
+  The source report recorded six AniList HTTP 404s; Nyaa, Tokyo Toshokan,
+  Sukebei, and both configured Prowlarr indexers completed their 50 title checks.
+- A later one-query AniList probe returned the GraphQL `Not Found` payload with
+  `data.Media=null`, which is a normal metadata no-match. The old response
+  bodies were not retained. Commit `e4fcca9` treats only that exact response as
+  no-match; unexpected 404 payloads remain errors. Commit `d2ba2c6` also fixed
+  failed-attempt counts. Both changes have unit and targeted probe coverage;
+  the full 50-title scan was not rerun.
 - An initial scan attempt hit the 120-second harness limit at 5/50 and left
   partial isolated output at
   `/tmp/opencode/discovery-manga-test-list-archive-20261205-105621`.
