@@ -1,5 +1,23 @@
 # Known Issues and Risks
 
+## 2026-12-22 review disposition
+
+- Fixed discovery torrent-URL SSRF exposure with HTTP(S), public-address, and
+  redirect validation; legacy Nyaa downloads now reject off-origin redirects
+  before following. Residual DNS-rebinding risk remains because standard
+  library resolution is not pinned to the connection; see `SECURITY-REVIEW.md`.
+- Fixed archive evidence binding for newly inspected torrents. Older cache
+  entries without `info_hash_verified=true` fail closed and need reinspection.
+- Fixed TorBox check-cached response association: returned file-list metadata
+  must match the requested hash, including in the fallback request path.
+- Fixed managed queue scope so unapproved manifest rows are excluded.
+- Added an explicit English-likely submit override while keeping it labeled
+  unverified and excluded from automatic tagging. No independent manga
+  language-verification provider has been added.
+- Fixed stale test fingerprint expectation. Full offline suite now passes 105.
+- Historical operational issues below (Prowlarr HTTP 400s, AnimeTosho DNS, and
+  full-list scan caveats) remain uninvestigated by this review.
+
 ## 1. AnimeTosho DNS failure
 
 The anime smoke test recorded repeated:

@@ -1,12 +1,33 @@
 # Current State
 
-Last updated: 2026-12-05
+Last updated: 2026-12-22
+
+## 2026-12-22 audit follow-up
+
+- Targeted security/logic review findings were fixed: dynamic torrent URLs are
+  constrained to HTTP(S) hosts resolving publicly and redirects are checked;
+  downloaded torrent info dictionaries and TorBox file-list responses must
+  match the advertised info-hash;
+  archive attestations require hash-verified cache entries; queue managed scope
+  excludes unapproved manifest rows.
+- Existing cache entries without `info_hash_verified=true` are intentionally
+  rejected for manga archive attestation and require reinspection.
+- Discovery submission remains English-verified-only by default. The explicit
+  `--allow-english-likely` override can include likely rows, preserves the
+  likely label, warns, and does not permit automatic tagging.
+- Discovery candidate and selected-plan CSVs now explain score contributions
+  in `score_evidence`; manga verified CBZ/CBR evidence contributes to ranking.
+  `ranking_version=2` invalidates old selection checkpoints.
+- Automated suite: 107 tests passed; compilation and diff checks passed.
+- No live TorBox actions or external discovery scans were run.
+- Full findings and the DNS-rebinding residual limitation are documented in
+  `SECURITY-REVIEW.md`.
 
 ## Source state
 
 - Branch: `main`
-- Latest code commit: `3deec44` (pushed to `origin/main`).
-- Latest full automated test result: 97 passed.
+- Latest code commit: `ea2790e` (audit fixes and findings; handoff update follows).
+- Latest full automated test result: 107 passed (2026-12-22).
 - Submission and Tag Sync require archive evidence matching the local inspected
   file-tree cache for the same info-hash; submission magnets must resolve to
   that hash.

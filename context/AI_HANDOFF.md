@@ -1,6 +1,6 @@
 # AI Handoff Memory — Auto-Torrent
 
-Last updated: 2026-12-05
+Last updated: 2026-12-22
 
 ## Mission
 
@@ -13,9 +13,11 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: `3deec44`, pushed to `origin/main`; latest handoff
-  documentation commit is recorded by `git log`.
-- Latest full automated test result: 97 passed.
+- Latest code commit: `ea2790e` (audit fixes and findings); the handoff update
+  is a separate follow-up commit.
+- Latest full automated test result: 107 passed (2026-12-22).
+- The 2026-12-22 review fixes and residual DNS-rebinding limitation are in
+  `SECURITY-REVIEW.md`; no live TorBox action or production scan was run.
 - Before acting, check `git status --short --branch` and `git log -5 --oneline`;
   documentation and handoff commits may be newer than the latest code commit.
 
@@ -63,6 +65,16 @@ interpreted as `.cbz`.
 Discovery submission and Tag Sync also require archive evidence to match the
 local inspected file-tree cache for the same info-hash. Submission magnets must
 resolve to that exact hash; absent or mismatched evidence fails closed.
+New direct torrent inspections verify the raw bencoded info dictionary against
+the candidate info-hash before caching. Archive attestation requires the cache
+record's `info_hash_verified` marker; older unmarked entries need reinspection.
+TorBox file-list responses are checked against the exact requested hash before
+their file trees are cached.
+Discovery torrent URLs and redirects are limited to public HTTP(S), subject to
+the documented residual DNS-rebinding caveat. Managed queue scope excludes
+unapproved manifest rows. English-likely rows remain excluded from submission
+unless the operator explicitly passes `--allow-english-likely`; that override
+does not enable automatic tagging.
 
 ## Live test authorization
 

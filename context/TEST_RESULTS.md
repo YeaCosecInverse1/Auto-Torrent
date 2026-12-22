@@ -1,6 +1,36 @@
 # Test and Observation Results
 
-Last updated: 2026-12-05
+Last updated: 2026-12-22
+
+## 2026-12-22 security and logic review fixes
+
+Validation:
+
+```text
+python3 -m unittest discover -s tests -q
+Ran 107 tests ... OK
+python3 -m py_compile auto_torrent.py modules/*.py tests/*.py
+git diff --check
+```
+
+The review fixes constrain dynamic torrent URLs and redirects to public
+HTTP(S), verify raw torrent info-dictionary hashes before accepting file lists, bind TorBox
+file-list responses to exact requested hashes, require a hash-verification
+marker for archive evidence, and exclude
+unapproved manifest rows from managed queue scope. English-likely Discovery
+submission is available only through explicit `--allow-english-likely`, while
+retaining its unverified label and remaining ineligible for automatic tagging.
+Candidate and selected-plan CSVs now include score evidence, with verified
+CBZ/CBR packaging contributing to ranking. Old ranking checkpoints are
+invalidated.
+
+Added regression coverage for private-host rejection, info-hash mismatch,
+legacy cache rejection, queue approval scope, explicit English-likely override,
+score evidence, and the dynamic plan fingerprint assertion.
+
+No live TorBox mutation, credentials inspection, or network discovery scan was
+performed. See `SECURITY-REVIEW.md` for the detailed findings and residual
+DNS-rebinding limitation.
 
 ## Automated tests
 

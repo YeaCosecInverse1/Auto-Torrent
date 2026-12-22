@@ -1,5 +1,29 @@
 # Chronological History
 
+## 2026-12-22 — Security, queue, and Discovery audit
+
+- Constrained downloaded torrent URLs to HTTP(S) hosts resolving to public
+  addresses and revalidated redirect destinations; legacy Nyaa redirects are
+  rejected before following when they leave the source origin.
+- Verified bencoded torrent info-dictionary hashes against candidate hashes.
+  Added a cache verification marker; unmarked historic cache entries now fail
+  closed for manga archive attestation.
+- Bound TorBox check-cached file lists to their exact requested/returned
+  hashes, including the single-item fallback path.
+- Restricted managed queue scope to approved manifest rows, known submitted
+  hashes, and supervisor-evicted hashes.
+- Added the explicit `--allow-english-likely` discovery-submission override;
+  records remain labeled likely and cannot trigger automatic manga tagging.
+- Added transparent `score_evidence` factors to candidate and selected-plan
+  CSVs, including verified direct CBZ/CBR packaging.
+- Fixed the stale hard-coded plan fingerprint in a regression test.
+- Added `SECURITY-REVIEW.md`; documented residual DNS rebinding and historical
+  source availability issues.
+- Offline suite: 107 tests passed; compilation and diff checks passed. No live
+  TorBox actions or external scan were run.
+- Code and findings commit: `ea2790e`
+  (`fix(security): validate torrent identities and queue scope`).
+
 ## 2026-12-05 — Dashboard discovery visibility
 
 - Identified confusing warning about missing:
