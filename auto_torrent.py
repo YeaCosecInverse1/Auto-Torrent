@@ -276,8 +276,7 @@ def main(argv: list[str] | None = None) -> int:
         list_path = (
             paths.resolve_rel(args.list_path)
             if args.list_path
-            else paths.resolve_rel(cfg.default_manga_list)
-            or paths.media_list_dir("manga") / "list.md"
+            else paths.media_list_dir("manga") / "list.md"
         )
         if list_path is None or not list_path.is_file():
             print(f"Error: title list not found: {list_path}", file=sys.stderr)

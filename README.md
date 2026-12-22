@@ -202,7 +202,7 @@ instead of silently using a different built-in list.
 ### Build a title knowledge reference
 
 To gather openly licensed structured facts and related-work links for every
-unique title and alias in the configured manga list, run:
+unique title and alias in `lists/manga/list.md`, run:
 
 ```bash
 ./start.sh title-knowledge

@@ -6,6 +6,8 @@ Last updated: 2026-12-22
 
 - Added `./start.sh title-knowledge` to process configured-list aliases through
   throttled, checkpointed exact matches against Wikidata's CC0 structured data.
+  Its no-argument default is specifically `lists/manga/list.md`, not a setting
+  that could silently point at a different list.
   The output includes unverified QID candidates and related entity facts
   (series, parts, adaptation/sequence links, authors, genres, publication
   dates, language, country, and publisher).

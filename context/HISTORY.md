@@ -5,6 +5,8 @@
 - Added `title-knowledge` to create a sourced title/alias and related-work
   reference from Wikidata's CC0 structured data, with exact match candidates
   kept explicitly unverified.
+- Its no-argument input defaults directly to `lists/manga/list.md`, confirmed
+  to contain 780 unique title entries.
 - Uses 10-title requests by default, a six-second pause, atomic checkpoints,
   list-hash validation, and resumable partial batches. AniList mass collection
   is intentionally avoided due to its API terms.
