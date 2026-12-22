@@ -16,6 +16,8 @@
   register, not exhaustive internet scraping or a learned model.
 - Full offline suite: 119 tests passed; compilation, launcher help, and
   `git diff --check` passed. No live TorBox operation or external scan ran.
+- Code and handoff commit: `3177b0f`
+  (`feat(intelligence): interpret manga release evidence`).
 
 ## 2026-12-22 — Add Discovery Lazy Mode
 

@@ -13,7 +13,8 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: pending this session's evidence-bound Discovery update.
+- Latest code commit: `3177b0f` (evidence-bound Discovery status and manga
+  coverage updates).
 - Latest full automated test result for current worktree: 119 passed
   (2026-12-22).
 - Discovery now separates AniList lifecycle status from torrent coverage,
