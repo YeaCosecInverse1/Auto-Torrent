@@ -13,6 +13,8 @@
 - The runtime could not resolve `query.wikidata.org` in this environment. No
   external title facts were fetched, no 780-title reference was generated, and
   no Discovery or TorBox workflow was run.
+- Code and handoff commit: `6ae71de`
+  (`feat(intelligence): build sourced title knowledge reference`).
 
 ## 2026-12-22 — Bound Discovery status and manga coverage evidence
 

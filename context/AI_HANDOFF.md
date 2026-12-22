@@ -13,7 +13,7 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: pending this session's title knowledge update.
+- Latest code commit: `6ae71de` (sourced title knowledge reference workflow).
 - Latest full automated test result for current worktree: 124 passed
   (2026-12-22).
 - A resumable `title-knowledge` command now builds exact title/alias candidate
