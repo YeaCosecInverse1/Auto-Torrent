@@ -1,0 +1,57 @@
+# Discovery intelligence: evidence and limits
+
+This is a small, maintained evidence register for Discovery ranking. It is not
+an exhaustive catalog of manga groups, torrent trackers, or release lore.
+Discovery stays deterministic and uses public metadata plus verifiable local
+evidence; no local language model or network-wide scraping is required.
+
+## What the evidence can say
+
+- **Series lifecycle is not acquisition coverage.** AniList defines
+  `FINISHED`, `RELEASING`, `NOT_YET_RELEASED`, `CANCELLED`, and `HIATUS`.
+  `CANCELLED` means ended before completion; `HIATUS` is paused and may resume.
+  AniList's `chapters` and `volumes` are catalogue counts, not a guarantee that
+  translated chapters or torrent files exist. The report therefore displays
+  lifecycle separately from observed coverage, and only uses status from a
+  confident title match.
+- **Coverage has different strengths.** A title such as “complete” or a
+  chapter range is a release claim. A checked torrent file list is stronger
+  evidence for included files, but still does not establish language quality,
+  accurate translation, or a complete narrative. Hash identity and supported
+  manga archive checks remain independent gates.
+- **Tracker swarm counts are snapshots.** BitTorrent BEP 48 defines scrape
+  results such as `complete` and `incomplete` as counts reported by a tracker.
+  They are not a global, permanent availability measure. Seeders help estimate
+  current availability but do not prove a torrent is healthy or authentic.
+- **Filename conventions are useful but not universal.** The community
+  [Manga Filename Scheme](https://github.com/Daiz/manga-naming-scheme) uses
+  explicit volume and chapter ranges, and `x`/`y`/`z` suffixes for special or
+  subchapter numbering. Discovery counts explicit ordinary chapter ranges,
+  including the scheme's `d` prefix for four-digit chapters, but excludes
+  special-suffixed chapter numbers from regular sequential coverage. Other
+  naming dialects and unnumbered chapters may remain unclassified.
+- **Uploader/group names are not quality proofs.** Group reputation lists are
+  incomplete, change over time, and can be copied into unrelated releases.
+  Discovery does not infer a manga group's trustworthiness from its name.
+  Cross-index sightings, trusted/uploader labels, and release quality tags stay
+  secondary signals; they do not override file inspection, language review,
+  or exact-hash checks.
+
+## Sources
+
+- [AniList Media API reference](https://docs.anilist.co/reference/object/media)
+  — media status and catalogue fields.
+- [AniList MediaStatus enum](https://github.com/AniList/docs/blob/master/docs/reference/enum/mediastatus.md)
+  — lifecycle meanings.
+- [Manga Filename Scheme](https://github.com/Daiz/manga-naming-scheme)
+  — a community parsing convention, not a universal standard.
+- [BitTorrent BEP 48](https://www.bittorrent.org/beps/bep_0048.html)
+  — tracker scrape response semantics.
+- [Nyaa source repository](https://github.com/nyaadevs/nyaa)
+  — implementation reference; indexer/site fields remain source-reported data.
+
+These references support cautious interpretation, not a claim that every
+candidate has been independently verified. AniList is the only lifecycle
+catalogue currently wired into Discovery; disagreements among catalogues,
+translation status, scanlation-group histories, and content-level quality
+still require review or a separately validated data source.

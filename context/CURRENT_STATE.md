@@ -2,6 +2,21 @@
 
 Last updated: 2026-12-22
 
+## 2026-12-22 evidence-bound Discovery update
+
+- Discovery reports now explain AniList lifecycle states separately from torrent
+  coverage. Suggested, non-confident metadata matches no longer populate
+  confirmed lifecycle status in `coverage.csv` or `REPORT.md`.
+- Manga coverage parsing recognizes `d`-prefixed four-digit chapter ranges and
+  avoids counting special `x`/`y`/`z` or fractional chapter notation as regular
+  sequential chapters. `ranking_version=3` invalidates prior saved result state.
+- `INTELLIGENCE_KNOWLEDGE.md` records source-backed interpretation and limits
+  for AniList status, community filename conventions, tracker snapshots, and
+  uploader/group indicators.
+- Full offline suite: 119 tests passed. Python compilation, launcher help,
+  `git diff --check`, and a manual common-secret-pattern scan passed.
+- No live TorBox operation or external Discovery scan was run.
+
 ## 2026-12-22 audit follow-up
 
 - Targeted security/logic review findings were fixed: dynamic torrent URLs are

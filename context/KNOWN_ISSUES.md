@@ -1,5 +1,20 @@
 # Known Issues and Risks
 
+## 2026-12-22 Discovery knowledge limits
+
+- Lifecycle data currently comes only from AniList. A confident match does not
+  verify translation/release availability, and status/counts can be stale or
+  differ from other catalogues.
+- Manga filename parsing uses conservative explicit chapter/volume markers.
+  Special `x`/`y`/`z` chapter suffixes and fractional chapters are deliberately
+  not counted as ordinary sequential chapters; unnumbered chapters and other
+  naming dialects may remain unclassified.
+- Discovery still has no feedback-trained ranker or independently validated
+  scanlation-group reputation dataset. Group names, uploader labels, and
+  cross-index sightings must not be treated as proof of authenticity or quality.
+- The applied source interpretations and their limits are documented in
+  `INTELLIGENCE_KNOWLEDGE.md`. No live data scan was run for this update.
+
 ## 2026-12-22 review disposition
 
 - Fixed discovery torrent-URL SSRF exposure with HTTP(S), public-address, and

@@ -1,5 +1,22 @@
 # Chronological History
 
+## 2026-12-22 — Bound Discovery status and manga coverage evidence
+
+- Added AniList lifecycle explanations for confident metadata matches and
+  separated series status from torrent coverage in reports.
+- Prevented suggested-only AniList matches from being written as confirmed
+  status in `coverage.csv` or `REPORT.md`.
+- Updated manga chapter parsing to recognize `d`-prefixed four-digit chapters
+  and avoid treating fractional or special `x`/`y`/`z` notation as regular
+  sequential chapter coverage.
+- Bumped `ranking_version` to 3 so saved scan results are not silently reused
+  after parser semantics change.
+- Added `INTELLIGENCE_KNOWLEDGE.md` with authoritative/community source links,
+  applied evidence boundaries, and known gaps. This is a bounded evidence
+  register, not exhaustive internet scraping or a learned model.
+- Full offline suite: 119 tests passed; compilation, launcher help, and
+  `git diff --check` passed. No live TorBox operation or external scan ran.
+
 ## 2026-12-22 — Add Discovery Lazy Mode
 
 - Made dashboard menu option 1 preview and then submit the eligible selected

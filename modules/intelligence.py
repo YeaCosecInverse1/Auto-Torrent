@@ -629,6 +629,19 @@ def _normal(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def anilist_status_note(status: Any) -> str:
+    """Explain lifecycle status without treating it as torrent coverage evidence."""
+    notes = {
+        "FINISHED": "AniList reports the series has finished; this does not prove all chapters are available in the selected torrents.",
+        "RELEASING": "AniList reports the series is still releasing; its chapter or episode total may change.",
+        "NOT_YET_RELEASED": "AniList reports the series has not yet been released.",
+        "HIATUS": "AniList reports the series is paused and may resume; it is not marked finished.",
+        "CANCELLED": "AniList reports the series ended before completion; a fully covered listed count is not a complete story.",
+    }
+    normalized = str(status or "").strip().upper()
+    return notes.get(normalized, "AniList does not provide a recognized lifecycle status.")
+
+
 def quality_tags(title: str) -> list[str]:
     """Extract explicit technical/release markers; tags are evidence, not guarantees."""
     t = title.casefold()
@@ -719,13 +732,22 @@ def coverage_from_text(texts: Iterable[str], media: str) -> tuple[list[str], str
 
     # Manga: enumerate explicit volumes and chapters/ranges, not generic numbers.
     vol = re.compile(r"\b(?:vol(?:ume)?s?|v)\.?\s*0*(\d{1,3})(?:\s*[-~–—]\s*(?:v(?:ol(?:ume)?)?\.?\s*)?0*(\d{1,3}))?", re.I)
-    ch = re.compile(r"\b(?:ch(?:apter)?s?|c)\.?\s*0*(\d{1,4})(?:\.\d+)?(?:\s*[-~–—]\s*(?:ch(?:apter)?s?\.?\s*)?0*(\d{1,4}))?", re.I)
+    ch = re.compile(
+        r"\b(?:ch(?:apter)?s?|[cd])\.?\s*0*(\d{1,4})([xyz]\d{1,3})?"
+        r"(?:\s*[-~–—]\s*(?:(?:ch(?:apter)?s?|[cd])\.?\s*)?0*(\d{1,4})([xyz]\d{1,3})?)?"
+        r"(?![\d.]|[xyz]\d)",
+        re.I,
+    )
     for m in vol.finditer(blob):
         a = int(m.group(1)); b = int(m.group(2) or a)
         if 0 < a <= b <= 300 and b - a <= 250:
             found.update(f"vol:{n}" for n in range(a, b + 1))
     for m in ch.finditer(blob):
-        a = int(m.group(1)); b = int(m.group(2) or a)
+        # x/y/z suffixes identify special or subchapter numbering in common
+        # manga archive conventions, not ordinary sequential chapter numbers.
+        if m.group(2):
+            continue
+        a = int(m.group(1)); b = int(m.group(3) or a)
         if 0 < a <= b <= 5000 and b - a <= 1000:
             found.update(f"ch:{n}" for n in range(a, b + 1))
     kinds = {x.split(":", 1)[0] for x in found}
@@ -1268,7 +1290,7 @@ class DiscoveryEngine:
         scan_options = {
             "media_filter_version": 2,
             "title_filter_version": 3,
-            "ranking_version": 2,
+            "ranking_version": 3,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
             "prowlarr_url": prowlarr_url if prowlarr_key else "",
             "prowlarr_configured": bool(prowlarr_key),
@@ -1667,13 +1689,17 @@ class DiscoveryEngine:
                          "selection_reason": entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, ""),
                          "manga_archive_verified": str(archive_policy.get("accepted") is True).lower(),
                          "manga_archive_formats": ", ".join(archive_policy.get("accepted_extensions", []))})
-        coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "completion_status", "denominator_confidence", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
+        coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "series_status_note", "completion_status", "denominator_confidence", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
         with (out_dir / "coverage.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=coverage_fields); w.writeheader()
             for entry in state["entries"]:
                 cov = entry.get("coverage", {}); meta = entry.get("metadata", {})
-                w.writerow({"media_title": entry["display_name"], "metadata_match": meta.get("title_english") or meta.get("title_romaji") or "",
-                    "metadata_similarity": meta.get("similarity", ""), "status": meta.get("status", ""),
+                matched_meta = meta.get("matched") is True
+                series_status = meta.get("status") if matched_meta else ""
+                matched_title = (meta.get("title_english") or meta.get("title_romaji") or "") if matched_meta else ""
+                w.writerow({"media_title": entry["display_name"], "metadata_match": matched_title,
+                    "metadata_similarity": meta.get("similarity", ""), "status": series_status or "",
+                     "series_status_note": anilist_status_note(series_status) if series_status else "",
                      "completion_status": cov.get("completion_status", "unknown"),
                      "denominator_confidence": cov.get("denominator_confidence", "unknown"),
                     "expected_count": cov.get("expected_count", 0), "covered_count": cov.get("covered_count", 0),
@@ -1728,10 +1754,18 @@ class DiscoveryEngine:
             meta_label = "AniList match" if meta.get("matched") else "No confident metadata match"
             lines.append(f"### {entry['display_name']}")
             lines.append(f"- Metadata: {meta_label}" + (f" ({meta.get('similarity', 0):.0%})" if meta.get("matched") else ""))
-            if meta.get("status"): lines.append(f"- Status: {meta.get('status')} | expected count: episodes={meta.get('episodes')}, chapters={meta.get('chapters')}, volumes={meta.get('volumes')}")
+            if meta.get("matched") and meta.get("status"):
+                status = str(meta["status"]).upper()
+                lines.append(
+                    f"- AniList series status: {status} — {anilist_status_note(status)} "
+                    f"| expected count: episodes={meta.get('episodes')}, "
+                    f"chapters={meta.get('chapters')}, volumes={meta.get('volumes')}"
+                )
             if meta.get("coverage_expectation"): lines.append(f"- Completion denominator: {meta.get('coverage_expectation')}")
-            if str(meta.get("status", "")).upper() in ("RELEASING", "NOT_YET_RELEASED"):
-                lines.append("- Warning: AniList marks this title as not fully finished; the episode/chapter denominator may change.")
+            if meta.get("matched") and str(meta.get("status", "")).upper() in (
+                "RELEASING", "NOT_YET_RELEASED", "HIATUS", "CANCELLED",
+            ):
+                lines.append("- Warning: series lifecycle status is not equivalent to torrent coverage or a complete story.")
             if meta.get("suggested_match"):
                 lines.append(f"- Warning: Suggested metadata match only — {meta.get('title_english') or meta.get('title_romaji') or 'check AniList'}; no completeness claim is based on it.")
             lines.append(f"- Candidate torrents: **{entry.get('candidate_count', 0)}** | selected plan: **{len(entry.get('selected_plan', []))}**")

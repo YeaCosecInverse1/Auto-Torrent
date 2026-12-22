@@ -191,6 +191,10 @@ reinspected or refreshed.
 Candidate and selected-plan CSVs include `score_evidence`, showing which
 language, swarm, cache, source-corroboration, quality, coverage, and packaging
 signals contributed to each ranking.
+`coverage.csv` and `REPORT.md` also distinguish AniList lifecycle status from
+torrent coverage; only confident AniList matches contribute status claims.
+See [`INTELLIGENCE_KNOWLEDGE.md`](INTELLIGENCE_KNOWLEDGE.md) for the sources,
+filename interpretation, and evidence limits behind Discovery ranking.
 Discovery does not classify arbitrary list entries perfectly, so mixed lists
 should still be reviewed; the dashboard now makes the list choice explicit
 instead of silently using a different built-in list.

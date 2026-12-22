@@ -13,9 +13,15 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: `78f3fbb` (end-to-end Lazy Mode).
-- Latest full automated test result for current worktree: 115 passed
+- Latest code commit: pending this session's evidence-bound Discovery update.
+- Latest full automated test result for current worktree: 119 passed
   (2026-12-22).
+- Discovery now separates AniList lifecycle status from torrent coverage,
+  excludes suggested-only metadata status claims, and interprets explicit manga
+  chapter notation more conservatively. `ranking_version=3` invalidates old
+  saved scan results. See `INTELLIGENCE_KNOWLEDGE.md` for sources and limits.
+- No live TorBox operation or external Discovery scan was performed for this
+  update.
 - Lazy Mode is the full Discovery-to-TorBox entry point at menu 1: it prompts
   for a manga list and source options (supplemental sources are on by default),
   runs Discovery/ranking including unknown-language suggestions, approves

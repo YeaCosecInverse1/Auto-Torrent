@@ -25,6 +25,7 @@ from modules.intelligence import (
     _media_filter_reason,
     _PublicRedirectHandler,
     _validate_public_http_url,
+    anilist_status_note,
     coverage_from_text,
     score_release,
     score_release_evidence,
@@ -176,6 +177,21 @@ class CoverageParsingTests(unittest.TestCase):
         units, kind, _ = coverage_from_text(["Example Vol. 1-3 Ch. 001-004"], "manga")
         self.assertEqual(set(units), {"vol:1", "vol:2", "vol:3", "ch:1", "ch:2", "ch:3", "ch:4"})
         self.assertEqual(kind, "mixed")
+
+    def test_manga_special_chapters_do_not_count_as_regular_chapters(self):
+        units, _, _ = coverage_from_text(
+            ["Series c010x1 c011.5 c012y2 c013z1"], "manga",
+        )
+        self.assertEqual(units, [])
+
+    def test_manga_four_digit_d_chapter_and_special_range(self):
+        units, _, _ = coverage_from_text(
+            ["Series c998-999 d1000-1002 c1003-1005x1"], "manga",
+        )
+        self.assertEqual(
+            units,
+            [f"ch:{number}" for number in range(998, 1006)],
+        )
 
     def test_media_filter_rejects_music_and_wrong_source_categories(self):
         music = Release(
@@ -331,6 +347,54 @@ class SelectionTests(unittest.TestCase):
         selected, coverage = select_coverage_plan([unknown], {"vol:1"})
         self.assertEqual(selected, [])
         self.assertIn("language unknown", coverage["rejection_reasons"][unknown.info_hash])
+
+
+class MetadataReportTests(unittest.TestCase):
+    def test_anilist_status_notes_separate_lifecycle_from_coverage(self):
+        self.assertIn("finished", anilist_status_note("FINISHED"))
+        self.assertIn("still releasing", anilist_status_note("RELEASING"))
+        self.assertIn("paused", anilist_status_note("HIATUS"))
+        self.assertIn("ended before completion", anilist_status_note("CANCELLED"))
+        self.assertIn("not yet been released", anilist_status_note("NOT_YET_RELEASED"))
+        self.assertIn("recognized lifecycle status", anilist_status_note(None))
+
+    def test_suggested_match_status_is_not_reported_as_confirmed(self):
+        with tempfile.TemporaryDirectory() as td:
+            engine = DiscoveryEngine(Path(td))
+            out_dir = Path(td) / "report"
+            out_dir.mkdir()
+            state = {
+                "list_path": "titles.txt",
+                "global_sources": {},
+                "entries": [{
+                    "display_name": "Example Manga",
+                    "metadata": {
+                        "matched": False,
+                        "suggested_match": True,
+                        "title_english": "Similar Manga",
+                        "similarity": 0.76,
+                        "status": "HIATUS",
+                    },
+                    "coverage": {},
+                    "candidate_count": 0,
+                    "selected_plan": [],
+                    "candidates": [],
+                    "source_status": {},
+                }],
+            }
+            engine._write_outputs(
+                out_dir, state, "manga", min_seeders=2,
+                include_unknown_language=False,
+            )
+            engine._write_report(out_dir, state, "manga")
+
+            with (out_dir / "coverage.csv").open(encoding="utf-8", newline="") as f:
+                row = next(csv.DictReader(f))
+            report = (out_dir / "REPORT.md").read_text(encoding="utf-8")
+            self.assertEqual(row["status"], "")
+            self.assertEqual(row["series_status_note"], "")
+            self.assertNotIn("AniList series status: HIATUS", report)
+            self.assertIn("Suggested metadata match only", report)
 
 
 class CacheTests(unittest.TestCase):
@@ -513,12 +577,15 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                 row = next(csv.DictReader(f))
             self.assertEqual(row["percent"], "100.0")
             self.assertEqual(row["completion_status"], "title-claimed-complete-needs-file-list-check")
+            self.assertEqual(row["status"], "FINISHED")
+            self.assertIn("does not prove all chapters", row["series_status_note"])
             self.assertEqual(inspected, [release.info_hash])
             state = __import__("json").loads((out / "scan_state.json").read_text(encoding="utf-8"))
             entry = state["entries"][0]
             self.assertEqual(entry["candidate_count"], 1)
             self.assertEqual(entry["source_status"]["nyaa"]["title_filtered"], 1)
             self.assertEqual(state["scan_options"]["title_filter_version"], 3)
+            self.assertEqual(state["scan_options"]["ranking_version"], 3)
             with (out / "source_health.csv").open(encoding="utf-8", newline="") as f:
                 health = list(csv.DictReader(f))
             nyaa_health = next(row for row in health if row["source"] == "nyaa")

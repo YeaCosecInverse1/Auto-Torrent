@@ -2,6 +2,27 @@
 
 Last updated: 2026-12-22
 
+## 2026-12-22 evidence-bound Discovery update
+
+Validation:
+
+```text
+python3 -m unittest discover -s tests -q
+Ran 119 tests ... OK
+python3 -m py_compile auto_torrent.py modules/*.py tests/*.py
+./start.sh help
+git diff --check
+```
+
+Added explicit AniList lifecycle notes for confident title matches, kept
+suggested matches from making status claims, and improved manga coverage parsing
+for `d`-prefixed four-digit chapters while excluding special `x`/`y`/`z`
+suffixes and fractional chapters from regular sequential coverage. Bumped
+`ranking_version` to 3 so saved results are reprocessed. Added
+`INTELLIGENCE_KNOWLEDGE.md` with source links and evidence limits. Manual
+common-secret-pattern scan found no matches. No live TorBox operation or
+external Discovery scan was run.
+
 ## 2026-12-22 Lazy Mode
 
 Validation:
