@@ -1,5 +1,19 @@
 # Chronological History
 
+## 2026-12-22 — Add resumable CC0 title knowledge builder
+
+- Added `title-knowledge` to create a sourced title/alias and related-work
+  reference from Wikidata's CC0 structured data, with exact match candidates
+  kept explicitly unverified.
+- Uses 10-title requests by default, a six-second pause, atomic checkpoints,
+  list-hash validation, and resumable partial batches. AniList mass collection
+  is intentionally avoided due to its API terms.
+- 124 offline tests passed; compilation, CLI help, diff checks, and common
+  secret-pattern scan passed.
+- The runtime could not resolve `query.wikidata.org` in this environment. No
+  external title facts were fetched, no 780-title reference was generated, and
+  no Discovery or TorBox workflow was run.
+
 ## 2026-12-22 — Bound Discovery status and manga coverage evidence
 
 - Added AniList lifecycle explanations for confident metadata matches and

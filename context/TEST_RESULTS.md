@@ -2,6 +2,28 @@
 
 Last updated: 2026-12-22
 
+## 2026-12-22 title knowledge collection workflow
+
+Validation:
+
+```text
+python3 -m unittest discover -s tests -q
+Ran 124 tests ... OK
+python3 -m py_compile auto_torrent.py modules/*.py tests/*.py
+./start.sh title-knowledge --help
+git diff --check
+```
+
+Added a resumable title knowledge command using exact case-insensitive
+Wikidata label/alias matches in batches of at most 20 titles, default 10, with
+a six-second default delay. It writes CC0 source QIDs, candidate descriptions,
+related structured facts, query timestamps, and no-match records; candidates
+are always marked unverified. Tests mock Wikidata responses and cover parsing,
+facts, empty matches, resume, and changed-list safety. A direct single-title
+endpoint probe failed DNS resolution (`query.wikidata.org`), so no external
+facts were retrieved and the 780-title reference was not created. No production
+Discovery scan or TorBox action was run.
+
 ## 2026-12-22 evidence-bound Discovery update
 
 Validation:

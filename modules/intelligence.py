@@ -50,6 +50,295 @@ DEFAULT_TIMEOUT = 20
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 CACHE_TTL_SECONDS = 10 * 60
 PROWLARR_CATEGORY_BY_MEDIA = {"anime": "5000", "manga": "7000"}
+WIKIDATA_SPARQL_ENDPOINT = "https://query.wikidata.org/sparql"
+WIKIDATA_QUERY_USER_AGENT = (
+    "Auto-Torrent/1.0 (https://github.com/YeaCosecInverse1/Auto-Torrent; "
+    "CC0 title metadata lookup)"
+)
+WIKIDATA_FACT_PROPERTIES = (
+    "P31", "P50", "P170", "P179", "P527", "P361", "P144", "P155",
+    "P156", "P4969", "P941", "P136", "P577", "P407", "P495", "P123",
+    "P364",
+)
+
+
+def read_title_alias_list(path: Path) -> list[tuple[str, list[str]]]:
+    entries: list[tuple[str, list[str]]] = []
+    seen: set[str] = set()
+    for raw in path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        aliases = list(dict.fromkeys(x.strip() for x in line.split("|") if x.strip()))
+        if not aliases:
+            continue
+        key = _normal(aliases[0])
+        if key and key not in seen:
+            seen.add(key)
+            entries.append((aliases[0], aliases))
+    return entries
+
+
+def _sparql_string(value: str) -> str:
+    return json.dumps(value, ensure_ascii=True)
+
+
+def build_wikidata_title_query(entries: list[tuple[str, list[str]]]) -> str:
+    values = []
+    for title, aliases in entries:
+        for alias in aliases:
+            values.append(f"({_sparql_string(title)} {_sparql_string(alias)})")
+    if not values:
+        raise ValueError("at least one title is required")
+    properties = " ".join(f"wdt:{prop}" for prop in WIKIDATA_FACT_PROPERTIES)
+    return f"""PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+PREFIX schema: <http://schema.org/>
+PREFIX wikibase: <http://wikiba.se/ontology#>
+PREFIX bd: <http://www.bigdata.com/rdf#>
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+SELECT ?listTitle ?queryAlias ?matchedAlias ?item ?itemLabel ?itemDescription
+?property ?propertyLabel ?object ?objectLabel WHERE {{
+  VALUES (?listTitle ?queryAlias) {{ {' '.join(values)} }}
+  ?item (rdfs:label|skos:altLabel) ?matchedAlias .
+  FILTER(LCASE(STR(?matchedAlias)) = LCASE(STR(?queryAlias)))
+  OPTIONAL {{
+    ?item schema:description ?itemDescription .
+    FILTER(LANG(?itemDescription) = "en")
+  }}
+  OPTIONAL {{
+    ?item ?property ?object .
+    VALUES ?property {{ {properties} }}
+  }}
+  SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en,ja,ko,zh". }}
+}}
+LIMIT 5001"""
+
+
+class WikidataTitleKnowledge:
+    """Build a checkpointed title reference from CC0 Wikidata facts."""
+
+    def __init__(self, *, timeout: int = 45, request_delay: float = 6.0):
+        self.timeout = timeout
+        self.request_delay = request_delay
+
+    def _query_batch(
+        self, entries: list[tuple[str, list[str]]]
+    ) -> dict[str, dict[str, dict[str, Any]]]:
+        query = build_wikidata_title_query(entries)
+        payload = urllib.parse.urlencode({"query": query, "format": "json"}).encode()
+        response = _json_request(
+            WIKIDATA_SPARQL_ENDPOINT,
+            method="POST",
+            payload=payload,
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "Accept": "application/sparql-results+json",
+                "User-Agent": WIKIDATA_QUERY_USER_AGENT,
+            },
+            timeout=self.timeout,
+            max_bytes=MAX_RESPONSE_BYTES,
+        )
+        bindings = ((response or {}).get("results") or {}).get("bindings")
+        if not isinstance(bindings, list):
+            raise ValueError("Wikidata returned an invalid SPARQL results document")
+        if len(bindings) > 5000:
+            raise ValueError("Wikidata batch exceeded 5,000 rows; reduce --batch-size")
+
+        by_title: dict[str, dict[str, dict[str, Any]]] = {}
+        for row in bindings:
+            if not isinstance(row, dict):
+                continue
+            title = str((row.get("listTitle") or {}).get("value", ""))
+            item_url = str((row.get("item") or {}).get("value", ""))
+            qid = item_url.rsplit("/", 1)[-1]
+            if not title or not re.fullmatch(r"Q\d+", qid):
+                continue
+            candidate = by_title.setdefault(title, {}).setdefault(qid, {
+                "qid": qid,
+                "label": str((row.get("itemLabel") or {}).get("value", "")),
+                "description": str((row.get("itemDescription") or {}).get("value", "")),
+                "matched_aliases": [],
+                "facts": {},
+                "wikidata_url": f"https://www.wikidata.org/wiki/{qid}",
+                "confidence": "exact-label-candidate-unverified",
+            })
+            matched_alias = str((row.get("matchedAlias") or {}).get("value", ""))
+            if matched_alias and matched_alias not in candidate["matched_aliases"]:
+                candidate["matched_aliases"].append(matched_alias)
+            property_url = str((row.get("property") or {}).get("value", ""))
+            property_id = property_url.rsplit("/", 1)[-1]
+            if not re.fullmatch(r"P\d+", property_id):
+                continue
+            object_binding = row.get("object") or {}
+            object_value = str(object_binding.get("value", ""))
+            if not object_value:
+                continue
+            object_id = object_value.rsplit("/", 1)[-1] if object_value.startswith("http") else ""
+            fact = {
+                "value": object_value,
+                "label": str((row.get("objectLabel") or {}).get("value", "")),
+                "entity_id": object_id if re.fullmatch(r"Q\d+", object_id) else "",
+                "datatype": str(object_binding.get("datatype", "")),
+                "language": str(object_binding.get("xml:lang", "")),
+                "property_label": str((row.get("propertyLabel") or {}).get("value", "")),
+            }
+            facts = candidate["facts"].setdefault(property_id, [])
+            if fact not in facts:
+                facts.append(fact)
+
+        for candidate_map in by_title.values():
+            for candidate in candidate_map.values():
+                candidate["matched_aliases"].sort(key=str.casefold)
+                for facts in candidate["facts"].values():
+                    facts.sort(key=lambda fact: (fact["label"].casefold(), fact["value"]))
+        return by_title
+
+    def build(
+        self,
+        list_path: Path,
+        output_dir: Path,
+        *,
+        batch_size: int = 10,
+        max_titles: int | None = None,
+        refresh: bool = False,
+    ) -> Path:
+        if batch_size < 1 or batch_size > 20:
+            raise ValueError("batch_size must be between 1 and 20")
+        if max_titles is not None and max_titles < 1:
+            raise ValueError("max_titles must be positive")
+        entries = read_title_alias_list(list_path)
+        if not entries:
+            raise ValueError("title list has no entries")
+        list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        state_path = output_dir / "title_knowledge.json"
+        progress_path = output_dir / "title_knowledge_progress.json"
+        if state_path.exists() and not refresh:
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            if state.get("list_sha256") != list_hash:
+                raise ValueError(
+                    "existing knowledge checkpoint belongs to a different list; "
+                    "use --refresh to preserve it as a backup and rebuild"
+                )
+            prior = state.get("records")
+        else:
+            if state_path.exists():
+                backup_path = state_path.with_name(
+                    f"{state_path.name}.bak.{int(time.time())}"
+                )
+                shutil.copy2(state_path, backup_path)
+            prior = None
+
+        previous = {
+            str(record.get("title")): record
+            for record in prior or []
+            if isinstance(record, dict)
+        }
+        records: list[dict[str, Any]] = []
+        for title, aliases in entries:
+            record = previous.get(title)
+            if (
+                not isinstance(record, dict)
+                or record.get("aliases") != aliases
+                or record.get("query_status") != "complete"
+            ):
+                record = {
+                    "title": title, "aliases": aliases,
+                    "query_status": "pending", "candidates": [],
+                }
+            records.append(record)
+        state = {
+            "schema_version": 1,
+            "source": "Wikidata Query Service",
+            "source_url": WIKIDATA_SPARQL_ENDPOINT,
+            "license": "CC0-1.0",
+            "list_path": str(list_path.resolve()),
+            "list_sha256": list_hash,
+            "generated_epoch": int(time.time()),
+            "status": "running",
+            "total_titles": len(records),
+            "completed_titles": sum(r["query_status"] == "complete" for r in records),
+            "records": records,
+        }
+        atomic_write_text(state_path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+        atomic_write_text(progress_path, json.dumps({
+            "status": state["status"],
+            "completed_titles": state["completed_titles"],
+            "total_titles": state["total_titles"],
+            "current_title": "",
+            "updated_epoch": int(time.time()),
+        }, ensure_ascii=False, indent=2) + "\n")
+
+        pending = [i for i, record in enumerate(records) if record["query_status"] != "complete"]
+        if max_titles is not None:
+            pending = pending[:max_titles]
+        for offset in range(0, len(pending), batch_size):
+            indices = pending[offset:offset + batch_size]
+            batch = [entries[index] for index in indices]
+            try:
+                matches = self._query_batch(batch)
+            except Exception as exc:
+                state["status"] = "partial_error"
+                state["last_error"] = f"{type(exc).__name__}: {exc}"
+                state["generated_epoch"] = int(time.time())
+                atomic_write_text(state_path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+                atomic_write_text(progress_path, json.dumps({
+                    "status": state["status"],
+                    "completed_titles": state["completed_titles"],
+                    "total_titles": state["total_titles"],
+                    "current_title": batch[0][0],
+                    "detail": state["last_error"],
+                    "updated_epoch": int(time.time()),
+                }, ensure_ascii=False, indent=2) + "\n")
+                raise
+            fetched = int(time.time())
+            for index in indices:
+                title, aliases = entries[index]
+                candidates = list(matches.get(title, {}).values())
+                candidates.sort(key=lambda item: (
+                    0 if _normal(item["label"]) == _normal(title) else 1,
+                    item["label"].casefold(), item["qid"],
+                ))
+                records[index] = {
+                    "title": title, "aliases": aliases,
+                    "query_status": "complete",
+                    "queried_epoch": fetched,
+                    "candidate_count": len(candidates),
+                    "candidates": candidates,
+                }
+            state["records"] = records
+            state["completed_titles"] = sum(r["query_status"] == "complete" for r in records)
+            state["generated_epoch"] = fetched
+            state.pop("last_error", None)
+            state["status"] = "running"
+            atomic_write_text(state_path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+            atomic_write_text(progress_path, json.dumps({
+                "status": state["status"],
+                "completed_titles": state["completed_titles"],
+                "total_titles": state["total_titles"],
+                "current_title": batch[-1][0],
+                "updated_epoch": fetched,
+            }, ensure_ascii=False, indent=2) + "\n")
+            if offset + batch_size < len(pending) and self.request_delay > 0:
+                time.sleep(self.request_delay)
+
+        state["records"] = records
+        state["completed_titles"] = sum(r["query_status"] == "complete" for r in records)
+        state["status"] = (
+            "complete" if state["completed_titles"] == state["total_titles"]
+            else "partial"
+        )
+        state["generated_epoch"] = int(time.time())
+        atomic_write_text(state_path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+        atomic_write_text(progress_path, json.dumps({
+            "status": state["status"],
+            "completed_titles": state["completed_titles"],
+            "total_titles": state["total_titles"],
+            "current_title": "",
+            "updated_epoch": state["generated_epoch"],
+        }, ensure_ascii=False, indent=2) + "\n")
+        return state_path
 
 
 def _media_filter_reason(release: "Release", media: str) -> str:
@@ -986,19 +1275,7 @@ class DiscoveryEngine:
         atomic_write_text(progress_path, json.dumps(progress, ensure_ascii=False, indent=2) + "\n")
 
     def _load_list(self, path: Path) -> list[tuple[str, list[str]]]:
-        entries = []
-        seen = set()
-        for raw in path.read_text(encoding="utf-8-sig").splitlines():
-            line = raw.strip()
-            if not line or line.startswith("#"):
-                continue
-            aliases = list(dict.fromkeys(x.strip() for x in line.split("|") if x.strip()))
-            if not aliases:
-                continue
-            key = _normal(aliases[0])
-            if key and key not in seen:
-                seen.add(key); entries.append((aliases[0], aliases))
-        return entries
+        return read_title_alias_list(path)
 
     def _search_one(self, source: Any, query: str, media: str, report: dict[str, Any]) -> list[Release]:
         try:

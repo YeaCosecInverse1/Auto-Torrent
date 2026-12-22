@@ -18,6 +18,7 @@ from modules.intelligence import (
     AniListClient,
     Release,
     ResponseCache,
+    WikidataTitleKnowledge,
     _TokyoRowParser,
     _candidate_matches_titles,
     _http_bytes,
@@ -26,6 +27,7 @@ from modules.intelligence import (
     _PublicRedirectHandler,
     _validate_public_http_url,
     anilist_status_note,
+    build_wikidata_title_query,
     coverage_from_text,
     score_release,
     score_release_evidence,
@@ -395,6 +397,132 @@ class MetadataReportTests(unittest.TestCase):
             self.assertEqual(row["series_status_note"], "")
             self.assertNotIn("AniList series status: HIATUS", report)
             self.assertIn("Suggested metadata match only", report)
+
+
+class WikidataTitleKnowledgeTests(unittest.TestCase):
+    def test_query_matches_exact_aliases_and_limits_facts_to_known_fields(self):
+        query = build_wikidata_title_query([
+            ('A "Quoted" Title', ['A "Quoted" Title', "Quoted Alias"]),
+        ])
+        self.assertIn(r'A \"Quoted\" Title', query)
+        self.assertIn("LCASE(STR(?matchedAlias))", query)
+        self.assertIn("wdt:P179", query)
+        self.assertIn("LIMIT 5001", query)
+        self.assertNotIn("wikibase:mwapi", query)
+
+    def test_wikidata_rows_preserve_source_and_related_entity_provenance(self):
+        response = {
+            "results": {"bindings": [{
+                "listTitle": {"value": "Example Manga"},
+                "matchedAlias": {"value": "Example Alt"},
+                "item": {"value": "http://www.wikidata.org/entity/Q123"},
+                "itemLabel": {"value": "Example Manga"},
+                "itemDescription": {"value": "Japanese manga series"},
+                "property": {"value": "http://www.wikidata.org/prop/direct/P179"},
+                "propertyLabel": {"value": "part of the series"},
+                "object": {"value": "http://www.wikidata.org/entity/Q456"},
+                "objectLabel": {"value": "Example Franchise"},
+            }]},
+        }
+        builder = WikidataTitleKnowledge(timeout=3, request_delay=0)
+        with patch("modules.intelligence._json_request", return_value=response) as request:
+            results = builder._query_batch([("Example Manga", ["Example Manga", "Example Alt"])])
+
+        args, kwargs = request.call_args
+        self.assertEqual(args[0], "https://query.wikidata.org/sparql")
+        self.assertEqual(kwargs["method"], "POST")
+        self.assertIn("Auto-Torrent", kwargs["headers"]["User-Agent"])
+        self.assertIn("github.com/YeaCosecInverse1/Auto-Torrent", kwargs["headers"]["User-Agent"])
+        candidate = results["Example Manga"]["Q123"]
+        self.assertEqual(candidate["matched_aliases"], ["Example Alt"])
+        self.assertEqual(candidate["facts"]["P179"][0]["entity_id"], "Q456")
+        self.assertEqual(candidate["facts"]["P179"][0]["label"], "Example Franchise")
+        self.assertEqual(candidate["confidence"], "exact-label-candidate-unverified")
+
+    def test_title_knowledge_build_records_candidates_and_no_matches(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            title_list = root / "titles.txt"
+            title_list.write_text(
+                "Example Manga | Example Alt\nUnmatched Work\n",
+                encoding="utf-8",
+            )
+            builder = WikidataTitleKnowledge(timeout=3, request_delay=0)
+            candidate = {
+                "qid": "Q123", "label": "Example Manga",
+                "description": "Japanese manga series",
+                "matched_aliases": ["Example Manga"],
+                "facts": {"P179": [{
+                    "value": "http://www.wikidata.org/entity/Q456",
+                    "label": "Example Franchise", "entity_id": "Q456",
+                    "datatype": "", "language": "", "property_label": "part of",
+                }]},
+                "wikidata_url": "https://www.wikidata.org/wiki/Q123",
+                "confidence": "exact-label-candidate-unverified",
+            }
+            with patch.object(
+                builder, "_query_batch",
+                return_value={"Example Manga": {"Q123": candidate}},
+            ) as query_batch:
+                state_path = builder.build(title_list, root / "out", batch_size=1)
+
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["status"], "complete")
+            self.assertEqual(state["license"], "CC0-1.0")
+            self.assertEqual(state["completed_titles"], 2)
+            self.assertEqual(query_batch.call_count, 2)
+            matched, unmatched = state["records"]
+            self.assertEqual(matched["candidate_count"], 1)
+            self.assertEqual(
+                matched["candidates"][0]["confidence"],
+                "exact-label-candidate-unverified",
+            )
+            self.assertEqual(
+                matched["candidates"][0]["facts"]["P179"][0]["entity_id"],
+                "Q456",
+            )
+            self.assertEqual(unmatched["candidate_count"], 0)
+            self.assertEqual(unmatched["query_status"], "complete")
+
+    def test_title_knowledge_resumes_pending_titles_without_requerying_done(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            title_list = root / "titles.txt"
+            title_list.write_text("One\nTwo\nThree\n", encoding="utf-8")
+            output = root / "out"
+            builder = WikidataTitleKnowledge(timeout=3, request_delay=0)
+            with patch.object(
+                builder, "_query_batch", return_value={},
+            ) as first_batch:
+                partial_path = builder.build(
+                    title_list, output, batch_size=1, max_titles=1,
+                )
+            self.assertEqual(first_batch.call_count, 1)
+            self.assertEqual(
+                json.loads(partial_path.read_text(encoding="utf-8"))["status"],
+                "partial",
+            )
+
+            with patch.object(
+                builder, "_query_batch", return_value={},
+            ) as resumed:
+                final_path = builder.build(title_list, output, batch_size=1)
+            self.assertEqual(resumed.call_count, 2)
+            final_state = json.loads(final_path.read_text(encoding="utf-8"))
+            self.assertEqual(final_state["status"], "complete")
+            self.assertEqual(final_state["completed_titles"], 3)
+
+    def test_title_knowledge_refuses_mismatched_checkpoint_without_refresh(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            title_list = root / "titles.txt"
+            title_list.write_text("One\n", encoding="utf-8")
+            builder = WikidataTitleKnowledge(timeout=3, request_delay=0)
+            with patch.object(builder, "_query_batch", return_value={}):
+                builder.build(title_list, root / "out")
+            title_list.write_text("Changed\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "different list"):
+                builder.build(title_list, root / "out")
 
 
 class CacheTests(unittest.TestCase):

@@ -1,5 +1,17 @@
 # Known Issues and Risks
 
+## 2026-12-22 title knowledge collection blocked by network
+
+- The new `title-knowledge` command is implemented and its parsing, checkpoint,
+  alias matching, source provenance, and resume behavior are covered by mocked
+  tests. Its live Wikidata endpoint probe could not resolve
+  `query.wikidata.org` in this environment, so no title facts were fetched and
+  no complete knowledge file exists yet.
+- Run `./start.sh title-knowledge` on a network-enabled host to populate the
+  configured list. Output remains explicitly unverified until QID matches are
+  reviewed. The command does not query AniList in bulk, torrent indexes, or
+  TorBox.
+
 ## 2026-12-22 Discovery knowledge limits
 
 - Lifecycle data currently comes only from AniList. A confident match does not

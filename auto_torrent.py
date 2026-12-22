@@ -103,6 +103,18 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_dis.add_argument("--no-resume", dest="resume", action="store_false", default=True, help="Ignore saved per-title checkpoints and rescan all titles (old state is backed up)")
     p_dis.add_argument("--timeout", type=int, default=20, help="Per-request network timeout in seconds (default: 20)")
 
+    p_knowledge = sub.add_parser(
+        "title-knowledge",
+        help="Build a sourced CC0 Wikidata title/relationship reference (no torrent or TorBox calls)",
+    )
+    p_knowledge.add_argument("list_path", nargs="?", default=None, help="Pipe-separated title list (default: configured manga list)")
+    p_knowledge.add_argument("--output-dir", default=None, help="Knowledge output directory (default: database/discovery/knowledge)")
+    p_knowledge.add_argument("--batch-size", type=int, default=10, help="Titles per Wikidata request, 1-20 (default: 10)")
+    p_knowledge.add_argument("--max-titles", type=int, default=None, help="Process at most this many pending titles, then resume later")
+    p_knowledge.add_argument("--delay-seconds", type=float, default=6.0, help="Pause between request batches (minimum: 5 seconds)")
+    p_knowledge.add_argument("--timeout", type=int, default=45, help="Per-request timeout in seconds (default: 45)")
+    p_knowledge.add_argument("--refresh", action="store_true", help="Rebuild from scratch, preserving an existing output as a timestamped backup")
+
     p_mig = sub.add_parser("migrate", help="Non-destructively import old Manga Finder/OutPut into database/manga/")
     p_mig.add_argument("source_dir", help="Path to old OutPut folder")
     p_mig.add_argument("--media", choices=plugin_names, default="manga")
@@ -257,6 +269,84 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd is None or args.cmd == "dashboard":
         media = getattr(args, "media", "manga")
         return run_dashboard(paths, reg, active_media=media)
+
+    if args.cmd == "title-knowledge":
+        from modules.intelligence import WikidataTitleKnowledge
+
+        list_path = (
+            paths.resolve_rel(args.list_path)
+            if args.list_path
+            else paths.resolve_rel(cfg.default_manga_list)
+            or paths.media_list_dir("manga") / "list.md"
+        )
+        if list_path is None or not list_path.is_file():
+            print(f"Error: title list not found: {list_path}", file=sys.stderr)
+            return 2
+        if args.batch_size < 1 or args.batch_size > 20:
+            print("Error: --batch-size must be between 1 and 20.", file=sys.stderr)
+            return 2
+        if args.max_titles is not None and args.max_titles < 1:
+            print("Error: --max-titles must be positive.", file=sys.stderr)
+            return 2
+        if args.delay_seconds < 5 or args.delay_seconds > 600:
+            print("Error: --delay-seconds must be between 5 and 600.", file=sys.stderr)
+            return 2
+        if args.timeout < 3 or args.timeout > 120:
+            print("Error: --timeout must be between 3 and 120 seconds.", file=sys.stderr)
+            return 2
+        default_output_dir = paths.db_dir / "discovery" / "knowledge"
+        output_dir = (
+            paths.resolve_rel(args.output_dir)
+            if args.output_dir else default_output_dir
+        )
+        if output_dir is None:
+            output_dir = default_output_dir
+
+        print("Auto-Torrent title knowledge — Wikidata CC0 structured facts", flush=True)
+        print(f"List: {list_path}", flush=True)
+        print(f"Output: {output_dir / 'title_knowledge.json'}", flush=True)
+        print(
+            "This batches exact title/alias matches and related structured facts. "
+            "Candidates remain unverified; no torrent indexes or TorBox endpoints are contacted.",
+            flush=True,
+        )
+        try:
+            builder = WikidataTitleKnowledge(
+                timeout=args.timeout,
+                request_delay=args.delay_seconds,
+            )
+            result_path = builder.build(
+                list_path,
+                output_dir,
+                batch_size=args.batch_size,
+                max_titles=args.max_titles,
+                refresh=args.refresh,
+            )
+        except KeyboardInterrupt:
+            progress_path = output_dir / "title_knowledge_progress.json"
+            if progress_path.is_file():
+                try:
+                    progress = json.loads(progress_path.read_text(encoding="utf-8"))
+                    progress["status"] = "interrupted"
+                    progress["detail"] = "Stopped by user; checkpoint preserved for resume"
+                    progress["updated_epoch"] = int(time.time())
+                    atomic_write_text(progress_path, json.dumps(progress, ensure_ascii=False, indent=2) + "\n")
+                except (OSError, ValueError):
+                    pass
+            print("\n[STOPPED] Knowledge build interrupted; completed title batches are resumable.", file=sys.stderr)
+            return 130
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"[TITLE KNOWLEDGE] Build stopped: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
+        state = json.loads(result_path.read_text(encoding="utf-8"))
+        print(
+            f"[TITLE KNOWLEDGE] {state['completed_titles']}/{state['total_titles']} "
+            f"title records complete ({state['status']}).",
+            flush=True,
+        )
+        print(f"Reference: {result_path}", flush=True)
+        print(f"Progress: {output_dir / 'title_knowledge_progress.json'}", flush=True)
+        return 0 if state["status"] == "complete" else 1
 
     if args.cmd == "discover":
         from modules.intelligence import DiscoveryEngine

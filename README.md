@@ -199,6 +199,31 @@ Discovery does not classify arbitrary list entries perfectly, so mixed lists
 should still be reviewed; the dashboard now makes the list choice explicit
 instead of silently using a different built-in list.
 
+### Build a title knowledge reference
+
+To gather openly licensed structured facts and related-work links for every
+unique title and alias in the configured manga list, run:
+
+```bash
+./start.sh title-knowledge
+```
+
+This uses exact case-insensitive label/alias matches from Wikidata's CC0
+structured data. Candidates remain **unverified** because titles can be
+ambiguous; review the QID and description before treating a match as the same
+work. The checkpointed JSON is written to
+`database/discovery/knowledge/title_knowledge.json`, with source QIDs, related
+entities, queried fields, and a progress file. It does not search torrent
+indexes, download media, or contact TorBox.
+
+Use `--max-titles 25` to build a resumable partial reference, then rerun the
+same command to continue. The default request batch is 10 titles with a
+six-second pause between batches. Existing checkpoints are matched to the
+input-list hash; `--refresh` preserves the old output as a timestamped backup
+before rebuilding. AniList data is not bulk-copied: AniList's API terms prohibit
+hoarding or mass collection, so its status lookups remain limited to ordinary
+Discovery queries.
+
 The strict native-source choice is:
 
 ```text

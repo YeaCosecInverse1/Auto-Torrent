@@ -1,9 +1,10 @@
 # Discovery intelligence: evidence and limits
 
-This is a small, maintained evidence register for Discovery ranking. It is not
-an exhaustive catalog of manga groups, torrent trackers, or release lore.
-Discovery stays deterministic and uses public metadata plus verifiable local
-evidence; no local language model or network-wide scraping is required.
+This is a maintained evidence register for Discovery and the separate
+checkpointed `title-knowledge` command. It is not an exhaustive catalog of
+manga groups, torrent trackers, or release lore. Discovery stays deterministic
+and uses public metadata plus verifiable local evidence; no local language
+model or torrent-network scraping is required for title enrichment.
 
 ## What the evidence can say
 
@@ -36,6 +37,18 @@ evidence; no local language model or network-wide scraping is required.
   Cross-index sightings, trusted/uploader labels, and release quality tags stay
   secondary signals; they do not override file inspection, language review,
   or exact-hash checks.
+- **Bulk title reference uses Wikidata, not AniList.** The `title-knowledge`
+  command queries exact case-insensitive labels/aliases in small,
+  checkpointed batches and stores only selected CC0 structured fields:
+  instance/type, author/creator, series, adaptation/sequence links, genre,
+  publication date, language, country, and publisher. Each QID is a candidate,
+  not an automatic identity assertion; unmatched titles remain explicit.
+  Facts are limited to what Wikidata contributors have entered and may be
+  missing, stale, or contradictory.
+- **AniList is not bulk-harvested.** AniList's terms prohibit data hoarding and
+  mass collection. Its status and counts remain queried per title within the
+  normal Discovery flow; this project does not build a persistent 780-title
+  AniList dump.
 
 ## Sources
 
@@ -47,11 +60,19 @@ evidence; no local language model or network-wide scraping is required.
   — a community parsing convention, not a universal standard.
 - [BitTorrent BEP 48](https://www.bittorrent.org/beps/bep_0048.html)
   — tracker scrape response semantics.
+- [Wikidata Query Service](https://query.wikidata.org/)
+  — CC0 structured-data lookup endpoint, used with throttled batches and
+  source QIDs preserved in output.
+- [Wikidata licensing](https://www.wikidata.org/wiki/Wikidata:Licensing)
+  — structured data is released under CC0.
+- [AniList API terms](https://github.com/AniList/docs/blob/master/docs/guide/terms-of-use.md)
+  — prohibits hoarding and mass collection.
 - [Nyaa source repository](https://github.com/nyaadevs/nyaa)
   — implementation reference; indexer/site fields remain source-reported data.
 
 These references support cautious interpretation, not a claim that every
-candidate has been independently verified. AniList is the only lifecycle
-catalogue currently wired into Discovery; disagreements among catalogues,
-translation status, scanlation-group histories, and content-level quality
-still require review or a separately validated data source.
+candidate has been independently verified. AniList remains the Discovery
+lifecycle catalogue, while Wikidata supplies a separately sourced,
+human-reviewable title/relationship reference. Neither proves translated
+release availability, scanlation-group trustworthiness, or content-level
+quality.

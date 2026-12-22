@@ -2,6 +2,23 @@
 
 Last updated: 2026-12-22
 
+## 2026-12-22 title knowledge collection workflow
+
+- Added `./start.sh title-knowledge` to process configured-list aliases through
+  throttled, checkpointed exact matches against Wikidata's CC0 structured data.
+  The output includes unverified QID candidates and related entity facts
+  (series, parts, adaptation/sequence links, authors, genres, publication
+  dates, language, country, and publisher).
+- The current manga list has 780 unique title entries. The reference has **not**
+  been populated in this environment: a one-title endpoint probe failed DNS
+  resolution for `query.wikidata.org`; do not present this as completed data.
+- AniList is not bulk-harvested because its terms prohibit hoarding/mass
+  collection. Wikidata candidates are not fed into automatic ranking or title
+  matching until a human confirms identity.
+- Full offline suite: 124 tests passed. Python compilation, CLI help,
+  `git diff --check`, and a local common-secret-pattern scan passed.
+- No production Discovery scan or TorBox action was run.
+
 ## 2026-12-22 evidence-bound Discovery update
 
 - Discovery reports now explain AniList lifecycle states separately from torrent

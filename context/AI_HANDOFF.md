@@ -13,10 +13,17 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: `3177b0f` (evidence-bound Discovery status and manga
-  coverage updates).
-- Latest full automated test result for current worktree: 119 passed
+- Latest code commit: pending this session's title knowledge update.
+- Latest full automated test result for current worktree: 124 passed
   (2026-12-22).
+- A resumable `title-knowledge` command now builds exact title/alias candidate
+  matches plus related structured facts from Wikidata CC0. It has not populated
+  the 780-title list in this environment: even a one-title Wikidata endpoint
+  probe failed DNS resolution. On a network-enabled host, run
+  `./start.sh title-knowledge`; it writes to
+  `database/discovery/knowledge/title_knowledge.json`, in 10-title request
+  batches with a 6-second pause. `--max-titles 25` makes a bounded resumable
+  pass. Do not treat QID candidates as verified identities.
 - Discovery now separates AniList lifecycle status from torrent coverage,
   excludes suggested-only metadata status claims, and interprets explicit manga
   chapter notation more conservatively. `ranking_version=3` invalidates old
