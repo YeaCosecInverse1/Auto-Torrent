@@ -13,8 +13,7 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest pushed code commit: `20bac3a` (initial Lazy Mode); the full-workflow
-  follow-up is currently uncommitted.
+- Latest code commit: `78f3fbb` (end-to-end Lazy Mode).
 - Latest full automated test result for current worktree: 115 passed
   (2026-12-22).
 - Lazy Mode is the full Discovery-to-TorBox entry point at menu 1: it prompts

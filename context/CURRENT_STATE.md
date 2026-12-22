@@ -41,8 +41,7 @@ Last updated: 2026-12-22
 ## Source state
 
 - Branch: `main`
-- Latest pushed code commit: `20bac3a` (prior Lazy Mode implementation); the
-  full-workflow follow-up is in progress.
+- Latest code commit: `78f3fbb` (end-to-end Lazy Mode).
 - Latest full automated test result for current worktree: 115 passed
   (2026-12-22).
 - Submission and Tag Sync require archive evidence matching the local inspected
