@@ -425,15 +425,26 @@ def _run_cli(paths: AutoTorrentPaths, *args: str) -> int:
     return int(completed.returncode)
 
 
-def _run_discovery(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[str], str]) -> None:
-    """Run Discovery Intelligence from the dashboard."""
+def _run_discovery(
+    paths: AutoTorrentPaths,
+    cfg: Settings,
+    input_fn: Callable[[str], str],
+    *,
+    media_override: str | None = None,
+    include_supplemental_sources: bool = False,
+    include_unknown_language: bool = False,
+) -> bool:
+    """Run Discovery Intelligence and report whether it completed successfully."""
     print("\n=== Discovery Intelligence (READ-ONLY) ===")
     print("This searches configured public sources and updates local discovery reports/catalogue.")
     print("It does NOT submit torrents to TorBox or download torrent payloads.")
-    discovery_media = _prompt("Media type (manga/anime)", "manga", input_fn=input_fn).casefold()
+    discovery_media = (
+        media_override
+        or _prompt("Media type (manga/anime)", "manga", input_fn=input_fn)
+    ).casefold()
     if discovery_media not in ("manga", "anime"):
         print("[PROBLEM] Choose exactly manga or anime.")
-        return
+        return False
     default_list = (
         cfg.default_manga_list
         if discovery_media == "manga"
@@ -442,23 +453,35 @@ def _run_discovery(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[s
     list_path = _pick_list_file(paths, discovery_media, default_list, input_fn)
     if not list_path or not list_path.is_file():
         print(f"[PROBLEM] Discovery list not found: {list_path}")
-        return
+        return False
     print(f"[INFO] List: {list_path}")
-    include_sukebei = _confirm("Include Sukebei supplementary results?", False, input_fn=input_fn)
-    use_prowlarr = _confirm("Use configured Prowlarr indexers?", False, input_fn=input_fn)
+    include_sukebei = _confirm(
+        "Include Sukebei supplementary results?",
+        include_supplemental_sources,
+        input_fn=input_fn,
+    )
+    use_prowlarr = _confirm(
+        "Use configured Prowlarr indexers?",
+        include_supplemental_sources,
+        input_fn=input_fn,
+    )
     source_policy = ["Nyaa", "Tokyo Toshokan"]
     if include_sukebei:
         source_policy.append("Sukebei")
     if use_prowlarr:
         source_policy.append("Prowlarr")
     print(f"[INFO] Sources: {', '.join(source_policy)}")
-    if _confirm(f"Start {discovery_media} discovery now?", True, input_fn=input_fn):
-        discovery_args = ["discover", discovery_media]
-        if not include_sukebei:
-            discovery_args.append("--no-sukebei")
-        if not use_prowlarr:
-            discovery_args.append("--no-prowlarr")
-        _run_cli(paths, *discovery_args, str(list_path))
+    if not _confirm(f"Start {discovery_media} discovery now?", True, input_fn=input_fn):
+        print("[Discovery] Cancelled.")
+        return False
+    discovery_args = ["discover", discovery_media]
+    if not include_sukebei:
+        discovery_args.append("--no-sukebei")
+    if not use_prowlarr:
+        discovery_args.append("--no-prowlarr")
+    if include_unknown_language:
+        discovery_args.append("--include-unknown-language")
+    return _run_cli(paths, *discovery_args, str(list_path)) == 0
 
 
 def _run_lazy_mode(
@@ -467,15 +490,31 @@ def _run_lazy_mode(
     active_media: str,
     input_fn: Callable[[str], str],
 ) -> None:
-    """Submit every eligible row in the completed manga Discovery plan sequentially."""
+    """Run manga Discovery, approve its selected plan, then submit it in rate-limited waves."""
     if active_media != "manga":
         print("Lazy Mode currently supports manga Discovery plans only.")
         return
+    print("\n=== Lazy Mode: Discovery through TorBox ===")
+    print("This runs Discovery and ranking, auto-approves eligible selected-plan rows,")
+    print("then submits and tags them. Raw search results are not all auto-approved.")
+    if not _run_discovery(
+        paths,
+        cfg,
+        input_fn,
+        media_override="manga",
+        include_supplemental_sources=True,
+        include_unknown_language=True,
+    ):
+        print("[Lazy Mode] Discovery did not complete successfully; no submission was started.")
+        return
+
     try:
         from .torbox import materialize_discovery_submit_plan
 
         manifest_path, progress_path, plan_count = materialize_discovery_submit_plan(
-            paths.media_db_dir("manga"), allow_english_likely=True
+            paths.media_db_dir("manga"),
+            allow_english_likely=True,
+            allow_unknown_language=True,
         )
     except Exception as exc:
         print(f"[Lazy Mode] Could not prepare the Discovery selection: {type(exc).__name__}: {exc}")
@@ -488,15 +527,23 @@ def _run_lazy_mode(
         f"\n[Lazy Mode] Prepared {plan_count} selected Discovery release(s) as approved."
     )
     print("Only selected-plan rows with hash-verified direct CBZ/CBR evidence are included.")
-    print("English-likely rows remain labeled unverified; this mode includes them by request.")
-    print("Submission order: cached items first, then uncached items sequentially.")
-    print("Manga tags are applied in a background worker while submissions continue.")
+    print("English-likely and language-unknown rows remain labeled unverified and are included by request.")
+    print(
+        f"Submission order: cached items first; at most {cfg.max_uncached} uncached "
+        f"submissions per {cfg.cooldown_minutes} minutes."
+    )
+    print("Uncached submissions are sequential; manga tags run in the background.")
+    print(
+        f"Queue supervision: {'ON' if cfg.manage_queue_during_cooldown else 'OFF'}; "
+        f"drain after submission waves: {'ON' if cfg.drain_queue_after_waves else 'OFF'}."
+    )
 
     options: dict[str, Any] = {
         "mode": "smart",
-        "repeat": False,
-        "max_uncached": max(1, plan_count),
-        "max_batches": 1,
+        "repeat": True,
+        "max_uncached": cfg.max_uncached,
+        "cooldown_minutes": cfg.cooldown_minutes,
+        "max_batches": max(1, plan_count),
         "include_addons": True,
         "include_backups": True,
         "check_mylist": True,
@@ -504,11 +551,15 @@ def _run_lazy_mode(
         "submit_delay": cfg.submit_delay,
         "uncached_delay": cfg.uncached_delay,
         "torbox_seed_mode": cfg.torbox_seed_mode,
-        "manage_queue": False,
-        "drain_queue": False,
+        "manage_queue": cfg.manage_queue_during_cooldown,
+        "drain_queue": cfg.drain_queue_after_waves,
+        "queue_config": _queue_cfg_from_settings(cfg),
+        "queue_lock_path": paths.queue_lock_path(),
+        "trackers_path": paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
         "manifest_path_override": manifest_path,
         "progress_path_override": progress_path,
         "allow_english_likely": True,
+        "allow_unknown_language": True,
         "lazy_mode": True,
     }
     rc = run_submit_waves(
@@ -524,7 +575,8 @@ def _run_lazy_mode(
 
     if not _confirm(
         f"Start Lazy Mode LIVE for all {plan_count} selected releases? "
-        "This adds torrents to TorBox and applies the 'manga' tag.",
+        f"This applies the {cfg.max_uncached}-uncached-per-{cfg.cooldown_minutes}-minute "
+        "limit, submits to TorBox, applies the 'manga' tag, and uses the configured queue controls.",
         False,
         input_fn=input_fn,
     ):
@@ -569,7 +621,7 @@ def run_dashboard(
         ui = _Ui()
         _print_banner(paths, reg, active_media, cfg)
         ui.section("Workflow")
-        ui.menu_item("1", "Lazy Mode", "approve selected Discovery plan; cached-first sequential TorBox submission")
+        ui.menu_item("1", "Lazy Mode", "run Discovery, rank/approve eligible rows, submit + tag with X/Y rate limits")
         ui.menu_item("2", "Fetch / Update Metadata", "search sources and inspect cached file trees")
         ui.menu_item("3", "Export & Rank Offline", "build magnets, manifest, audit and batches")
         ui.menu_item("4", "Review & Triage Queue", "approve or reject candidates safely")

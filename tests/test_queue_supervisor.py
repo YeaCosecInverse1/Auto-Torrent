@@ -41,6 +41,47 @@ class ManagedQueueScopeTests(unittest.TestCase):
                 {hashes["approved"], hashes["submitted"]},
             )
 
+    def test_discovery_manifest_overrides_are_used_for_scope_and_archive_cache(self):
+        info_hash = "5" * 40
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db_dir = base / "database" / "manga"
+            manifest = db_dir / "discovery_submit" / "manifest-lazy.csv"
+            progress = db_dir / "discovery_submit" / "progress-lazy.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(
+                f"info_hash,approved\n{info_hash},yes\n",
+                encoding="utf-8",
+            )
+            progress.write_text('{"submitted": []}\n', encoding="utf-8")
+            with patch("modules.queue_supervisor.load_trackers", return_value=[]), \
+                 patch("modules.queue_supervisor.load_queue_state", return_value={"evicted": {}}):
+                supervisor = TorBoxQueueSupervisor(
+                    db_dir,
+                    client=object(),
+                    runtime=QueueRuntime(),
+                    manifest_path_override=manifest,
+                    progress_path_override=progress,
+                )
+            self.assertEqual(supervisor._load_managed_hashes(), {info_hash})
+            self.assertEqual(
+                supervisor.archive_cache_dir,
+                base / "cache" / "intelligence-torrent-files",
+            )
+
+            with patch(
+                "modules.torbox.load_eligible_rows",
+                return_value=([{"info_hash": info_hash}], {}),
+            ) as load_rows:
+                self.assertTrue(supervisor._has_local_pending_waves())
+            load_rows.assert_called_once_with(
+                manifest,
+                progress,
+                archive_cache_dir=base / "cache" / "intelligence-torrent-files",
+                include_addons=True,
+                include_backups=False,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

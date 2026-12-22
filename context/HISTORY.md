@@ -12,6 +12,11 @@
 - Added regression coverage for preview/cancel behavior, cached-first ordering,
   sequential uncached API calls, concurrent tagging, and persisted tag status.
 - No live TorBox action was performed.
+- Follow-up change makes menu 1 run Discovery and ranking itself, then uses the
+  configured uncached-per-cooldown limit and queue settings for all selected
+  rows. Optional supplementary sources are enabled by default; unknown-language
+  suggestions are included in ranking and remain labeled unverified. Incomplete
+  rate-limited waves are reported for resume. No need to run menu 10 first.
 
 ## 2026-12-22 — Security, queue, and Discovery audit
 

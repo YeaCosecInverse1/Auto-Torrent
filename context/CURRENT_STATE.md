@@ -19,10 +19,12 @@ Last updated: 2026-12-22
 - Discovery candidate and selected-plan CSVs now explain score contributions
   in `score_evidence`; manga verified CBZ/CBR evidence contributes to ranking.
   `ranking_version=2` invalidates old selection checkpoints.
-- Lazy Mode is menu option 1 after Discovery (menu 10) completes. It previews,
-  requires explicit live confirmation, materializes only eligible selected-plan
-  manga rows, submits cached first and uncached sequentially, and tags in a
-  background worker. See `README.md` for limits and behavior.
+- Lazy Mode at menu option 1 runs Discovery itself, ranks candidates, approves
+  eligible selected-plan manga rows (including unknown-language suggestions),
+  previews, and requires explicit live confirmation. It queries optional
+  sources by default, submits cached first, and caps uncached submissions at
+  the configured X per Y cooldown; tagging runs concurrently and queue settings
+  apply. Incomplete waves return a nonzero result and can resume. See `README.md`.
 - No live TorBox actions or external discovery scans were run for Lazy Mode.
 - Full findings and the DNS-rebinding residual limitation are documented in
   `SECURITY-REVIEW.md`.
@@ -32,15 +34,17 @@ Last updated: 2026-12-22
 - Lazy Mode is implemented and documented. Its fake-client regression test
   verifies cached-first ordering, sequential uncached API calls, concurrent
   tagging, and persisted tag status.
-- Full offline suite: 110 tests passed. Python compilation, launcher help, and
+- Full offline suite: 115 tests passed. Python compilation, launcher help, and
   `git diff --check` passed.
 - No live TorBox submission, tag change, queue control, or external scan was run.
 
 ## Source state
 
 - Branch: `main`
-- Latest code commit: `20bac3a` (Discovery Lazy Mode); handoff update follows.
-- Latest full automated test result: 107 passed (2026-12-22).
+- Latest pushed code commit: `20bac3a` (prior Lazy Mode implementation); the
+  full-workflow follow-up is in progress.
+- Latest full automated test result for current worktree: 115 passed
+  (2026-12-22).
 - Submission and Tag Sync require archive evidence matching the local inspected
   file-tree cache for the same info-hash; submission magnets must resolve to
   that hash.

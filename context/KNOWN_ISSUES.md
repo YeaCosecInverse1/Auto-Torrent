@@ -13,9 +13,9 @@
 - Fixed managed queue scope so unapproved manifest rows are excluded.
 - Added an explicit English-likely submit override while keeping it labeled
   unverified. It remains excluded from automatic tagging in the regular submit
-  and tag-sync workflows; explicitly confirmed Lazy Mode can tag selected
-  English-likely rows. No independent manga language-verification provider has
-  been added.
+  and tag-sync workflows; explicitly confirmed Lazy Mode can include and tag
+  selected English-likely and unknown-language rows. No independent manga
+  language-verification provider has been added.
 - Fixed stale test fingerprint expectation. The prior full offline suite passed
   107 tests; Lazy Mode coverage is recorded in `TEST_RESULTS.md`.
 - Historical operational issues below (Prowlarr HTTP 400s, AnimeTosho DNS, and

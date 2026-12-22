@@ -59,6 +59,7 @@ def load_auto_tag_selection(
     include_backups: bool = False,
     allow_legacy_fallback: bool = False,
     allow_english_likely: bool = False,
+    allow_unknown_language: bool = False,
 ) -> tuple[set[str] | None, Path]:
     """Load discovery selected hashes as the live submitter's manga-tag gate.
 
@@ -84,6 +85,8 @@ def load_auto_tag_selection(
             allowed_languages = {"english_verified"}
             if allow_english_likely:
                 allowed_languages.add("english_likely")
+            if allow_unknown_language:
+                allowed_languages.add("unknown")
             if language not in allowed_languages:
                 continue
             if not manga_archive_row_is_verified(row, cache_dir=archive_cache_dir):
@@ -781,6 +784,7 @@ def materialize_discovery_submit_plan(
     db_dir: Path,
     *,
     allow_english_likely: bool = False,
+    allow_unknown_language: bool = False,
 ) -> tuple[Path, Path, int]:
     """Create a versioned submission manifest from selected_plan.csv.
 
@@ -796,6 +800,8 @@ def materialize_discovery_submit_plan(
     fingerprint_input = plan_bytes
     if allow_english_likely:
         fingerprint_input += b"\0allow_english_likely=1"
+    if allow_unknown_language:
+        fingerprint_input += b"\0allow_unknown_language=1"
     plan_hash = hashlib.sha256(fingerprint_input).hexdigest()[:16]
     with plan_path.open("r", newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
@@ -818,6 +824,8 @@ def materialize_discovery_submit_plan(
         allowed_languages = {"english_verified"}
         if allow_english_likely:
             allowed_languages.add("english_likely")
+        if allow_unknown_language:
+            allowed_languages.add("unknown")
         if language not in allowed_languages:
             rejected += 1
             continue
@@ -839,7 +847,11 @@ def materialize_discovery_submit_plan(
             "review_reason": (
                 "English-verified release selected by current coverage/quality planner"
                 if language == "english_verified"
-                else "English-likely release included by explicit operator override; verify language before live submission"
+                else (
+                    "English-likely release included by explicit operator override; verify language before live submission"
+                    if language == "english_likely"
+                    else "Language-unknown release included by explicit operator override; verify language before live submission"
+                )
             ),
             "coverage_type": "",
             "coverage_summary": (row.get("coverage_units") or "").strip(),
@@ -859,7 +871,15 @@ def materialize_discovery_submit_plan(
             "source": (row.get("source") or "").strip(),
         })
     if not manifest_rows:
-        language_label = "English-verified or English-likely" if allow_english_likely else "English-verified"
+        language_label = (
+            "English-verified, English-likely, or unknown"
+            if allow_english_likely and allow_unknown_language
+            else "English-verified or English-likely"
+            if allow_english_likely
+            else "English-verified or unknown"
+            if allow_unknown_language
+            else "English-verified"
+        )
         raise ValueError(
             f"No {language_label} releases with a matching inspected .cbr/.cbz file tree in {plan_path}. "
             "Nothing will be submitted. Refresh discovery and inspect the selected-plan output."
@@ -882,7 +902,15 @@ def materialize_discovery_submit_plan(
     tmp.replace(manifest_path)
     print(f"[discovery-submit] Source plan: {plan_path}")
     print(f"[discovery-submit] Plan fingerprint: {plan_hash}")
-    language_label = "English-verified/likely" if allow_english_likely else "English-verified"
+    language_label = (
+        "English-verified/likely/unknown"
+        if allow_english_likely and allow_unknown_language
+        else "English-verified/likely"
+        if allow_english_likely
+        else "English-verified/unknown"
+        if allow_unknown_language
+        else "English-verified"
+    )
     print(f"[discovery-submit] {language_label} releases: {len(manifest_rows):,} | excluded/invalid: {rejected:,}")
     print(f"[discovery-submit] Versioned manifest: {manifest_path}")
     print(f"[discovery-submit] Separate resume journal: {progress_path}")
@@ -919,18 +947,20 @@ def run_submit_waves(
     progress_path_override: Path | None = None,
     allow_legacy_tagging: bool = False,
     allow_english_likely: bool = False,
+    allow_unknown_language: bool = False,
     lazy_mode: bool = False,
 ) -> int:
     manifest_path = manifest_path_override or (db_dir / "manifest.csv")
     prog_path = progress_path_override or (db_dir / "progress.json")
     if lazy_mode and (
         not allow_english_likely
+        or not allow_unknown_language
         or manifest_path_override is None
         or progress_path_override is None
     ):
         print(
             "Lazy Mode requires a Discovery plan materialized with its separate "
-            "progress journal and explicit English-likely handling.",
+            "progress journal and explicit review-language handling.",
             file=sys.stderr,
         )
         return 2
@@ -957,13 +987,22 @@ def run_submit_waves(
             include_addons=include_addons, include_backups=include_backups,
             allow_legacy_fallback=allow_legacy_tagging,
             allow_english_likely=allow_english_likely,
+            allow_unknown_language=allow_unknown_language,
         )
         if auto_tag_hashes is None:
             print("[tag-policy] Explicit legacy compatibility mode: approved-manifest submissions may receive the manga tag.")
         elif not auto_tag_plan_path.is_file():
             print(f"[tag-policy] No current discovery plan found at {auto_tag_plan_path}; automatic manga tagging is disabled (fail-closed).")
         else:
-            language_label = "English-verified/likely" if allow_english_likely else "English-verified"
+            language_label = (
+                "English-verified/likely/unknown"
+                if allow_english_likely and allow_unknown_language
+                else "English-verified/likely"
+                if allow_english_likely
+                else "English-verified/unknown"
+                if allow_unknown_language
+                else "English-verified"
+            )
             print(f"[tag-policy] Current plan: {auto_tag_plan_path} | eligible {language_label} hashes: {len(auto_tag_hashes):,}")
             if not auto_tag_hashes:
                 print("[WARN tag-policy] Current plan has zero eligible hashes; automatic manga tagging is disabled (fail-closed).")
@@ -1039,6 +1078,8 @@ def run_submit_waves(
             runtime=runtime,
             include_addons=include_addons,
             include_backups=include_backups,
+            manifest_path_override=manifest_path,
+            progress_path_override=prog_path,
             sleep_fn=sleep_fn,
         )
 
@@ -1624,6 +1665,18 @@ def run_submit_waves(
             _wait_worker_join(wait_for_drain=should_drain)
             if final_rc == 0 and worker_rc[0] != 0:
                 final_rc = worker_rc[0]
+
+        if lazy_mode and final_rc == 0:
+            remaining_rows, _ = load_eligible_rows(
+                manifest_path, prog_path, archive_cache_dir=archive_cache_dir,
+                include_addons=include_addons, include_backups=include_backups,
+            )
+            if remaining_rows:
+                logger.log(
+                    f"[LAZY incomplete] {len(remaining_rows)} eligible release(s) remain "
+                    "unsubmitted; rerun Lazy Mode to resume."
+                )
+                final_rc = 4
 
         return final_rc
     except KeyboardInterrupt:

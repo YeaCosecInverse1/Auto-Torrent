@@ -8,15 +8,21 @@ Validation:
 
 ```text
 python3 -m unittest discover -s tests -q
-Ran 110 tests ... OK
+Ran 115 tests ... OK
 python3 -m py_compile auto_torrent.py modules/*.py tests/*.py
 ./start.sh help
 git diff --check
 ```
 
-New tests verify dashboard preview and cancellation, cached-first submissions,
-sequential uncached queue requests, concurrent tagging, and persisted tag
-status. Submission/tagging checks use a fake TorBox client; no live TorBox
+The menu 1 workflow now runs Discovery/ranking itself, enables configured
+supplementary sources by default, includes unknown-language suggestions for
+review, materializes eligible selected-plan rows as approved, and submits within
+the configured uncached-per-cooldown limit. It uses the Discovery-specific
+manifest/progress/cache paths in the Queue Supervisor, applies tags concurrently,
+and reports incomplete waves as nonzero. Tests verify the dashboard flow,
+source/language options, rate/cooldown settings, cached-first order, sequential
+uncached requests, tag concurrency/persistence, incomplete-wave reporting, and
+queue scope paths. Submission checks use fake TorBox clients; no live TorBox
 request or external discovery scan was made.
 
 ## 2026-12-22 security and logic review fixes

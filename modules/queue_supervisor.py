@@ -380,6 +380,8 @@ class TorBoxQueueSupervisor:
         runtime: QueueRuntime | None = None,
         include_addons: bool = True,
         include_backups: bool = False,
+        manifest_path_override: Path | None = None,
+        progress_path_override: Path | None = None,
         sleep_fn=time.sleep,
     ) -> None:
         self.db_dir = db_dir
@@ -392,8 +394,14 @@ class TorBoxQueueSupervisor:
         self.include_backups = include_backups
         self.sleep_fn = sleep_fn
 
-        self.manifest_path = db_dir / "manifest.csv"
-        self.progress_path = db_dir / "progress.json"
+        self.manifest_path = manifest_path_override or (db_dir / "manifest.csv")
+        self.progress_path = progress_path_override or (db_dir / "progress.json")
+        archive_cache_name = (
+            "intelligence-torrent-files"
+            if self.manifest_path.parent.name == "discovery_submit"
+            else "torrents"
+        )
+        self.archive_cache_dir = db_dir.parent.parent / "cache" / archive_cache_name
         self.state_path = db_dir / "queue_state.json"
         self.slow_path = db_dir / self.cfg.slow_filename
         self.stalled_path = db_dir / self.cfg.stalled_filename
@@ -473,7 +481,7 @@ class TorBoxQueueSupervisor:
                 eligible, _ = load_eligible_rows(
                     self.manifest_path,
                     self.progress_path,
-                    archive_cache_dir=self.db_dir.parent.parent / "cache" / "torrents",
+                    archive_cache_dir=self.archive_cache_dir,
                     include_addons=self.include_addons,
                     include_backups=self.include_backups,
                 )

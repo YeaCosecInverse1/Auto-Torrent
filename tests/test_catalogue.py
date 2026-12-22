@@ -458,6 +458,41 @@ class CatalogueTests(unittest.TestCase):
             self.assertEqual(row["language"], "english_likely")
             self.assertIn("explicit operator override", row["review_reason"])
 
+    def test_unknown_language_discovery_submission_requires_explicit_override(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db_dir = base / "database" / "manga"
+            plan_dir = base / "database" / "discovery" / "manga"
+            db_dir.mkdir(parents=True)
+            plan_dir.mkdir(parents=True)
+            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz", discovery=True)
+            plan_path = plan_dir / "selected_plan.csv"
+            with plan_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash", "magnet", "title",
+                    "availability", "coverage_units", "manga_archive_verified",
+                    "manga_archive_formats",
+                ])
+                writer.writeheader()
+                writer.writerow({
+                    "media_title": "Test Series", "language": "unknown",
+                    "info_hash": H1, "magnet": f"magnet:?xt=urn:btih:{H1}",
+                    "title": "Test v01", "availability": "cached",
+                    "coverage_units": "vol:1", "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbz",
+                })
+
+            with self.assertRaisesRegex(ValueError, "No English-verified releases"):
+                materialize_discovery_submit_plan(db_dir)
+            manifest, _, count = materialize_discovery_submit_plan(
+                db_dir, allow_unknown_language=True
+            )
+            self.assertEqual(count, 1)
+            with manifest.open(encoding="utf-8") as f:
+                row = next(csv.DictReader(f))
+            self.assertEqual(row["language"], "unknown")
+            self.assertIn("Language-unknown", row["review_reason"])
+
     def test_lazy_mode_submits_cached_then_uncached_and_tags_in_parallel(self):
         class FakeTorBox:
             def __init__(self):
@@ -500,7 +535,7 @@ class CatalogueTests(unittest.TestCase):
                 writer.writeheader()
                 for info_hash, language, availability in (
                     (H1, "english_verified", "TorBox-cached"),
-                    (H2, "english_likely", "seeded"),
+                    (H2, "unknown", "seeded"),
                 ):
                     writer.writerow({
                         "media_title": "Test Series", "language": language,
@@ -514,7 +549,7 @@ class CatalogueTests(unittest.TestCase):
                     })
 
             manifest, progress, count = materialize_discovery_submit_plan(
-                db_dir, allow_english_likely=True
+                db_dir, allow_english_likely=True, allow_unknown_language=True
             )
             client = FakeTorBox()
             rc = run_submit_waves(
@@ -523,6 +558,7 @@ class CatalogueTests(unittest.TestCase):
                 max_uncached=2, submit_delay=0, uncached_delay=0,
                 client=client, manifest_path_override=manifest,
                 progress_path_override=progress, allow_english_likely=True,
+                allow_unknown_language=True,
                 include_addons=True, include_backups=True,
                 lazy_mode=True,
             )
@@ -540,6 +576,66 @@ class CatalogueTests(unittest.TestCase):
                 {row["tag_status"] for row in submitted},
                 {"tagged"},
             )
+
+    def test_lazy_mode_reports_when_rate_limited_waves_leave_items(self):
+        class FakeTorBox:
+            def get_mylist(self, **_kwargs):
+                return []
+
+            def create_torrent(self, magnet, *, add_only_if_cached, **_kwargs):
+                info_hash = magnet.rsplit(":", 1)[-1]
+                if add_only_if_cached:
+                    return {"outcome": "not_cached", "error": "DOWNLOAD_NOT_CACHED"}
+                return {
+                    "outcome": "submitted",
+                    "torrent_id": 30 if info_hash == H1 else 40,
+                    "hash": info_hash,
+                }
+
+            def ensure_torrent_tag(self, torrent_id, _tag):
+                return {"changed": True, "torrent_id": torrent_id, "tags": ["manga"]}
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db_dir = base / "database" / "manga"
+            plan_dir = base / "database" / "discovery" / "manga"
+            db_dir.mkdir(parents=True)
+            plan_dir.mkdir(parents=True)
+            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz", discovery=True)
+            cache_archive_tree(base, H2, "Test Series/Volume 02.cbz", discovery=True)
+            plan_path = plan_dir / "selected_plan.csv"
+            with plan_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash", "magnet", "title",
+                    "availability", "coverage_units", "manga_archive_verified",
+                    "manga_archive_formats",
+                ])
+                writer.writeheader()
+                for info_hash in (H1, H2):
+                    writer.writerow({
+                        "media_title": "Test Series", "language": "english_verified",
+                        "info_hash": info_hash,
+                        "magnet": f"magnet:?xt=urn:btih:{info_hash}",
+                        "title": f"Test {info_hash[:4]}", "availability": "seeded",
+                        "coverage_units": "vol:1", "manga_archive_verified": "true",
+                        "manga_archive_formats": ".cbz",
+                    })
+            manifest, progress, count = materialize_discovery_submit_plan(db_dir)
+            rc = run_submit_waves(
+                db_dir, lock_path=base / "locks/submit.lock", log_dir=base / "logs",
+                torbox_key="test-key", mode="smart", execute=True, repeat=True,
+                max_uncached=1, cooldown_minutes=30, max_batches=1,
+                submit_delay=0, uncached_delay=0, client=FakeTorBox(),
+                manifest_path_override=manifest, progress_path_override=progress,
+                allow_english_likely=True, allow_unknown_language=True,
+                lazy_mode=True,
+            )
+
+            self.assertEqual(count, 2)
+            self.assertEqual(rc, 4)
+            with progress.open(encoding="utf-8") as f:
+                submitted = json.load(f)["submitted"]
+            self.assertEqual(len(submitted), 1)
 
     def test_submission_and_gd2gd_fields_are_appended_without_losing_magnet(self):
         with tempfile.TemporaryDirectory() as td:
