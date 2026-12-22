@@ -439,7 +439,12 @@ class TorBoxQueueSupervisor:
         return self._manifest_cache
 
     def _load_managed_hashes(self) -> set[str]:
-        managed: set[str] = set(self._refresh_manifest_index().keys())
+        managed: set[str] = {
+            info_hash
+            for info_hash, row in self._refresh_manifest_index().items()
+            if str(row.get("approved", "")).strip().casefold()
+            in {"yes", "true", "1", "approved"}
+        }
         with self.runtime.state_lock:
             if self.progress_path.is_file():
                 try:

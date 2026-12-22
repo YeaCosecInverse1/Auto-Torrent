@@ -248,15 +248,25 @@ class TorBoxClient:
             data = payload.get("data")
             returned_meta: dict[str, Any] = {}
             if isinstance(data, dict):
-                for k, v in data.items():
-                    if v:
-                        returned_meta[str(k).lower()] = v
-                        if isinstance(v, dict) and v.get("hash"):
-                            returned_meta[str(v["hash"]).lower()] = v
+                for key, value in data.items():
+                    if not value:
+                        continue
+                    key_hash = normalize_info_hash(str(key))
+                    value_hash = (
+                        normalize_info_hash(str(value.get("hash", "")))
+                        if isinstance(value, dict) else ""
+                    )
+                    if key_hash and value_hash and key_hash != value_hash:
+                        continue
+                    matched_hash = value_hash or key_hash
+                    if matched_hash:
+                        returned_meta[matched_hash] = value
             elif isinstance(data, list):
                 for entry in data:
                     if isinstance(entry, dict) and entry.get("hash"):
-                        returned_meta[str(entry["hash"]).lower()] = entry
+                        entry_hash = normalize_info_hash(str(entry["hash"]))
+                        if entry_hash:
+                            returned_meta[entry_hash] = entry
 
             chunk_set = set(chunk)
             for h in chunk:
@@ -273,15 +283,32 @@ class TorBoxClient:
                 for mh in missing:
                     single_payload = self._post_checkcached([mh], list_files=list_files) if list_files else self._post_checkcached([mh])
                     sdata = single_payload.get("data")
-                    first_meta = None
+                    matching_meta = None
                     if isinstance(sdata, dict):
-                        first_meta = next((v for v in sdata.values() if v), None)
+                        for key, value in sdata.items():
+                            key_hash = normalize_info_hash(str(key))
+                            value_hash = (
+                                normalize_info_hash(str(value.get("hash", "")))
+                                if isinstance(value, dict) else ""
+                            )
+                            if value and (key_hash == mh or value_hash == mh) and not (
+                                key_hash and value_hash and key_hash != value_hash
+                            ):
+                                matching_meta = value
+                                break
                     elif isinstance(sdata, list) and sdata:
-                        first_meta = sdata[0]
-                    if first_meta:
+                        matching_meta = next(
+                            (
+                                item for item in sdata
+                                if isinstance(item, dict)
+                                and normalize_info_hash(str(item.get("hash", ""))) == mh
+                            ),
+                            None,
+                        )
+                    if matching_meta:
                         result[mh] = True
                         if list_files:
-                            fl = self._extract_torbox_files(first_meta)
+                            fl = self._extract_torbox_files(matching_meta)
                             if fl:
                                 file_map[mh] = fl
         return result, file_map
@@ -746,6 +773,8 @@ def load_eligible_rows(
 
 def materialize_discovery_submit_plan(
     db_dir: Path,
+    *,
+    allow_english_likely: bool = False,
 ) -> tuple[Path, Path, int]:
     """Create a versioned, English-verified submission manifest from selected_plan.csv.
 
@@ -758,7 +787,10 @@ def materialize_discovery_submit_plan(
     if not plan_path.is_file():
         raise FileNotFoundError(f"Discovery selected_plan.csv not found: {plan_path}; run `discover manga` first")
     plan_bytes = plan_path.read_bytes()
-    plan_hash = hashlib.sha256(plan_bytes).hexdigest()[:16]
+    fingerprint_input = plan_bytes
+    if allow_english_likely:
+        fingerprint_input += b"\0allow_english_likely=1"
+    plan_hash = hashlib.sha256(fingerprint_input).hexdigest()[:16]
     with plan_path.open("r", newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         fields = set(reader.fieldnames or [])
@@ -776,7 +808,11 @@ def materialize_discovery_submit_plan(
         if not manga_archive_row_is_verified(row, cache_dir=archive_cache_dir):
             rejected += 1
             continue
-        if (row.get("language") or "unknown").strip().casefold() != "english_verified":
+        language = (row.get("language") or "unknown").strip().casefold()
+        allowed_languages = {"english_verified"}
+        if allow_english_likely:
+            allowed_languages.add("english_likely")
+        if language not in allowed_languages:
             rejected += 1
             continue
         h = normalize_info_hash(row.get("info_hash", ""))
@@ -794,7 +830,11 @@ def materialize_discovery_submit_plan(
             "role": "primary",
             "approved": "yes",
             "verified": "true",
-            "review_reason": "English-verified release selected by current coverage/quality planner",
+            "review_reason": (
+                "English-verified release selected by current coverage/quality planner"
+                if language == "english_verified"
+                else "English-likely release included by explicit operator override; verify language before live submission"
+            ),
             "coverage_type": "",
             "coverage_summary": (row.get("coverage_units") or "").strip(),
             "coverage_note": (row.get("notes") or "").strip(),
@@ -809,7 +849,7 @@ def materialize_discovery_submit_plan(
             "info_hash": h,
             "magnet": magnet,
             "nyaa_url": (row.get("page_url") or "").strip(),
-            "language": "english_verified",
+            "language": language,
             "source": (row.get("source") or "").strip(),
         })
     if not manifest_rows:

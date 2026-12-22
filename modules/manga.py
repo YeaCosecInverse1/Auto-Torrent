@@ -1242,7 +1242,8 @@ class NyaaRssBackend:
         if not is_same_origin(torrent_url, self.base_url):
             raise ValueError(f"Refusing off-origin .torrent URL: {torrent_url}")
         req = urllib.request.Request(torrent_url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+        opener = urllib.request.build_opener(_NyaaRedirectHandler(self.base_url))
+        with opener.open(req, timeout=self.timeout) as resp:
             status = getattr(resp, "status", 200)
             final_url = resp.geturl() if hasattr(resp, "geturl") else torrent_url
             if final_url and not is_same_origin(final_url, self.base_url):
@@ -1250,6 +1251,20 @@ class NyaaRssBackend:
             if status != 200:
                 raise RuntimeError(f"Torrent fetch HTTP {status}")
             return read_bounded(resp, max_bytes=max_bytes)
+
+
+class _NyaaRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, base_url: str):
+        super().__init__()
+        self.base_url = base_url
+
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str,
+        headers: Any, newurl: str,
+    ) -> urllib.request.Request | None:
+        if not is_same_origin(newurl, self.base_url):
+            raise ValueError(f"Refusing off-origin .torrent redirect: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def parse_nyaa_rss_xml(xml_bytes: bytes) -> list[Candidate]:
@@ -1728,7 +1743,10 @@ class MangaPlugin(MediaPlugin):
                                 if c.info_hash in cache_map:
                                     c.torbox_cached = cache_map[c.info_hash]
                                 if c.info_hash in files_map:
-                                    save_cached_torrent_files(paths.torrent_cache_dir, c.info_hash, files_map[c.info_hash])
+                                    save_cached_torrent_files(
+                                        paths.torrent_cache_dir, c.info_hash, files_map[c.info_hash],
+                                        info_hash_verified=True,
+                                    )
                                     summary = summarize_file_list(files_map[c.info_hash], aliases=aliases, source="torbox")
                                     if summary:
                                         c.file_coverage = summary
@@ -1740,11 +1758,19 @@ class MangaPlugin(MediaPlugin):
                 if nyaa_backend is not None and cand_list:
                     for tc in _select_inspect_targets(cand_list, aliases):
                         try:
-                            cached_fl = load_cached_torrent_files(paths.torrent_cache_dir, tc.info_hash)
+                            cached_fl = load_cached_torrent_files(
+                                paths.torrent_cache_dir, tc.info_hash,
+                                require_info_hash_verified=True,
+                            )
                             if cached_fl is None:
                                 raw_tor = nyaa_backend.fetch_torrent_bytes(tc.torrent_url, max_bytes=MAX_TORRENT_BYTES)
-                                cached_fl = parse_bencode_torrent_files(raw_tor)
-                                save_cached_torrent_files(paths.torrent_cache_dir, tc.info_hash, cached_fl)
+                                cached_fl = parse_bencode_torrent_files(
+                                    raw_tor, expected_info_hash=tc.info_hash
+                                )
+                                save_cached_torrent_files(
+                                    paths.torrent_cache_dir, tc.info_hash, cached_fl,
+                                    info_hash_verified=True,
+                                )
                                 if delay > 0:
                                     time.sleep(min(0.6, delay * 0.4))
                             summary = summarize_file_list(cached_fl, aliases=aliases, source="torrent")

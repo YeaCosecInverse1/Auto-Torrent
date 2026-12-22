@@ -20,7 +20,11 @@ def cache_archive_tree(base: Path, info_hash: str, filename: str) -> None:
     cache_dir = base / "cache" / "torrents"
     cache_dir.mkdir(parents=True, exist_ok=True)
     (cache_dir / f"{info_hash}.json").write_text(
-        json.dumps({"info_hash": info_hash, "files": [filename]}),
+        json.dumps({
+            "info_hash": info_hash,
+            "info_hash_verified": True,
+            "files": [filename],
+        }),
         encoding="utf-8",
     )
 

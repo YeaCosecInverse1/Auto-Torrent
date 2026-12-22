@@ -4,16 +4,25 @@ import csv
 import json
 import tempfile
 import unittest
+import urllib.request
 from dataclasses import asdict
 from pathlib import Path
 
 from modules.bencode import manga_archive_row_is_verified, summarize_file_list
-from modules.manga import Candidate, MangaPlugin, validate_candidate
+from modules.manga import Candidate, MangaPlugin, _NyaaRedirectHandler, validate_candidate
 from modules.paths import AutoTorrentPaths
 from modules.settings import Settings
 
 
 class MangaArchivePolicyTests(unittest.TestCase):
+    def test_legacy_torrent_redirects_must_remain_on_nyaa_origin(self):
+        handler = _NyaaRedirectHandler("https://nyaa.si")
+        request = urllib.request.Request("https://nyaa.si/download/1")
+        with self.assertRaisesRegex(ValueError, "off-origin"):
+            handler.redirect_request(
+                request, None, 302, "Found", {}, "http://127.0.0.1/private",
+            )
+
     def test_submission_attestation_accepts_only_verified_cbz_or_cbr_extensions(self):
         info_hash = "a" * 40
         row = {
@@ -25,6 +34,7 @@ class MangaArchivePolicyTests(unittest.TestCase):
             cache = Path(td)
             (cache / f"{info_hash}.json").write_text(json.dumps({
                 "info_hash": info_hash,
+                "info_hash_verified": True,
                 "files": ["Example/Volume 01.cbz", "Example/Volume 02.cbr"],
             }), encoding="utf-8")
             self.assertTrue(manga_archive_row_is_verified(row, cache_dir=cache))
@@ -50,18 +60,21 @@ class MangaArchivePolicyTests(unittest.TestCase):
             cache_file = cache / f"{info_hash}.json"
             cache_file.write_text(json.dumps({
                 "info_hash": info_hash,
+                "info_hash_verified": True,
                 "files": ["Example Series/Volume 01.cbz"],
             }), encoding="utf-8")
             self.assertTrue(manga_archive_row_is_verified(row, cache_dir=cache))
 
             cache_file.write_text(json.dumps({
                 "info_hash": info_hash,
+                "info_hash_verified": True,
                 "files": ["Example Series/Volume 01.zip"],
             }), encoding="utf-8")
             self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))
 
             cache_file.write_text(json.dumps({
                 "info_hash": "b" * 40,
+                "info_hash_verified": True,
                 "files": ["Example Series/Volume 01.cbz"],
             }), encoding="utf-8")
             self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))
@@ -69,6 +82,7 @@ class MangaArchivePolicyTests(unittest.TestCase):
             row["manga_archive_formats"] = ".cbr"
             cache_file.write_text(json.dumps({
                 "info_hash": info_hash,
+                "info_hash_verified": True,
                 "files": ["Example Series/Volume 01.cbz"],
             }), encoding="utf-8")
             self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))

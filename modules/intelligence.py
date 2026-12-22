@@ -9,11 +9,13 @@ from __future__ import annotations
 import csv
 import hashlib
 import html
+import ipaddress
 import json
 import math
 import re
 import sqlite3
 import shutil
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -240,10 +242,41 @@ def _safe_int(value: Any, default: int | None = None) -> int | None:
         return default
 
 
+def _validate_public_http_url(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme.casefold() not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Torrent URL must use HTTP or HTTPS and include a hostname")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Torrent URL must not contain embedded credentials")
+    try:
+        addresses = {
+            ipaddress.ip_address(result[4][0].split("%", 1)[0])
+            for result in socket.getaddrinfo(parsed.hostname, parsed.port, type=socket.SOCK_STREAM)
+        }
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Could not resolve public torrent host {parsed.hostname!r}") from exc
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ValueError(f"Torrent URL host {parsed.hostname!r} does not resolve exclusively to public IPs")
+
+
+class _PublicRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str,
+                         headers: Any, newurl: str) -> urllib.request.Request | None:
+        _validate_public_http_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _public_http_bytes(url: str, *, timeout: int, max_bytes: int) -> bytes:
+    _validate_public_http_url(url)
+    opener = urllib.request.build_opener(_PublicRedirectHandler())
+    return _http_bytes(url, timeout=timeout, max_bytes=max_bytes, opener=opener)
+
+
 def _http_bytes(url: str, *, method: str = "GET", payload: bytes | None = None,
                 headers: dict[str, str] | None = None, timeout: int = DEFAULT_TIMEOUT,
                 max_bytes: int = MAX_RESPONSE_BYTES, retries: int = 2,
-                allowed_http_errors: frozenset[int] = frozenset()) -> bytes:
+                allowed_http_errors: frozenset[int] = frozenset(),
+                opener: urllib.request.OpenerDirector | None = None) -> bytes:
     hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json, application/rss+xml, application/xml, text/xml, text/html, */*"}
     if headers:
         hdrs.update(headers)
@@ -252,7 +285,8 @@ def _http_bytes(url: str, *, method: str = "GET", payload: bytes | None = None,
     while True:
         attempt += 1
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            response = opener.open(req, timeout=timeout) if opener else urllib.request.urlopen(req, timeout=timeout)
+            with response as resp:
                 data = resp.read(max_bytes + 1)
                 if len(data) > max_bytes:
                     raise ValueError(f"response exceeded safety limit ({max_bytes:,} bytes)")
@@ -1040,7 +1074,12 @@ class DiscoveryEngine:
         """Inspect at most a bounded torrent file tree; cache by info-hash, never extract content."""
         cache_dir = self.base_dir / "cache" / "intelligence-torrent-files"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        files = load_cached_torrent_files(cache_dir, rel.info_hash)
+        files = load_cached_torrent_files(
+            cache_dir,
+            rel.info_hash,
+            require_info_hash_verified=(media == "manga"),
+        )
+        info_hash_verified = False
         if files is None:
             try:
                 if rel.source == "nekobt" and rel.source_record_id:
@@ -1070,12 +1109,21 @@ class DiscoveryEngine:
                     rel.raw["mediainfo_quality_tags"] = quality_tags(mediainfo)
                     rel.quality_tags = list(dict.fromkeys(rel.quality_tags + rel.raw["mediainfo_quality_tags"]))
                 elif rel.torrent_url:
-                    payload = _http_bytes(rel.torrent_url, timeout=self.timeout, max_bytes=8 * 1024 * 1024)
-                    files = parse_bencode_torrent_files(payload, max_bytes=8 * 1024 * 1024, max_files=20000)
+                    payload = _public_http_bytes(
+                        rel.torrent_url, timeout=self.timeout, max_bytes=8 * 1024 * 1024
+                    )
+                    files = parse_bencode_torrent_files(
+                        payload, max_bytes=8 * 1024 * 1024, max_files=20000,
+                        expected_info_hash=rel.info_hash,
+                    )
+                    info_hash_verified = True
                 else:
                     return False
                 if files:
-                    save_cached_torrent_files(cache_dir, rel.info_hash, files)
+                    save_cached_torrent_files(
+                        cache_dir, rel.info_hash, files,
+                        info_hash_verified=info_hash_verified,
+                    )
             except Exception as exc:
                 rel.notes.append(f"file-tree inspection failed: {type(exc).__name__}: {exc}")
                 return False
@@ -1220,6 +1268,7 @@ class DiscoveryEngine:
         scan_options = {
             "media_filter_version": 2,
             "title_filter_version": 3,
+            "ranking_version": 2,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
             "prowlarr_url": prowlarr_url if prowlarr_key else "",
             "prowlarr_configured": bool(prowlarr_key),
@@ -1546,6 +1595,10 @@ class DiscoveryEngine:
             for rel in releases:
                 score = score_release(rel, min_seeders=min_seeders)
                 row = rel.to_dict(); row["media_title"] = entry["display_name"]; row["score"] = round(score, 2)
+                row["score_evidence"] = "; ".join(
+                    f"{label} ({points:+g})"
+                    for label, points in score_release_evidence(rel, min_seeders=min_seeders)
+                )
                 archive_policy = rel.raw.get("manga_archive_policy") or {}
                 row["manga_archive_verified"] = str(archive_policy.get("accepted") is True).lower()
                 row["manga_archive_formats"] = ", ".join(archive_policy.get("accepted_extensions", []))
@@ -1579,7 +1632,7 @@ class DiscoveryEngine:
                         ),
                     })
 
-        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "selected", "selection_reason", "rejection_reason", "manga_archive_verified", "manga_archive_formats"]
+        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "score_evidence", "selected", "selection_reason", "rejection_reason", "manga_archive_verified", "manga_archive_formats"]
         with (out_dir / "candidates.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=all_fields, extrasaction="ignore"); w.writeheader()
             for row in all_candidates:
@@ -1591,7 +1644,7 @@ class DiscoveryEngine:
         with (out_dir / "manifest.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=manifest_fields); w.writeheader(); w.writerows(selected_rows)
         atomic_write_text(out_dir / "magnets.md", "\n".join(r["magnet"] for r in selected_rows) + ("\n" if selected_rows else ""))
-        plan_fields = ["media_title", "rank", "title", "score", "source", "found_in_sources", "curated_tier", "language", "seeders", "availability", "quality_tags", "coverage_units", "info_hash", "magnet", "page_url", "notes", "selection_reason", "manga_archive_verified", "manga_archive_formats"]
+        plan_fields = ["media_title", "rank", "title", "score", "score_evidence", "source", "found_in_sources", "curated_tier", "language", "seeders", "availability", "quality_tags", "coverage_units", "info_hash", "magnet", "page_url", "notes", "selection_reason", "manga_archive_verified", "manga_archive_formats"]
         with (out_dir / "selected_plan.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=plan_fields); w.writeheader()
             for entry in state["entries"]:
@@ -1602,6 +1655,10 @@ class DiscoveryEngine:
                     archive_policy = rel.raw.get("manga_archive_policy") or {}
                     w.writerow({"media_title": entry["display_name"], "rank": rank, "title": rel.title,
                         "score": round(score_release(rel, min_seeders=min_seeders), 2), "source": rel.source,
+                        "score_evidence": "; ".join(
+                            f"{label} ({points:+g})"
+                            for label, points in score_release_evidence(rel, min_seeders=min_seeders)
+                        ),
                         "found_in_sources": ", ".join(rel.raw.get("found_in_sources", [rel.source])),
                         "curated_tier": rel.curated_tier, "language": rel.language, "seeders": rel.seeders,
                         "availability": availability_label(rel, min_seeders), "quality_tags": ", ".join(rel.quality_tags),
@@ -1724,46 +1781,59 @@ def availability_label(rel: Release, min_seeders: int = 2) -> str:
     return "healthy-swarm"
 
 
+def score_release_evidence(rel: Release, *, min_seeders: int = 2) -> list[tuple[str, float]]:
+    """Return the transparent score factors used to rank a candidate."""
+    factors: list[tuple[str, float]] = []
+    if rel.curated_tier == "seadex_best": factors.append(("SeaDex Best", 100))
+    elif rel.curated_tier == "seadex_alt": factors.append(("SeaDex Alternative", 75))
+    if rel.language == "english_verified": factors.append(("English verified", 25))
+    elif rel.language == "english_likely": factors.append(("English likely", 15))
+    elif rel.language == "non_english": factors.append(("Non-English", -100))
+    if rel.seeders is None:
+        factors.append(("Seeder count unknown", -2))
+    elif rel.seeders <= 0:
+        factors.append(("No seeders", -35))
+    elif rel.seeders < min_seeders:
+        factors.append(("Below seeder threshold", -20))
+    elif rel.seeders < 5:
+        factors.append(("Thin swarm", 5))
+    elif rel.seeders < 10:
+        factors.append(("Healthy swarm", 10))
+    else:
+        factors.append(("Strong swarm", 15))
+    if rel.cached is True: factors.append(("TorBox cached", 30))
+    if "Blu-ray" in rel.quality_tags: factors.append(("Blu-ray", 12))
+    if "Remux" in rel.quality_tags: factors.append(("Remux", 10))
+    if "2160p" in rel.quality_tags: factors.append(("2160p", 10))
+    elif "1080p" in rel.quality_tags: factors.append(("1080p", 8))
+    elif "720p" in rel.quality_tags: factors.append(("720p", 3))
+    if "10-bit" in rel.quality_tags: factors.append(("10-bit", 3))
+    if {"TrueHD", "DTS-HD", "DTS:X", "FLAC"} & set(rel.quality_tags):
+        factors.append(("Lossless audio", 3))
+    if {"AV1", "HEVC"} & set(rel.quality_tags): factors.append(("Modern codec", 1))
+    if "OTL" in rel.quality_tags: factors.append(("Official translation", 5))
+    if "MTL" in rel.quality_tags: factors.append(("Machine translation", -25))
+    if "Softsub" in rel.quality_tags: factors.append(("Soft subtitles", 3))
+    if "Hard-sub" in rel.quality_tags: factors.append(("Hard subtitles", -3))
+    if rel.trusted: factors.append(("Trusted indexer", 2))
+    source_count = len(set(rel.raw.get("found_in_sources", [rel.source])))
+    corroboration = min(6, max(0, source_count - 1) * 2)
+    if corroboration: factors.append((f"Corroborated by {source_count} sources", corroboration))
+    evidence = set(rel.coverage_basis.split("+"))
+    if "file_list" in evidence: factors.append(("Inspected file list", 6))
+    elif "structured_metadata" in evidence: factors.append(("Structured coverage metadata", 4))
+    archive_policy = rel.raw.get("manga_archive_policy") or {}
+    if archive_policy.get("accepted") is True:
+        factors.append(("Verified direct CBZ/CBR packaging", 6))
+    return factors
+
+
 def score_release(rel: Release, *, min_seeders: int = 2) -> float:
     """Transparent, conservative score; SeaDex curation outranks raw resolution tags."""
-    score = 0.0
-    if rel.curated_tier == "seadex_best": score += 100
-    elif rel.curated_tier == "seadex_alt": score += 75
-    if rel.language == "english_verified": score += 25
-    elif rel.language == "english_likely": score += 15
-    elif rel.language == "non_english": score -= 100
-    if rel.seeders is None:
-        score -= 2
-    elif rel.seeders <= 0:
-        score -= 35
-    elif rel.seeders < min_seeders:
-        score -= 20
-    elif rel.seeders < 5:
-        score += 5
-    elif rel.seeders < 10:
-        score += 10
-    else:
-        score += 15
-    if rel.cached is True: score += 30
-    if "Blu-ray" in rel.quality_tags: score += 12
-    if "Remux" in rel.quality_tags: score += 10
-    if "2160p" in rel.quality_tags: score += 10
-    elif "1080p" in rel.quality_tags: score += 8
-    elif "720p" in rel.quality_tags: score += 3
-    if "10-bit" in rel.quality_tags: score += 3
-    if "TrueHD" in rel.quality_tags or "DTS-HD" in rel.quality_tags or "DTS:X" in rel.quality_tags or "FLAC" in rel.quality_tags: score += 3
-    if "AV1" in rel.quality_tags or "HEVC" in rel.quality_tags: score += 1
-    if "OTL" in rel.quality_tags: score += 5
-    if "MTL" in rel.quality_tags: score -= 25
-    if "Softsub" in rel.quality_tags: score += 3
-    if "Hard-sub" in rel.quality_tags: score -= 3
-    if rel.trusted: score += 2
-    source_count = len(set(rel.raw.get("found_in_sources", [rel.source])))
-    score += min(6, max(0, source_count - 1) * 2)
-    # Do not use file size as a proxy for visual quality.
-    if "file_list" in rel.coverage_basis.split("+"): score += 6
-    elif "structured_metadata" in rel.coverage_basis.split("+"): score += 4
-    return score
+    return sum(
+        (points for _, points in score_release_evidence(rel, min_seeders=min_seeders)),
+        0.0,
+    )
 
 
 def select_coverage_plan(

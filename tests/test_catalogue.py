@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import tempfile
 import unittest
@@ -25,7 +26,11 @@ def cache_archive_tree(base: Path, info_hash: str, filename: str, *, discovery: 
     cache_dir = base / "cache" / ("intelligence-torrent-files" if discovery else "torrents")
     cache_dir.mkdir(parents=True, exist_ok=True)
     (cache_dir / f"{info_hash}.json").write_text(
-        json.dumps({"info_hash": info_hash, "files": [filename]}),
+        json.dumps({
+            "info_hash": info_hash,
+            "info_hash_verified": True,
+            "files": [filename],
+        }),
         encoding="utf-8",
     )
 
@@ -404,14 +409,53 @@ class CatalogueTests(unittest.TestCase):
 
             # Now add the file tree to intelligence-torrent-files cache
             (intel_cache / f"{H1}.json").write_text(
-                json.dumps({"info_hash": H1, "files": ["Test Series/Volume 01.cbz"]}),
+                json.dumps({
+                    "info_hash": H1, "info_hash_verified": True,
+                    "files": ["Test Series/Volume 01.cbz"],
+                }),
                 encoding="utf-8",
             )
 
             # Should now succeed
             manifest, progress, count = materialize_discovery_submit_plan(db_dir)
             self.assertEqual(count, 1)
-            self.assertEqual(manifest.name, f"manifest-a2d15545de7bdd07.csv")
+            expected_fingerprint = hashlib.sha256(plan_path.read_bytes()).hexdigest()[:16]
+            self.assertEqual(manifest.name, f"manifest-{expected_fingerprint}.csv")
+
+    def test_english_likely_discovery_submission_requires_explicit_override(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db_dir = base / "database" / "manga"
+            plan_dir = base / "database" / "discovery" / "manga"
+            db_dir.mkdir(parents=True)
+            plan_dir.mkdir(parents=True)
+            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz", discovery=True)
+            plan_path = plan_dir / "selected_plan.csv"
+            with plan_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash", "magnet", "title",
+                    "availability", "coverage_units", "manga_archive_verified",
+                    "manga_archive_formats",
+                ])
+                writer.writeheader()
+                writer.writerow({
+                    "media_title": "Test Series", "language": "english_likely",
+                    "info_hash": H1, "magnet": f"magnet:?xt=urn:btih:{H1}",
+                    "title": "Test v01", "availability": "cached",
+                    "coverage_units": "vol:1", "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbz",
+                })
+
+            with self.assertRaisesRegex(ValueError, "No English-verified releases"):
+                materialize_discovery_submit_plan(db_dir)
+            manifest, _, count = materialize_discovery_submit_plan(
+                db_dir, allow_english_likely=True
+            )
+            self.assertEqual(count, 1)
+            with manifest.open(encoding="utf-8") as f:
+                row = next(csv.DictReader(f))
+            self.assertEqual(row["language"], "english_likely")
+            self.assertIn("explicit operator override", row["review_reason"])
 
     def test_submission_and_gd2gd_fields_are_appended_without_losing_magnet(self):
         with tempfile.TemporaryDirectory() as td:

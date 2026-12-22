@@ -1,6 +1,7 @@
 """Bounded .torrent bencode parser, file-extension auditor, and torrent cache."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -70,7 +71,9 @@ def manga_archive_row_is_verified(
     info_hash = normalize_info_hash(str(row.get("info_hash", "")))
     if not info_hash:
         return False
-    filenames = load_cached_torrent_files(cache_dir, info_hash)
+    filenames = load_cached_torrent_files(
+        cache_dir, info_hash, require_info_hash_verified=True
+    )
     if not filenames:
         return False
     policy = manga_archive_policy(filenames)
@@ -135,16 +138,18 @@ def mask_aliases(text: str, aliases: list[str]) -> str:
 
 
 def parse_bencode_torrent_files(
-    raw: bytes, *, max_bytes: int = MAX_TORRENT_BYTES, max_depth: int = 32, max_files: int = 10000
+    raw: bytes, *, max_bytes: int = MAX_TORRENT_BYTES, max_depth: int = 32,
+    max_files: int = 10000, expected_info_hash: str | None = None,
 ) -> list[str]:
     """Decode only file paths from a .torrent payload with strict size/depth/count caps."""
     if not raw or len(raw) > max_bytes:
         raise ValueError(f"Torrent payload empty or exceeds {max_bytes} bytes")
     n = len(raw)
     nodes_seen = 0
+    info_span: tuple[int, int] | None = None
 
     def decode(pos: int, depth: int) -> tuple[Any, int]:
-        nonlocal nodes_seen
+        nonlocal nodes_seen, info_span
         if depth > max_depth:
             raise ValueError("Bencode max nesting depth exceeded")
         nodes_seen += 1
@@ -174,7 +179,10 @@ def parse_bencode_torrent_files(
                 key, pos = decode(pos, depth + 1)
                 if not isinstance(key, bytes):
                     raise ValueError("Non-bytes bencode dict key")
+                value_start = pos
                 val, pos = decode(pos, depth + 1)
+                if depth == 0 and key == b"info":
+                    info_span = (value_start, pos)
                 if key != b"pieces":
                     out_d[key] = val
             if pos >= n:
@@ -192,9 +200,18 @@ def parse_bencode_torrent_files(
             return raw[start:end], end
         raise ValueError(f"Invalid bencode token at {pos}")
 
-    root, _ = decode(0, 0)
+    root, end = decode(0, 0)
     if not isinstance(root, dict) or not isinstance(root.get(b"info"), dict):
         raise ValueError("Missing torrent info dictionary")
+    if end != n:
+        raise ValueError("Unexpected trailing bytes after torrent metadata")
+    if expected_info_hash is not None:
+        normalized_hash = normalize_info_hash(expected_info_hash)
+        if not normalized_hash or info_span is None:
+            raise ValueError("Cannot verify torrent info-hash")
+        actual_hash = hashlib.sha1(raw[info_span[0]:info_span[1]]).hexdigest()
+        if actual_hash != normalized_hash:
+            raise ValueError("Torrent info-hash does not match the candidate info-hash")
     info = root[b"info"]
 
     def _dec(b: Any) -> str:
@@ -325,7 +342,9 @@ def summarize_file_list(
     }
 
 
-def load_cached_torrent_files(cache_dir: Path, info_hash: str) -> list[str] | None:
+def load_cached_torrent_files(
+    cache_dir: Path, info_hash: str, *, require_info_hash_verified: bool = False
+) -> list[str] | None:
     normalized_hash = normalize_info_hash(info_hash)
     if not normalized_hash:
         return None
@@ -340,6 +359,7 @@ def load_cached_torrent_files(cache_dir: Path, info_hash: str) -> list[str] | No
             and isinstance(data.get("files"), list)
             and data["files"]
             and all(isinstance(x, str) and x for x in data["files"])
+            and (not require_info_hash_verified or data.get("info_hash_verified") is True)
         ):
             return list(data["files"])
     except Exception:
@@ -347,12 +367,18 @@ def load_cached_torrent_files(cache_dir: Path, info_hash: str) -> list[str] | No
     return None
 
 
-def save_cached_torrent_files(cache_dir: Path, info_hash: str, files: list[str]) -> None:
+def save_cached_torrent_files(
+    cache_dir: Path, info_hash: str, files: list[str], *, info_hash_verified: bool = False
+) -> None:
     normalized_hash = normalize_info_hash(info_hash)
     if not normalized_hash:
         raise ValueError("Cannot cache torrent file tree without a valid info-hash")
     p = cache_dir / f"{normalized_hash}.json"
     atomic_write_text(
         p,
-        json.dumps({"info_hash": normalized_hash, "files": files}, ensure_ascii=False) + "\n",
+        json.dumps({
+            "info_hash": normalized_hash,
+            "info_hash_verified": bool(info_hash_verified),
+            "files": files,
+        }, ensure_ascii=False) + "\n",
     )

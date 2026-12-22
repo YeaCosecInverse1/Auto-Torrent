@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
+import socket
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from modules.bencode import manga_archive_policy
+from modules.bencode import manga_archive_policy, parse_bencode_torrent_files
 from modules.intelligence import (
     DiscoveryEngine,
     AniListClient,
@@ -20,13 +23,42 @@ from modules.intelligence import (
     _http_bytes,
     _filter_title_releases,
     _media_filter_reason,
+    _PublicRedirectHandler,
+    _validate_public_http_url,
     coverage_from_text,
     score_release,
+    score_release_evidence,
     select_coverage_plan,
 )
 
 
 class CoverageParsingTests(unittest.TestCase):
+    def test_torrent_parser_checks_expected_info_hash(self):
+        info = b"d4:name4:teste"
+        torrent = b"d4:info" + info + b"e"
+        expected = hashlib.sha1(info).hexdigest()
+        self.assertEqual(
+            parse_bencode_torrent_files(torrent, expected_info_hash=expected),
+            ["test"],
+        )
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            parse_bencode_torrent_files(torrent, expected_info_hash="0" * 40)
+
+    def test_dynamic_torrent_urls_reject_private_hosts_and_credentials(self):
+        private_result = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))
+        with patch("modules.intelligence.socket.getaddrinfo", return_value=[private_result]):
+            with self.assertRaisesRegex(ValueError, "public IPs"):
+                _validate_public_http_url("http://tracker.example/torrent")
+            with self.assertRaisesRegex(ValueError, "public IPs"):
+                _PublicRedirectHandler().redirect_request(
+                    urllib.request.Request("https://tracker.example/torrent"),
+                    None, 302, "Found", {}, "http://127.0.0.1/private",
+                )
+        with self.assertRaisesRegex(ValueError, "credentials"):
+            _validate_public_http_url("https://user:pass@tracker.example/torrent")
+        with self.assertRaisesRegex(ValueError, "HTTP or HTTPS"):
+            _validate_public_http_url("file:///etc/passwd")
+
     def test_manga_archive_policy_accepts_direct_cbr_and_cbz_only(self):
         policy = manga_archive_policy([
             "Series/Volume 01.cbz",
@@ -260,6 +292,14 @@ class SelectionTests(unittest.TestCase):
             seeders=10, language="english_likely", quality_tags=["1080p", "MTL", "Hard-sub"],
         )
         self.assertGreater(score_release(verified), score_release(mtl))
+        manga = Release(
+            title="Volume 1", info_hash="a" * 40, source="nyaa", seeders=10,
+            raw={"manga_archive_policy": {"accepted": True}},
+        )
+        self.assertIn(
+            ("Verified direct CBZ/CBR packaging", 6),
+            score_release_evidence(manga),
+        )
 
     def test_planner_exposes_alternatives_and_reasons(self):
         batch = Release(
@@ -567,9 +607,12 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             self.assertEqual([row["info_hash"] for row in plan], [direct_cbz.info_hash])
             self.assertEqual(plan[0]["manga_archive_verified"], "true")
             self.assertEqual(plan[0]["manga_archive_formats"], ".cbz")
+            self.assertIn("Verified direct CBZ/CBR packaging", plan[0]["score_evidence"])
 
             with (out / "candidates.csv").open(encoding="utf-8", newline="") as f:
                 candidates = list(csv.DictReader(f))
+            cbz_row = next(row for row in candidates if row["info_hash"] == direct_cbz.info_hash)
+            self.assertIn("score_evidence", cbz_row)
             zip_row = next(row for row in candidates if row["info_hash"] == wrapped_zip.info_hash)
             self.assertIn(".zip", zip_row["rejection_reason"])
 

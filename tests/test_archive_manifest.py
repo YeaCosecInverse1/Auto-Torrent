@@ -26,13 +26,24 @@ class ArchiveManifestAuditTests(unittest.TestCase):
             writer.writerows(rows)
         return path.read_bytes()
 
+    def test_archive_attestation_rejects_unverified_legacy_cache_entry(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            save_cached_torrent_files(cache, H1, ["Series/Volume 01.cbz"])
+            row = {
+                "info_hash": H1,
+                "manga_archive_verified": "true",
+                "manga_archive_formats": ".cbz",
+            }
+            self.assertFalse(manga_archive_row_is_verified(row, cache_dir=cache))
+
     def test_dry_run_reports_evidence_without_changing_manifest(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             cache = root / "cache" / "torrents"
             cache.mkdir(parents=True)
-            save_cached_torrent_files(cache, H1, ["Series/Volume 01.cbz"])
-            save_cached_torrent_files(cache, H2, ["Series/Volumes 01-10.zip"])
+            save_cached_torrent_files(cache, H1, ["Series/Volume 01.cbz"], info_hash_verified=True)
+            save_cached_torrent_files(cache, H2, ["Series/Volumes 01-10.zip"], info_hash_verified=True)
             manifest = root / "manifest.csv"
             original = self._write_manifest(manifest, [
                 {
@@ -71,8 +82,8 @@ class ArchiveManifestAuditTests(unittest.TestCase):
             root = Path(td)
             cache = root / "cache" / "torrents"
             cache.mkdir(parents=True)
-            save_cached_torrent_files(cache, H1, ["Series/Volume 01.cbz"])
-            save_cached_torrent_files(cache, H2, ["Series/Volumes 01-10.rar"])
+            save_cached_torrent_files(cache, H1, ["Series/Volume 01.cbz"], info_hash_verified=True)
+            save_cached_torrent_files(cache, H2, ["Series/Volumes 01-10.rar"], info_hash_verified=True)
             manifest = root / "manifest.csv"
             original = self._write_manifest(manifest, [
                 {
@@ -115,7 +126,7 @@ class ArchiveManifestAuditTests(unittest.TestCase):
             root = Path(td)
             cache = root / "cache" / "torrents"
             cache.mkdir(parents=True)
-            save_cached_torrent_files(cache, H1, ["Series/Volume 01.cbz"])
+            save_cached_torrent_files(cache, H1, ["Series/Volume 01.cbz"], info_hash_verified=True)
             manifest = root / "manifest.csv"
             original = self._write_manifest(manifest, [{
                 "manga": "Compliant", "approved": "yes", "review_reason": "",
@@ -138,7 +149,7 @@ class ArchiveManifestAuditTests(unittest.TestCase):
             manifest.parent.mkdir(parents=True)
             cache = root / "cache" / "torrents"
             cache.mkdir(parents=True)
-            save_cached_torrent_files(cache, H1, ["Series/Volume 01.cbr"])
+            save_cached_torrent_files(cache, H1, ["Series/Volume 01.cbr"], info_hash_verified=True)
             original = self._write_manifest(manifest, [{
                 "manga": "Compliant", "approved": "yes", "review_reason": "",
                 "title": "Compliant v01", "info_hash": H1,

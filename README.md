@@ -181,6 +181,16 @@ magnet must resolve to that exact hash. Older outputs or manually supplied rows
 without matching evidence fail closed. For an older legacy manifest, use the
 archive audit below to check whether its local cached file trees can safely
 attest the packaging without losing review decisions.
+Discovery torrent inspection only follows HTTP(S) links that resolve to public
+IP addresses and rechecks redirect targets. Legacy Nyaa inspection requires
+same-origin torrent URLs and redirects. Both paths verify the bencoded
+info-dictionary hash against the candidate info-hash before caching file-list
+evidence. Archive attestation also requires a cache record marked as
+hash-verified; older cache records are intentionally not trusted and must be
+reinspected or refreshed.
+Candidate and selected-plan CSVs include `score_evidence`, showing which
+language, swarm, cache, source-corroboration, quality, coverage, and packaging
+signals contributed to each ranking.
 Discovery does not classify arbitrary list entries perfectly, so mixed lists
 should still be reviewed; the dashboard now makes the list choice explicit
 instead of silently using a different built-in list.
@@ -300,6 +310,18 @@ Then submit the reviewed English-verified plan:
 
 ```bash
 ./start.sh manga submit --from-discovery-plan --execute
+```
+
+Manga Discovery currently marks language from release evidence as
+`english_likely`; it does not have an independent manga-language verification
+provider. The default submission path therefore fails closed for those rows.
+After personally checking a dry-run, an operator may explicitly include them
+with `--allow-english-likely`. This does not mark them as verified and does not
+make them eligible for automatic manga tagging:
+
+```bash
+./start.sh manga submit --from-discovery-plan --allow-english-likely
+./start.sh manga submit --from-discovery-plan --allow-english-likely --execute
 ```
 
 The discovery plan and the older approved manifest are different selection

@@ -211,7 +211,8 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
     p_s.add_argument("--no-drain-queue", dest="drain_queue", action="store_false", help="Exit once waves finish without draining remaining queue")
     p_s.add_argument("--no-recover-slow", dest="recover_slow", action="store_false", default=None, help="Skip Phase 3 Slow recovery after normal drain")
     p_s.add_argument("--all-account", action="store_true", help="Manage ALL TorBox account torrents (default: managed-only)")
-    p_s.add_argument("--from-discovery-plan", action="store_true", help="Submit directly from current discovery selected_plan.csv (English-verified only; separate resumable progress journal)")
+    p_s.add_argument("--from-discovery-plan", action="store_true", help="Submit from current discovery selected_plan.csv (English-verified by default; separate resumable progress journal)")
+    p_s.add_argument("--allow-english-likely", action="store_true", help="Explicitly include English-likely Discovery rows; verify language yourself before any live submission")
     p_s.add_argument("--allow-legacy-tagging", action="store_true", help="Explicitly allow approved legacy-manifest rows to receive the manga tag when no current plan exists")
     p_s.add_argument("--torbox-key-file", default=None)
 
@@ -629,6 +630,9 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         if args.action == "submit":
+            if args.allow_english_likely and not args.from_discovery_plan:
+                print("--allow-english-likely requires --from-discovery-plan", file=sys.stderr)
+                return 2
             key_file = args.torbox_key_file or cfg.torbox_key_file
             tkey = ""
             if args.execute:
@@ -649,7 +653,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.from_discovery_plan:
                 try:
                     from modules.torbox import materialize_discovery_submit_plan
-                    manifest_override, progress_override, _planned_count = materialize_discovery_submit_plan(db_dir)
+                    if args.allow_english_likely:
+                        print(
+                            "[WARN discovery-submit] English-likely rows are not verified; "
+                            "inspect the dry-run and confirm before live submission.",
+                            file=sys.stderr,
+                        )
+                    manifest_override, progress_override, _planned_count = materialize_discovery_submit_plan(
+                        db_dir, allow_english_likely=args.allow_english_likely
+                    )
                 except Exception as exc:
                     print(f"[discovery-submit] Refusing to submit: {type(exc).__name__}: {exc}", file=sys.stderr)
                     return 2
