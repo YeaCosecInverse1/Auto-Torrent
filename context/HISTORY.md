@@ -17,6 +17,8 @@
   no Discovery or TorBox workflow was run.
 - Code and handoff commit: `6ae71de`
   (`feat(intelligence): build sourced title knowledge reference`).
+- Follow-up defaults the no-argument build explicitly to production `list.md`;
+  commit: `95bb51e` (`fix(intelligence): target production title list by default`).
 
 ## 2026-12-22 — Bound Discovery status and manga coverage evidence
 

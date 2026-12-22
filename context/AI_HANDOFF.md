@@ -13,13 +13,14 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: `6ae71de` (sourced title knowledge reference workflow).
+- Latest code commit: `95bb51e` (title knowledge defaults to `list.md`).
 - Latest full automated test result for current worktree: 124 passed
   (2026-12-22).
 - A resumable `title-knowledge` command now builds exact title/alias candidate
-  matches plus related structured facts from Wikidata CC0. It has not populated
-  the 780-title list in this environment: even a one-title Wikidata endpoint
-  probe failed DNS resolution. On a network-enabled host, run
+  matches plus related structured facts from Wikidata CC0. It defaults directly
+  to `lists/manga/list.md` (780 unique entries). It has not populated the list
+  in this environment: even a one-title Wikidata endpoint probe failed DNS
+  resolution. On a network-enabled host, run
   `./start.sh title-knowledge`; it writes to
   `database/discovery/knowledge/title_knowledge.json`, in 10-title request
   batches with a 6-second pause. `--max-titles 25` makes a bounded resumable
