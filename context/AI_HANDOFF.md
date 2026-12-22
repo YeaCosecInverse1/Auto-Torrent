@@ -13,9 +13,15 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: `ea2790e` (audit fixes and findings); the handoff update
-  is a separate follow-up commit.
-- Latest full automated test result: 107 passed (2026-12-22).
+- Latest code commit: `20bac3a` (Discovery Lazy Mode); this handoff update is a
+  separate follow-up commit.
+- Latest full automated test result: 110 passed (2026-12-22).
+- Lazy Mode implementation and docs are in the current branch; menu 10 runs
+  Discovery, then menu 1 previews the eligible selected plan and requires
+  explicit confirmation before live submission. Cached items are handled first;
+  uncached requests are queued sequentially while a worker applies manga tags.
+  The legacy Fresh Batch Wizard is now menu 14. No live TorBox operation was
+  performed for this feature.
 - The 2026-12-22 review fixes and residual DNS-rebinding limitation are in
   `SECURITY-REVIEW.md`; no live TorBox action or production scan was run.
 - Before acting, check `git status --short --branch` and `git log -5 --oneline`;
@@ -44,10 +50,12 @@ requested, use a Git bundle outside the repository rather than nesting `.git`.
 2. Production manga default list is:
    `lists/manga/list.md`.
 3. Use Discovery Intelligence and explicitly select the list.
-4. Review generated candidates and plan.
-5. Preview Tag Sync or submission.
+4. Review generated candidates and plan. For unattended manga submission,
+   choose menu 1 (Lazy Mode); it previews and requests one explicit confirmation.
+5. Otherwise preview Tag Sync or standard submission.
 6. Perform live TorBox actions only after explicit confirmation.
-7. Run Queue Supervisor only when queue state and scope are understood.
+7. Run Queue Supervisor only when queue state and scope are understood; Lazy
+   Mode does not run queue supervision or wait for downloads to finish.
 
 ### Testing
 
