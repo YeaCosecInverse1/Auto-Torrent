@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import queue
 import sys
 import threading
 import time
@@ -57,6 +58,7 @@ def load_auto_tag_selection(
     include_addons: bool = True,
     include_backups: bool = False,
     allow_legacy_fallback: bool = False,
+    allow_english_likely: bool = False,
 ) -> tuple[set[str] | None, Path]:
     """Load discovery selected hashes as the live submitter's manga-tag gate.
 
@@ -78,7 +80,11 @@ def load_auto_tag_selection(
             raise ValueError(f"Current discovery plan has no info_hash column: {plan_path}")
         selected: set[str] = set()
         for row in reader:
-            if (row.get("language") or "unknown").strip().casefold() != "english_verified":
+            language = (row.get("language") or "unknown").strip().casefold()
+            allowed_languages = {"english_verified"}
+            if allow_english_likely:
+                allowed_languages.add("english_likely")
+            if language not in allowed_languages:
                 continue
             if not manga_archive_row_is_verified(row, cache_dir=archive_cache_dir):
                 continue
@@ -776,7 +782,7 @@ def materialize_discovery_submit_plan(
     *,
     allow_english_likely: bool = False,
 ) -> tuple[Path, Path, int]:
-    """Create a versioned, English-verified submission manifest from selected_plan.csv.
+    """Create a versioned submission manifest from selected_plan.csv.
 
     The selected plan is never modified. Each plan checksum gets its own manifest
     and progress file so rerunning a changed selection cannot reuse stale progress.
@@ -853,8 +859,9 @@ def materialize_discovery_submit_plan(
             "source": (row.get("source") or "").strip(),
         })
     if not manifest_rows:
+        language_label = "English-verified or English-likely" if allow_english_likely else "English-verified"
         raise ValueError(
-            f"No English-verified releases with a matching inspected .cbr/.cbz file tree in {plan_path}. "
+            f"No {language_label} releases with a matching inspected .cbr/.cbz file tree in {plan_path}. "
             "Nothing will be submitted. Refresh discovery and inspect the selected-plan output."
         )
 
@@ -875,7 +882,8 @@ def materialize_discovery_submit_plan(
     tmp.replace(manifest_path)
     print(f"[discovery-submit] Source plan: {plan_path}")
     print(f"[discovery-submit] Plan fingerprint: {plan_hash}")
-    print(f"[discovery-submit] English-verified releases: {len(manifest_rows):,} | excluded/invalid: {rejected:,}")
+    language_label = "English-verified/likely" if allow_english_likely else "English-verified"
+    print(f"[discovery-submit] {language_label} releases: {len(manifest_rows):,} | excluded/invalid: {rejected:,}")
     print(f"[discovery-submit] Versioned manifest: {manifest_path}")
     print(f"[discovery-submit] Separate resume journal: {progress_path}")
     return manifest_path, progress_path, len(manifest_rows)
@@ -910,10 +918,27 @@ def run_submit_waves(
     manifest_path_override: Path | None = None,
     progress_path_override: Path | None = None,
     allow_legacy_tagging: bool = False,
+    allow_english_likely: bool = False,
+    lazy_mode: bool = False,
 ) -> int:
     manifest_path = manifest_path_override or (db_dir / "manifest.csv")
     prog_path = progress_path_override or (db_dir / "progress.json")
-    archive_cache_dir = db_dir.parent.parent / "cache" / "torrents"
+    if lazy_mode and (
+        not allow_english_likely
+        or manifest_path_override is None
+        or progress_path_override is None
+    ):
+        print(
+            "Lazy Mode requires a Discovery plan materialized with its separate "
+            "progress journal and explicit English-likely handling.",
+            file=sys.stderr,
+        )
+        return 2
+    is_discovery_manifest = manifest_path.parent.name == "discovery_submit"
+    archive_cache_dir = db_dir.parent.parent / "cache" / (
+        "intelligence-torrent-files" if is_discovery_manifest else "torrents"
+    )
+    discovery_archive_cache_dir = db_dir.parent.parent / "cache" / "intelligence-torrent-files"
     if not manifest_path.is_file():
         print(f"Error: manifest.csv not found in {db_dir} (run `export` first)", file=sys.stderr)
         return 2
@@ -928,16 +953,18 @@ def run_submit_waves(
     # manga label when a current discovery plan exists.
     try:
         auto_tag_hashes, auto_tag_plan_path = load_auto_tag_selection(
-            db_dir, archive_cache_dir=archive_cache_dir,
+            db_dir, archive_cache_dir=discovery_archive_cache_dir,
             include_addons=include_addons, include_backups=include_backups,
             allow_legacy_fallback=allow_legacy_tagging,
+            allow_english_likely=allow_english_likely,
         )
         if auto_tag_hashes is None:
             print("[tag-policy] Explicit legacy compatibility mode: approved-manifest submissions may receive the manga tag.")
         elif not auto_tag_plan_path.is_file():
             print(f"[tag-policy] No current discovery plan found at {auto_tag_plan_path}; automatic manga tagging is disabled (fail-closed).")
         else:
-            print(f"[tag-policy] Current plan: {auto_tag_plan_path} | eligible English-verified hashes: {len(auto_tag_hashes):,}")
+            language_label = "English-verified/likely" if allow_english_likely else "English-verified"
+            print(f"[tag-policy] Current plan: {auto_tag_plan_path} | eligible {language_label} hashes: {len(auto_tag_hashes):,}")
             if not auto_tag_hashes:
                 print("[WARN tag-policy] Current plan has zero eligible hashes; automatic manga tagging is disabled (fail-closed).")
     except Exception as tag_plan_exc:
@@ -985,6 +1012,8 @@ def run_submit_waves(
     runtime: QueueRuntime | None = None
     worker_thread: threading.Thread | None = None
     worker_rc: list[int] = [0]
+    lazy_tag_workers: list[tuple[queue.Queue[Any], threading.Thread]] = []
+    submission_state_lock = threading.RLock()
 
     if manage_queue:
         qlock_target = queue_lock_path or (lock_path.parent / "torbox_queue.lock")
@@ -1097,15 +1126,20 @@ def run_submit_waves(
                     "tag_status": tag_status,
                     "epoch": int(time.time()),
                 }
-                if runtime is not None:
-                    with runtime.state_lock:
+                with submission_state_lock:
+                    def append_progress() -> None:
                         fresh = load_progress(prog_path, str(manifest_path))
                         fresh["submission_enabled"] = True
                         fresh.setdefault("submitted", []).append(entry)
                         atomic_write_text(prog_path, json.dumps(fresh, indent=2) + "\n")
-                else:
-                    prog.setdefault("submitted", []).append(entry)
-                    atomic_write_text(prog_path, json.dumps(prog, indent=2) + "\n")
+                        prog.clear()
+                        prog.update(fresh)
+
+                    if runtime is not None:
+                        with runtime.state_lock:
+                            append_progress()
+                    else:
+                        append_progress()
 
                 # Keep the durable acquisition catalogue in step with TorBox actions.
                 # Catalogue failures are warnings only; they must not abort a valid transfer.
@@ -1131,6 +1165,53 @@ def run_submit_waves(
                 except Exception as catalogue_exc:
                     logger.log(f"  [WARN catalogue] Could not journal {row.get('title') or row.get('info_hash')}: {type(catalogue_exc).__name__}: {catalogue_exc}")
 
+            def update_async_tag_status(
+                row: dict[str, str], progress_status: str, mode_used: str,
+                res: dict[str, Any], tag_status: str,
+            ) -> None:
+                info_hash = normalize_info_hash(row.get("info_hash", ""))
+                with submission_state_lock:
+                    if runtime is not None:
+                        state_lock = runtime.state_lock
+                    else:
+                        state_lock = submission_state_lock
+                    with state_lock:
+                        fresh = load_progress(prog_path, str(manifest_path))
+                        for item in reversed(fresh.get("submitted", [])):
+                            if (
+                                isinstance(item, dict)
+                                and normalize_info_hash(str(item.get("info_hash", ""))) == info_hash
+                                and item.get("tag_status") == "pending_async"
+                            ):
+                                item["tag_status"] = tag_status
+                                item["torbox_tags"] = res.get("torbox_tags", [])
+                                break
+                        atomic_write_text(prog_path, json.dumps(fresh, indent=2) + "\n")
+                try:
+                    from .catalogue import record_submission
+                    cached_raw = str(row.get("cached") or "").strip().casefold()
+                    cached_state = "cached" if cached_raw in ("true", "1", "yes", "cached") else (
+                        "uncached" if cached_raw in ("false", "0", "no", "uncached") else None
+                    )
+                    if cached_state is None and mode_used == "cached-only":
+                        cached_state = "cached"
+                    elif cached_state is None and mode_used == "queue-uncached":
+                        cached_state = "uncached"
+                    record_submission(
+                        db_dir / "manga_catalogue.sqlite3", row, status=progress_status,
+                        mode=mode_used, torrent_id=res.get("torrent_id"),
+                        tag_status=tag_status, cached_state=cached_state,
+                        download_state=str(res.get("download_state") or ""),
+                        error=str(res.get("error") or ""),
+                        selected_by_plan=is_auto_tag_selected(info_hash),
+                        torbox_tags=res.get("torbox_tags"),
+                    )
+                except Exception as catalogue_exc:
+                    logger.log(
+                        f"  [WARN catalogue] Could not update tag status for "
+                        f"{row.get('title') or info_hash}: {type(catalogue_exc).__name__}: {catalogue_exc}"
+                    )
+
             def apply_manga_tag(torrent_id: Any, label: str, info_hash: str, res: dict[str, Any] | None = None) -> str:
                 if not is_auto_tag_selected(info_hash):
                     logger.log(f"  [tag-skipped-not-selected] {label}: hash is not in the current English-verified discovery plan; leaving it untagged.")
@@ -1148,6 +1229,61 @@ def run_submit_waves(
                 except Exception as tag_exc:
                     logger.log(f"  [WARN tag-pending] {label}: {type(tag_exc).__name__}: {tag_exc}; run manga tag-sync later.")
                     return "pending_error"
+
+            lazy_tag_queue: queue.Queue[Any] | None = None
+            if lazy_mode:
+                lazy_tag_queue = queue.Queue()
+
+                def _tag_worker() -> None:
+                    while True:
+                        task = lazy_tag_queue.get()
+                        try:
+                            if task is None:
+                                return
+                            row, progress_status, mode_used, result, label = task
+                            try:
+                                status = apply_manga_tag(
+                                    result.get("torrent_id"), label,
+                                    row.get("info_hash", ""), result,
+                                )
+                                update_async_tag_status(
+                                    row, progress_status, mode_used, result, status
+                                )
+                            except Exception as tag_worker_exc:
+                                logger.log(
+                                    f"  [ERROR lazy-tag-worker] {label}: "
+                                    f"{type(tag_worker_exc).__name__}: {tag_worker_exc}"
+                                )
+                        finally:
+                            lazy_tag_queue.task_done()
+
+                tag_thread = threading.Thread(
+                    target=_tag_worker, name=f"LazyTagWorker-{wave + 1}", daemon=False
+                )
+                tag_thread.start()
+                lazy_tag_workers.append((lazy_tag_queue, tag_thread))
+
+            def tag_after_submission(
+                row: dict[str, str], mode_used: str, result: dict[str, Any],
+                label: str,
+            ) -> str:
+                if lazy_tag_queue is None:
+                    return apply_manga_tag(
+                        result.get("torrent_id"), label,
+                        row.get("info_hash", ""), result,
+                    )
+                return "pending_async"
+
+            def schedule_tag_after_progress(
+                row: dict[str, str], progress_status: str, mode_used: str,
+                result: dict[str, Any], label: str, tag_status: str,
+            ) -> None:
+                if lazy_tag_queue is None or tag_status != "pending_async":
+                    return
+                lazy_tag_queue.put((
+                    dict(row), progress_status, mode_used, dict(result), label,
+                ))
+                logger.log(f"  [tag-scheduled] {label}: tagging in parallel with sequential submissions")
 
             logger.log(
                 f"\n=== Wave #{wave} | eligible={len(eligible)} | mode={mode} | "
@@ -1190,20 +1326,35 @@ def run_submit_waves(
                             tag_status = "not_in_current_selection"
                             logger.log(f"  [tag-skipped-not-selected] existing account item: {label}")
                         elif account_item and account_item.get("id"):
-                            try:
-                                tag_result = client.add_tags_to_torrent_item(account_item, ["manga"])
-                                if isinstance(tag_result.get("tags"), list):
-                                    account_item["tags"] = tag_result["tags"]
-                                tag_status = "already_tagged" if not tag_result.get("changed") else "tagged"
-                                logger.log(f"  [tag-{tag_status}] existing account item: {label}")
-                            except Exception as tag_exc:
-                                tag_status = "pending_error"
-                                logger.log(f"  [WARN tag-pending] existing item {label}: {type(tag_exc).__name__}: {tag_exc}")
-                        record_progress(r, "already_in_account", "mylist", {
+                            if lazy_mode:
+                                tag_status = tag_after_submission(
+                                    r, "mylist",
+                                    {
+                                        "torrent_id": account_item.get("id"),
+                                        "torbox_tags": account_item.get("tags", []),
+                                    },
+                                    label,
+                                )
+                            else:
+                                try:
+                                    tag_result = client.add_tags_to_torrent_item(account_item, ["manga"])
+                                    if isinstance(tag_result.get("tags"), list):
+                                        account_item["tags"] = tag_result["tags"]
+                                    tag_status = "already_tagged" if not tag_result.get("changed") else "tagged"
+                                    logger.log(f"  [tag-{tag_status}] existing account item: {label}")
+                                except Exception as tag_exc:
+                                    tag_status = "pending_error"
+                                    logger.log(f"  [WARN tag-pending] existing item {label}: {type(tag_exc).__name__}: {tag_exc}")
+                        account_result = {
                             "torrent_id": (account_item or {}).get("id"),
                             "download_state": (account_item or {}).get("download_state", ""),
                             "torbox_tags": (account_item or {}).get("tags", []),
-                        }, tag_status=tag_status)
+                        }
+                        record_progress(r, "already_in_account", "mylist", account_result, tag_status=tag_status)
+                        schedule_tag_after_progress(
+                            r, "already_in_account", "mylist", account_result,
+                            label, tag_status,
+                        )
                         wave_in_account += 1
                         logger.log(f"  [skip-in-account] {label} ({r.get('bucket', '')})")
                         continue
@@ -1213,8 +1364,11 @@ def run_submit_waves(
                     if outcome == "submitted":
                         wave_cached += 1
                         account_hashes.add(h)
-                        tag_status = apply_manga_tag(res.get("torrent_id"), label, h, res)
+                        tag_status = tag_after_submission(r, "cached-only", res, label)
                         record_progress(r, "submitted", "cached-only", res, tag_status=tag_status)
+                        schedule_tag_after_progress(
+                            r, "submitted", "cached-only", res, label, tag_status
+                        )
                         logger.log(f"  [cached-added] {label} ({r.get('bucket', '')}) -> id={res['torrent_id']}")
                     elif outcome == "not_cached":
                         if mode != "cached-only":
@@ -1251,28 +1405,40 @@ def run_submit_waves(
                             tag_status = "not_in_current_selection"
                             logger.log(f"  [tag-skipped-not-selected] existing account item: {r.get('manga') or r.get('title') or h[:10]}")
                         elif account_item and account_item.get("id"):
-                            try:
-                                tag_result = client.add_tags_to_torrent_item(account_item, ["manga"])
-                                if isinstance(tag_result.get("tags"), list):
-                                    account_item["tags"] = tag_result["tags"]
-                                tag_status = "already_tagged" if not tag_result.get("changed") else "tagged"
-                                logger.log(f"  [tag-{tag_status}] existing account item: {r.get('manga') or r.get('title') or h[:10]}")
-                            except Exception as tag_exc:
-                                tag_status = "pending_error"
-                                logger.log(f"  [WARN tag-pending] existing item: {type(tag_exc).__name__}: {tag_exc}")
-                        record_progress(r, "already_in_account", "mylist", {
+                            if lazy_mode:
+                                tag_status = tag_after_submission(
+                                    r, "mylist",
+                                    {
+                                        "torrent_id": account_item.get("id"),
+                                        "torbox_tags": account_item.get("tags", []),
+                                    },
+                                    r.get("manga") or r.get("title") or h[:10],
+                                )
+                            else:
+                                try:
+                                    tag_result = client.add_tags_to_torrent_item(account_item, ["manga"])
+                                    if isinstance(tag_result.get("tags"), list):
+                                        account_item["tags"] = tag_result["tags"]
+                                    tag_status = "already_tagged" if not tag_result.get("changed") else "tagged"
+                                    logger.log(f"  [tag-{tag_status}] existing account item: {r.get('manga') or r.get('title') or h[:10]}")
+                                except Exception as tag_exc:
+                                    tag_status = "pending_error"
+                                    logger.log(f"  [WARN tag-pending] existing item: {type(tag_exc).__name__}: {tag_exc}")
+                        account_result = {
                             "torrent_id": (account_item or {}).get("id"),
                             "download_state": (account_item or {}).get("download_state", ""),
                             "torbox_tags": (account_item or {}).get("tags", []),
-                        }, tag_status=tag_status)
+                        }
+                        record_progress(r, "already_in_account", "mylist", account_result, tag_status=tag_status)
+                        schedule_tag_after_progress(
+                            r, "already_in_account", "mylist", account_result,
+                            r.get("manga") or r.get("title") or h[:10], tag_status,
+                        )
                         wave_in_account += 1
                     else:
                         uncached_queue.append(r)
 
-            if final_rc != 0:
-                break
-
-            if mode in ("queue-uncached", "both", "smart") and uncached_queue and not hit_transient_limit:
+            if final_rc == 0 and mode in ("queue-uncached", "both", "smart") and uncached_queue and not hit_transient_limit:
                 logger.log(f"  [queue-phase] {len(uncached_queue)} uncached item(s) waiting; queuing up to {max_uncached} sequentially...")
                 for r in uncached_queue:
                     if runtime is not None and runtime.stop_event.is_set():
@@ -1289,19 +1455,34 @@ def run_submit_waves(
                         if not is_auto_tag_selected(h):
                             tag_status = "not_in_current_selection"
                         elif account_item and account_item.get("id"):
-                            try:
-                                tag_result = client.add_tags_to_torrent_item(account_item, ["manga"])
-                                if isinstance(tag_result.get("tags"), list):
-                                    account_item["tags"] = tag_result["tags"]
-                                tag_status = "already_tagged" if not tag_result.get("changed") else "tagged"
-                            except Exception as tag_exc:
-                                tag_status = "pending_error"
-                                logger.log(f"  [WARN tag-pending] existing item {label}: {type(tag_exc).__name__}: {tag_exc}")
-                        record_progress(r, "already_in_account", "mylist", {
+                            if lazy_mode:
+                                tag_status = tag_after_submission(
+                                    r, "mylist",
+                                    {
+                                        "torrent_id": account_item.get("id"),
+                                        "torbox_tags": account_item.get("tags", []),
+                                    },
+                                    label,
+                                )
+                            else:
+                                try:
+                                    tag_result = client.add_tags_to_torrent_item(account_item, ["manga"])
+                                    if isinstance(tag_result.get("tags"), list):
+                                        account_item["tags"] = tag_result["tags"]
+                                    tag_status = "already_tagged" if not tag_result.get("changed") else "tagged"
+                                except Exception as tag_exc:
+                                    tag_status = "pending_error"
+                                    logger.log(f"  [WARN tag-pending] existing item {label}: {type(tag_exc).__name__}: {tag_exc}")
+                        account_result = {
                             "torrent_id": (account_item or {}).get("id"),
                             "download_state": (account_item or {}).get("download_state", ""),
                             "torbox_tags": (account_item or {}).get("tags", []),
-                        }, tag_status=tag_status)
+                        }
+                        record_progress(r, "already_in_account", "mylist", account_result, tag_status=tag_status)
+                        schedule_tag_after_progress(
+                            r, "already_in_account", "mylist", account_result,
+                            label, tag_status,
+                        )
                         wave_in_account += 1
                         continue
 
@@ -1316,8 +1497,11 @@ def run_submit_waves(
                     if outcome == "submitted":
                         wave_uncached += 1
                         account_hashes.add(h)
-                        tag_status = apply_manga_tag(res.get("torrent_id"), label, h, res)
+                        tag_status = tag_after_submission(r, "queue-uncached", res, label)
                         record_progress(r, "submitted", "queue-uncached", res, tag_status=tag_status)
+                        schedule_tag_after_progress(
+                            r, "submitted", "queue-uncached", res, label, tag_status
+                        )
                         logger.log(f"  [queued] {label} ({r.get('bucket', '')}) -> id={res['torrent_id']} ({wave_uncached}/{max_uncached})")
                     elif outcome in ("rate_limited", "active_limit"):
                         hit_transient_limit = True
@@ -1342,6 +1526,15 @@ def run_submit_waves(
 
                     if uncached_delay > 0 and wave_uncached < max_uncached:
                         sleep_fn(uncached_delay)
+
+            if lazy_tag_queue is not None:
+                lazy_tag_queue.join()
+                lazy_tag_queue.put(None)
+                lazy_tag_queue.join()
+                tag_thread.join()
+                lazy_tag_workers = [
+                    pair for pair in lazy_tag_workers if pair[0] is not lazy_tag_queue
+                ]
 
             if final_rc != 0:
                 break
@@ -1444,6 +1637,11 @@ def run_submit_waves(
         )
         return 130
     finally:
+        for pending_tag_queue, pending_tag_thread in lazy_tag_workers:
+            if pending_tag_thread.is_alive():
+                pending_tag_queue.put(None)
+                pending_tag_queue.join()
+                pending_tag_thread.join()
         if runtime is not None and worker_thread is not None and worker_thread.is_alive():
             runtime.request_stop()
             worker_thread.join(timeout=5.0)

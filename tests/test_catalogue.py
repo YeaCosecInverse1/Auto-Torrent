@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -456,6 +457,89 @@ class CatalogueTests(unittest.TestCase):
                 row = next(csv.DictReader(f))
             self.assertEqual(row["language"], "english_likely")
             self.assertIn("explicit operator override", row["review_reason"])
+
+    def test_lazy_mode_submits_cached_then_uncached_and_tags_in_parallel(self):
+        class FakeTorBox:
+            def __init__(self):
+                self.calls = []
+                self.tag_started = threading.Event()
+                self.uncached_saw_tagging = False
+
+            def get_mylist(self, **_kwargs):
+                return []
+
+            def create_torrent(self, magnet, *, add_only_if_cached, **_kwargs):
+                info_hash = magnet.rsplit(":", 1)[-1]
+                self.calls.append((info_hash, add_only_if_cached))
+                if info_hash == H1:
+                    return {"outcome": "submitted", "torrent_id": 11, "hash": H1}
+                if add_only_if_cached:
+                    return {"outcome": "not_cached", "error": "DOWNLOAD_NOT_CACHED"}
+                self.uncached_saw_tagging = self.tag_started.wait(timeout=2)
+                return {"outcome": "submitted", "torrent_id": 22, "hash": H2}
+
+            def ensure_torrent_tag(self, torrent_id, _tag):
+                self.tag_started.set()
+                return {"changed": True, "torrent_id": torrent_id, "tags": ["manga"]}
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            db_dir = base / "database" / "manga"
+            plan_dir = base / "database" / "discovery" / "manga"
+            db_dir.mkdir(parents=True)
+            plan_dir.mkdir(parents=True)
+            cache_archive_tree(base, H1, "Test Series/Volume 01.cbz", discovery=True)
+            cache_archive_tree(base, H2, "Test Series/Volume 02.cbz", discovery=True)
+            plan_path = plan_dir / "selected_plan.csv"
+            with plan_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash", "magnet", "title", "role",
+                    "availability", "coverage_units", "manga_archive_verified",
+                    "manga_archive_formats",
+                ])
+                writer.writeheader()
+                for info_hash, language, availability in (
+                    (H1, "english_verified", "TorBox-cached"),
+                    (H2, "english_likely", "seeded"),
+                ):
+                    writer.writerow({
+                        "media_title": "Test Series", "language": language,
+                        "info_hash": info_hash,
+                        "magnet": f"magnet:?xt=urn:btih:{info_hash}",
+                        "title": f"Test {info_hash[:4]}",
+                        "role": "addon_single" if info_hash == H2 else "primary",
+                        "availability": availability,
+                        "coverage_units": "vol:1", "manga_archive_verified": "true",
+                        "manga_archive_formats": ".cbz",
+                    })
+
+            manifest, progress, count = materialize_discovery_submit_plan(
+                db_dir, allow_english_likely=True
+            )
+            client = FakeTorBox()
+            rc = run_submit_waves(
+                db_dir, lock_path=base / "locks/submit.lock", log_dir=base / "logs",
+                torbox_key="test-key", mode="smart", execute=True, repeat=False,
+                max_uncached=2, submit_delay=0, uncached_delay=0,
+                client=client, manifest_path_override=manifest,
+                progress_path_override=progress, allow_english_likely=True,
+                include_addons=True, include_backups=True,
+                lazy_mode=True,
+            )
+
+            self.assertEqual(count, 2)
+            self.assertEqual(rc, 0)
+            self.assertEqual(
+                client.calls,
+                [(H1, True), (H2, True), (H2, False)],
+            )
+            self.assertTrue(client.uncached_saw_tagging)
+            with progress.open(encoding="utf-8") as f:
+                submitted = json.load(f)["submitted"]
+            self.assertEqual(
+                {row["tag_status"] for row in submitted},
+                {"tagged"},
+            )
 
     def test_submission_and_gd2gd_fields_are_appended_without_losing_magnet(self):
         with tempfile.TemporaryDirectory() as td:

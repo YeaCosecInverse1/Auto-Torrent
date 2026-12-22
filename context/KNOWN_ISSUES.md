@@ -12,9 +12,12 @@
   must match the requested hash, including in the fallback request path.
 - Fixed managed queue scope so unapproved manifest rows are excluded.
 - Added an explicit English-likely submit override while keeping it labeled
-  unverified and excluded from automatic tagging. No independent manga
-  language-verification provider has been added.
-- Fixed stale test fingerprint expectation. Full offline suite now passes 105.
+  unverified. It remains excluded from automatic tagging in the regular submit
+  and tag-sync workflows; explicitly confirmed Lazy Mode can tag selected
+  English-likely rows. No independent manga language-verification provider has
+  been added.
+- Fixed stale test fingerprint expectation. The prior full offline suite passed
+  107 tests; Lazy Mode coverage is recorded in `TEST_RESULTS.md`.
 - Historical operational issues below (Prowlarr HTTP 400s, AnimeTosho DNS, and
   full-list scan caveats) remain uninvestigated by this review.
 

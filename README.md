@@ -108,8 +108,8 @@ This is the normal beginner-friendly sequence.
 
 ### Step 1 — Choose your manga list
 
-Select **Fresh Batch Wizard** in the dashboard. It shows every list under
-`lists/manga/` and marks the configured default.
+Select **Fresh Batch Wizard** (menu option **14**) in the dashboard. It shows
+every list under `lists/manga/` and marks the configured default.
 
 Your complete list can be `lists/manga/list.md`; a smaller curated list can be
 used instead. Auto-Torrent does not silently replace your list.
@@ -232,6 +232,28 @@ An isolated output directory stores its own checkpoint and reports and does not
 sync the shared manga catalogue. Without `--output-dir`, Discovery preserves the
 standard `database/discovery/<media>/` output used by the dashboard and existing
 review/submission workflows.
+
+### Lazy Mode: Discovery, then submit
+
+For a completed manga Discovery scan, return to the dashboard and choose
+**1. Lazy Mode**. It previews the current `selected_plan.csv`, then asks for one
+explicit confirmation before any live TorBox changes. Confirming automatically
+approves and submits only the selected-plan releases that pass the existing
+hash-verified direct CBZ/CBR evidence checks; it does not approve every raw
+search result or bypass archive validation.
+
+Lazy Mode submits cached items first, then sends uncached submissions to
+TorBox's queue sequentially (it does not wait for each download to finish
+before queuing the next). Manga tagging runs in a background worker while
+submissions continue, and tag status is saved with the submission progress.
+English-likely rows are included only in this explicitly confirmed mode and
+remain labeled unverified; this is not independent language verification.
+There is no queue supervision or automatic queue draining in this mode.
+If a submission pass stops early, its progress is saved; run Lazy Mode again to
+resume unfinished rows. A successful submission pass means TorBox accepted the
+requests, not that every download has finished.
+
+The previous **Fresh Batch Wizard** remains available at menu option **14**.
 
 ### Discovery output
 

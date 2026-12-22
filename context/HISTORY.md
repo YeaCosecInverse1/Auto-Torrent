@@ -1,5 +1,18 @@
 # Chronological History
 
+## 2026-12-22 — Add Discovery Lazy Mode
+
+- Made dashboard menu option 1 preview and then submit the eligible selected
+  manga Discovery plan after explicit confirmation; moved Fresh Batch Wizard to
+  option 14.
+- Lazy Mode approves only eligible selected-plan rows with hash-verified direct
+  CBZ/CBR evidence, includes English-likely rows only with an explicit warning,
+  submits cached first and queues uncached items sequentially, and tags in a
+  concurrent worker.
+- Added regression coverage for preview/cancel behavior, cached-first ordering,
+  sequential uncached API calls, concurrent tagging, and persisted tag status.
+- No live TorBox action was performed.
+
 ## 2026-12-22 — Security, queue, and Discovery audit
 
 - Constrained downloaded torrent URLs to HTTP(S) hosts resolving to public

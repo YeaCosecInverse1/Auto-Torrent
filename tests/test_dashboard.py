@@ -8,8 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from auto_torrent import build_parser, discovery_source_label, main
-from modules.dashboard import _pick_list_file, run_dashboard
+from modules.dashboard import _pick_list_file, _run_lazy_mode, run_dashboard
 from modules.paths import AutoTorrentPaths
+from modules.settings import Settings
 
 
 class _Plugin:
@@ -101,7 +102,46 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("11. Acquisition Catalogue", rendered)
             self.assertIn("12. TorBox Manga Tag Sync", rendered)
             self.assertIn("13. Submit Current Selection", rendered)
+            self.assertIn("1 Lazy Mode", rendered)
+            self.assertIn("14. Fresh Batch Wizard", rendered)
             self.assertIn("Acquisition DB : not initialized", rendered)
+
+    def test_lazy_mode_previews_then_requires_live_confirmation(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            input_values = iter(["y"])
+            with patch(
+                "modules.torbox.materialize_discovery_submit_plan",
+                return_value=(Path(td) / "manifest.csv", Path(td) / "progress.json", 3),
+            ), patch("modules.dashboard.run_submit_waves", return_value=0) as submit, patch(
+                "modules.dashboard.resolve_secret", return_value="not-a-real-key"
+            ) as resolve_secret:
+                _run_lazy_mode(paths, Settings(), "manga", lambda _prompt: next(input_values))
+
+            self.assertEqual(submit.call_count, 2)
+            self.assertFalse(submit.call_args_list[0].kwargs["execute"])
+            self.assertTrue(submit.call_args_list[1].kwargs["execute"])
+            self.assertTrue(submit.call_args_list[1].kwargs["lazy_mode"])
+            self.assertTrue(submit.call_args_list[1].kwargs["allow_english_likely"])
+            self.assertEqual(submit.call_args_list[1].kwargs["max_uncached"], 3)
+            self.assertTrue(submit.call_args_list[1].kwargs["include_addons"])
+            self.assertTrue(submit.call_args_list[1].kwargs["include_backups"])
+            resolve_secret.assert_called_once()
+
+    def test_lazy_mode_cancel_stops_after_dry_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            with patch(
+                "modules.torbox.materialize_discovery_submit_plan",
+                return_value=(Path(td) / "manifest.csv", Path(td) / "progress.json", 2),
+            ), patch("modules.dashboard.run_submit_waves", return_value=0) as submit, patch(
+                "modules.dashboard.resolve_secret"
+            ) as resolve_secret:
+                _run_lazy_mode(paths, Settings(), "manga", lambda _prompt: "")
+
+            submit.assert_called_once()
+            self.assertFalse(submit.call_args.kwargs["execute"])
+            resolve_secret.assert_not_called()
 
 
 if __name__ == "__main__":

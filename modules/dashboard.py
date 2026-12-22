@@ -461,6 +461,100 @@ def _run_discovery(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[s
         _run_cli(paths, *discovery_args, str(list_path))
 
 
+def _run_lazy_mode(
+    paths: AutoTorrentPaths,
+    cfg: Settings,
+    active_media: str,
+    input_fn: Callable[[str], str],
+) -> None:
+    """Submit every eligible row in the completed manga Discovery plan sequentially."""
+    if active_media != "manga":
+        print("Lazy Mode currently supports manga Discovery plans only.")
+        return
+    try:
+        from .torbox import materialize_discovery_submit_plan
+
+        manifest_path, progress_path, plan_count = materialize_discovery_submit_plan(
+            paths.media_db_dir("manga"), allow_english_likely=True
+        )
+    except Exception as exc:
+        print(f"[Lazy Mode] Could not prepare the Discovery selection: {type(exc).__name__}: {exc}")
+        return
+
+    if plan_count == 0:
+        print("[Lazy Mode] Discovery selected no eligible manga releases; nothing to submit.")
+        return
+    print(
+        f"\n[Lazy Mode] Prepared {plan_count} selected Discovery release(s) as approved."
+    )
+    print("Only selected-plan rows with hash-verified direct CBZ/CBR evidence are included.")
+    print("English-likely rows remain labeled unverified; this mode includes them by request.")
+    print("Submission order: cached items first, then uncached items sequentially.")
+    print("Manga tags are applied in a background worker while submissions continue.")
+
+    options: dict[str, Any] = {
+        "mode": "smart",
+        "repeat": False,
+        "max_uncached": max(1, plan_count),
+        "max_batches": 1,
+        "include_addons": True,
+        "include_backups": True,
+        "check_mylist": True,
+        "precheck_cache": True,
+        "submit_delay": cfg.submit_delay,
+        "uncached_delay": cfg.uncached_delay,
+        "torbox_seed_mode": cfg.torbox_seed_mode,
+        "manage_queue": False,
+        "drain_queue": False,
+        "manifest_path_override": manifest_path,
+        "progress_path_override": progress_path,
+        "allow_english_likely": True,
+        "lazy_mode": True,
+    }
+    rc = run_submit_waves(
+        paths.media_db_dir("manga"),
+        lock_path=paths.media_lock_path("manga", "submit"),
+        log_dir=paths.logs_dir,
+        execute=False,
+        **options,
+    )
+    if rc != 0:
+        print(f"[Lazy Mode] Preview failed with exit code {rc}; no live action was started.")
+        return
+
+    if not _confirm(
+        f"Start Lazy Mode LIVE for all {plan_count} selected releases? "
+        "This adds torrents to TorBox and applies the 'manga' tag.",
+        False,
+        input_fn=input_fn,
+    ):
+        print("[Lazy Mode] Cancelled. No TorBox changes were made.")
+        return
+    try:
+        torbox_key = resolve_secret(
+            "TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir
+        )
+    except FileNotFoundError as exc:
+        print(f"[Lazy Mode] {exc}")
+        return
+
+    rc = run_submit_waves(
+        paths.media_db_dir("manga"),
+        lock_path=paths.media_lock_path("manga", "submit"),
+        log_dir=paths.logs_dir,
+        torbox_key=torbox_key,
+        execute=True,
+        **options,
+    )
+    if rc == 0:
+        print("[Lazy Mode] Submission pass finished. TorBox may still be downloading queued items.")
+    else:
+        print(
+            f"[Lazy Mode] Stopped with exit code {rc}; saved progress can be resumed "
+            "by running Lazy Mode again."
+        )
+
+
 def run_dashboard(
     paths: AutoTorrentPaths,
     reg: PluginRegistry,
@@ -475,7 +569,7 @@ def run_dashboard(
         ui = _Ui()
         _print_banner(paths, reg, active_media, cfg)
         ui.section("Workflow")
-        ui.menu_item("1", "Fresh Batch Wizard", "list -> fetch -> export -> review -> submit")
+        ui.menu_item("1", "Lazy Mode", "approve selected Discovery plan; cached-first sequential TorBox submission")
         ui.menu_item("2", "Fetch / Update Metadata", "search sources and inspect cached file trees")
         ui.menu_item("3", "Export & Rank Offline", "build magnets, manifest, audit and batches")
         ui.menu_item("4", "Review & Triage Queue", "approve or reject candidates safely")
@@ -490,6 +584,7 @@ def run_dashboard(
         ui.menu_item("11.", "Acquisition Catalogue", "counts, lineage and JSON/Markdown snapshots")
         ui.menu_item("12.", "TorBox Manga Tag Sync", "preview first; tag-only reconciliation")
         ui.menu_item("13.", "Submit Current Selection", "preview first; explicit live confirmation")
+        ui.menu_item("14.", "Fresh Batch Wizard", "legacy list -> fetch -> export -> review -> submit")
         ui.menu_item("0", "Exit")
 
         choice = _prompt("\nSelect action", "0", input_fn=input_fn)
@@ -500,6 +595,9 @@ def run_dashboard(
             return 0
 
         elif choice == "1":
+            _run_lazy_mode(paths, cfg, active_media, input_fn)
+
+        elif choice == "14":
             print("\n=== Fresh Batch Wizard ===")
             lp = _pick_list_file(paths, active_media, cfg.default_manga_list, input_fn)
             if not lp or not lp.is_file():

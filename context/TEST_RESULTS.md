@@ -2,6 +2,23 @@
 
 Last updated: 2026-12-22
 
+## 2026-12-22 Lazy Mode
+
+Validation:
+
+```text
+python3 -m unittest discover -s tests -q
+Ran 110 tests ... OK
+python3 -m py_compile auto_torrent.py modules/*.py tests/*.py
+./start.sh help
+git diff --check
+```
+
+New tests verify dashboard preview and cancellation, cached-first submissions,
+sequential uncached queue requests, concurrent tagging, and persisted tag
+status. Submission/tagging checks use a fake TorBox client; no live TorBox
+request or external discovery scan was made.
+
 ## 2026-12-22 security and logic review fixes
 
 Validation:
