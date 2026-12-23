@@ -1105,14 +1105,27 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                 return []
 
             inspected = []
+
+            def attach_file_summary(rel, *_args):
+                inspected.append(rel.info_hash)
+                summary = summarize_file_list([
+                    "Example Show/Episode 01.cbz",
+                    "Example Show/Extras/trailer.mp4",
+                    "Example Show/Extras/readme.txt",
+                    "Example Show/Extras/preview.jpg",
+                    "Example Show/mystery.bin",
+                ])
+                rel.raw["file_summary"] = summary
+                rel.raw["manga_archive_policy"] = summary["manga_archive_policy"]
+                return False
+
             with patch.object(engine, "_resolve_metadata", return_value={
                 "matched": True, "similarity": 1.0, "id": 123,
                 "title_english": "Example Show", "status": "FINISHED", "episodes": 3,
             }), patch.object(engine, "_search_one", side_effect=fake_search), \
                  patch.object(engine.seadex, "by_anilist_id", return_value=([], "ok", False)), \
                  patch.object(
-                     engine, "_inspect_release_files",
-                     side_effect=lambda rel, *_args: inspected.append(rel.info_hash) or False,
+                     engine, "_inspect_release_files", side_effect=attach_file_summary,
                  ):
                 out = engine.scan(
                     media_list, "anime", include_sukebei=False,
@@ -1150,6 +1163,19 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             self.assertEqual(len(manifest), 1)
             self.assertEqual(manifest[0]["approved"], "review")
             self.assertEqual(manifest[0]["verified"], "false")
+            for filename in ("candidates.csv", "selected_plan.csv", "manifest.csv"):
+                with (out / filename).open(encoding="utf-8", newline="") as f:
+                    exported = list(csv.DictReader(f))
+                self.assertEqual(len(exported), 1, filename)
+                self.assertEqual(exported[0]["file_tree_inspected"], "true", filename)
+                self.assertEqual(exported[0]["file_count_total"], "5", filename)
+                self.assertEqual(exported[0]["supported_manga_archive_count"], "1", filename)
+                self.assertEqual(exported[0]["unsupported_manga_format_count"], "0", filename)
+                self.assertEqual(exported[0]["non_manga_file_count"], "1", filename)
+                self.assertEqual(exported[0]["sidecar_file_count"], "2", filename)
+                self.assertEqual(exported[0]["other_file_count"], "1", filename)
+                self.assertEqual(exported[0]["mixed_content"], "true", filename)
+                self.assertTrue(exported[0]["manga_archive_policy_reason"], filename)
             report = (out / "REPORT.md").read_text(encoding="utf-8")
             self.assertIn("title-only claims", report)
             self.assertIn("Nothing is submitted automatically", report)
