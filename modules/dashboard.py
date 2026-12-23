@@ -509,20 +509,44 @@ def _review_lazy_selected_plan(
         print("[Lazy Mode] Discovery produced no selected releases.")
         return None
 
-    approved_rows: list[dict[str, str]] = []
-    for index, row in enumerate(rows, start=1):
+    approved_indices: list[int] = []
+    eligible_indices: list[int] = []
+    for index, row in enumerate(rows):
+        if all((row.get(key) or "").strip() for key in ("media_title", "title", "info_hash")):
+            eligible_indices.append(index)
+        else:
+            print(f"[Lazy Mode] Skipping row {index + 1}: missing title or info-hash identity fields.")
+
+    position = 0
+    while position < len(eligible_indices):
+        row_index = eligible_indices[position]
+        row = rows[row_index]
         requested = (row.get("media_title") or "").strip()
         release = (row.get("title") or "").strip()
         info_hash = (row.get("info_hash") or "").strip()
-        if not requested or not release or not info_hash:
-            print(f"[Lazy Mode] Skipping row {index}: missing title or info-hash identity fields.")
-            continue
-        print(f"\n[Lazy Mode] Identity review {index}/{len(rows)}")
+        print(f"\n[Lazy Mode] Identity review {row_index + 1}/{len(rows)}")
         print(f"  Requested title: {requested!r}")
         print(f"  Release title:   {release!r}")
         print(f"  Info-hash:       {info_hash[:12]}")
-        if _confirm("Is this release definitely for the requested title?", False, input_fn=input_fn):
-            approved_rows.append(row)
+        answer = input_fn("Approve? [Y/n/a/</q] (Enter=Yes, a=approve all remaining, <=undo last approval): ").strip().lower()
+        if answer in ("", "y", "yes"):
+            approved_indices.append(row_index)
+        elif answer == "a":
+            approved_indices.extend(eligible_indices[position:])
+            print(f"[Lazy Mode] Approved all {len(eligible_indices) - position} remaining eligible release(s).")
+            break
+        elif answer == "<":
+            if approved_indices:
+                undone = approved_indices.pop()
+                print(f"[Lazy Mode] Undid approval: {rows[undone].get('title', '')}")
+            else:
+                print("[Lazy Mode] Nothing to undo.")
+            continue
+        elif answer == "q":
+            break
+        position += 1
+
+    approved_rows = [rows[index] for index in approved_indices]
 
     if not approved_rows:
         print("[Lazy Mode] No releases were individually approved; nothing will be submitted.")
