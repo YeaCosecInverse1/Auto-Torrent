@@ -1209,6 +1209,52 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(status["anilist"]["status"], "partial_error")
             self.assertEqual(status["anilist"]["cache_hits"], 0)
 
+    def test_anilist_similarity_preserves_japanese_titles(self):
+        with tempfile.TemporaryDirectory() as td:
+            client = AniListClient(ResponseCache(Path(td) / "responses.sqlite3"), timeout=1)
+            payload = {
+                "data": {
+                    "Media": {
+                        "id": 1,
+                        "title": {
+                            "english": "Attack on Titan",
+                            "romaji": "Shingeki no Kyojin",
+                            "native": "進撃の巨人",
+                        },
+                        "synonyms": [],
+                    }
+                }
+            }
+            with patch.object(client, "cached_json", return_value=(payload, False)):
+                media, similarity, cache_hit = client.search("呪術廻戦", "manga")
+
+            self.assertIsNotNone(media)
+            self.assertLess(similarity, 0.82)
+            self.assertFalse(cache_hit)
+
+    def test_anilist_similarity_accepts_exact_japanese_title(self):
+        with tempfile.TemporaryDirectory() as td:
+            client = AniListClient(ResponseCache(Path(td) / "responses.sqlite3"), timeout=1)
+            payload = {
+                "data": {
+                    "Media": {
+                        "id": 2,
+                        "title": {
+                            "english": "Jujutsu Kaisen",
+                            "romaji": "Jujutsu Kaisen",
+                            "native": "呪術廻戦",
+                        },
+                        "synonyms": [],
+                    }
+                }
+            }
+            with patch.object(client, "cached_json", return_value=(payload, False)):
+                media, similarity, cache_hit = client.search("呪術廻戦", "manga")
+
+            self.assertIsNotNone(media)
+            self.assertEqual(similarity, 1.0)
+            self.assertFalse(cache_hit)
+
     def test_anilist_graphql_404_not_found_is_a_normal_no_match(self):
         with tempfile.TemporaryDirectory() as td:
             body = (
@@ -1442,7 +1488,7 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             entry = state["entries"][0]
             self.assertEqual(entry["candidate_count"], 1)
             self.assertEqual(entry["source_status"]["nyaa"]["title_filtered"], 1)
-            self.assertEqual(state["scan_options"]["title_filter_version"], 4)
+            self.assertEqual(state["scan_options"]["title_filter_version"], 5)
             self.assertEqual(state["scan_options"]["ranking_version"], 4)
             self.assertEqual(state["scan_options"]["coverage_evidence_version"], 2)
             with (out / "coverage.csv").open(encoding="utf-8", newline="") as f:

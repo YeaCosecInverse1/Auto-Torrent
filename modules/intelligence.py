@@ -1592,15 +1592,30 @@ class AniListClient(CachedSource):
             return None, 0.0, hit
         titles = [media_obj.get("title", {}).get(k, "") for k in ("english", "romaji", "native")]
         titles += media_obj.get("synonyms") or []
-        qn = _normal(title)
-        sim = max((SequenceMatcher(None, qn, _normal(str(t))).ratio() for t in titles if t), default=0.0)
+        qn = _normal_unicode(title)
+        normalized_titles = [_normal_unicode(str(value)) for value in titles if value]
+        sim = max(
+            (
+                SequenceMatcher(None, qn, candidate).ratio()
+                for candidate in normalized_titles
+                if qn and candidate
+            ),
+            default=0.0,
+        )
         return media_obj, sim, hit
 
 
 def _normal(text: str) -> str:
     text = html.unescape(text or "").casefold()
     text = re.sub(r"[^a-z0-9]+", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\\s+", " ", text).strip()
+
+
+def _normal_unicode(text: str) -> str:
+    """Normalize titles without discarding non-Latin writing systems."""
+    value = unicodedata.normalize("NFKC", html.unescape(text or "")).casefold()
+    value = "".join(char if char.isalnum() else " " for char in value)
+    return " ".join(value.split())
 
 
 def anilist_status_note(status: Any) -> str:
@@ -2230,7 +2245,7 @@ class DiscoveryEngine:
         scan_options = {
             "identity_parser_version": 2,
             "media_filter_version": 2,
-            "title_filter_version": 4,
+            "title_filter_version": 5,
             "ranking_version": 4,
             "coverage_evidence_version": 2,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
