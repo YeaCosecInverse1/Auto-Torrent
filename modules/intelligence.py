@@ -1608,7 +1608,7 @@ class AniListClient(CachedSource):
 def _normal(text: str) -> str:
     text = html.unescape(text or "").casefold()
     text = re.sub(r"[^a-z0-9]+", " ", text)
-    return re.sub(r"\\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _normal_unicode(text: str) -> str:
