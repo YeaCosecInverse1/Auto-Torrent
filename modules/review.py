@@ -141,24 +141,47 @@ def interactive_review_session(
 
     changed = 0
     interrupted = False
-    print(f"Reviewing {len(targets)} item(s). Commands: [y]es, [n]o (keep review), [d]rop (set no), [q]uit & save.")
+    approved_stack: list[int] = []
+    print(f"Reviewing {len(targets)} item(s). Commands: [Enter/y]=approve, [n]=keep in review, [a]=approve all remaining, [<]=undo last approval, [d]=reject, [q]=quit & save.")
     try:
-        for pos, row_idx in enumerate(targets, 1):
+        pos = 0
+        while pos < len(targets):
+            row_idx = targets[pos]
             r = rows[row_idx]
-            print(f"\n({pos}/{len(targets)}) {format_review_row(r)}")
-            ans = input_fn("Approve? [y/n/d/q]: ").strip().lower()
-            if ans == "y":
+            print(f"\n({pos + 1}/{len(targets)}) {format_review_row(r)}")
+            ans = input_fn("Approve? [Y/n/a/</d/q]: ").strip().lower()
+            if ans in ("", "y", "yes"):
                 r["approved"] = "yes"
+                approved_stack.append(row_idx)
                 changed += 1
+            elif ans == "a":
+                for remaining_idx in targets[pos:]:
+                    if rows[remaining_idx].get("approved", "").strip().lower() == "review":
+                        rows[remaining_idx]["approved"] = "yes"
+                        approved_stack.append(remaining_idx)
+                        changed += 1
+                bak = write_manifest_with_backup(manifest_path, fields, rows)
+                print(f"Approved all remaining eligible review rows ({len(approved_stack)} approvals total; backup: {bak.name}).")
+                break
+            elif ans == "<":
+                if approved_stack:
+                    undo_idx = approved_stack.pop()
+                    rows[undo_idx]["approved"] = "review"
+                    changed = max(0, changed - 1)
+                    bak = write_manifest_with_backup(manifest_path, fields, rows)
+                    print(f"Undid last approval (backup: {bak.name}).")
+                else:
+                    print("Nothing to undo.")
+                continue
             elif ans == "d":
                 r["approved"] = "no"
                 changed += 1
             elif ans == "q":
                 break
-            # Persist each decision so a later interruption cannot lose it.
-            if ans in {"y", "d"}:
+            if ans in {"", "y", "yes", "d"}:
                 bak = write_manifest_with_backup(manifest_path, fields, rows)
                 print(f"Saved decision {changed} (backup: {bak.name}).")
+            pos += 1
     except KeyboardInterrupt:
         interrupted = True
         if changed:
