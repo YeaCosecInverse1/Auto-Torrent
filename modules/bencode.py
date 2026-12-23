@@ -270,6 +270,7 @@ def summarize_file_list(
     comic_files: list[str] = []
     non_manga_files: list[str] = []
     other_files: list[str] = []
+    sidecar_files: list[str] = []
 
     for fn in filenames:
         ext = Path(fn.replace("\\", "/")).suffix.lower()
@@ -280,8 +281,20 @@ def summarize_file_list(
             comic_files.append(fn)
         elif ext in NON_MANGA_FILE_EXTS:
             non_manga_files.append(fn)
-        elif ext not in SIDECAR_EXTS:
+        elif ext in SIDECAR_EXTS:
+            sidecar_files.append(fn)
+        else:
             other_files.append(fn)
+
+    supported_manga_archive_count = sum(
+        Path(fn.replace("\\", "/")).suffix.lower() in STANDARD_MANGA_ARCHIVE_EXTS
+        for fn in filenames
+    )
+    unsupported_archive_count = sum(
+        Path(fn.replace("\\", "/")).suffix.lower()
+        in UNSUPPORTED_MANGA_FORMAT_EXTS
+        for fn in filenames
+    )
 
     # Disguised Light Novel / video / audio pack detection:
     # non-manga files present and ZERO comic archives (.cbz/.cbr/.pdf/.zip/.rar/.7z)
@@ -359,6 +372,13 @@ def summarize_file_list(
         "ch_count": len(chs),
         "anchor_ch_max": max(anchor_chs) if anchor_chs else None,
         "file_count": len(targets),
+        "file_count_total": len(filenames),
+        "supported_manga_archive_count": supported_manga_archive_count,
+        "unsupported_archive_count": unsupported_archive_count,
+        "non_manga_file_count": len(non_manga_files),
+        "sidecar_file_count": len(sidecar_files),
+        "other_file_count": len(other_files),
+        "mixed_content": bool(comic_files and non_manga_files),
         "file_exts": ext_counts,
         "non_manga_only": has_non_manga_only,
         "manga_archive_policy": manga_archive_policy(filenames),
