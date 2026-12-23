@@ -1,5 +1,25 @@
 # Known Issues and Risks
 
+## Stage 8 file-composition reporting follow-up (2026-12-23)
+
+- File-composition fields are evidence for human review, not verified manga
+  identity or proof of readable archive contents. A file tree can be inspected
+  without extracting or validating the bytes inside each archive.
+- `mixed_content` currently means at least one comic/archive file and at least
+  one known non-manga media file coexist. Sidecars alone do not trigger it.
+- The mixed-content warning adds
+  `mixed_torrent_content_manual_review` to selected manifest rows, but does
+  not change score, selection, approval state, or submission eligibility.
+  Selected rows still have `approved=review`.
+- Metrics are absent when no usable file summary was produced. A blank metric
+  is not evidence of zero files or a clean package.
+- `unsupported_manga_format_count` counts PDF, ZIP, RAR, and 7z. The older
+  `unsupported_archive_count` name remains as a compatibility alias and is
+  semantically broader than "archive" because it includes PDF.
+- Stage 8 was validated only with offline fixtures. No new production scan or
+  live provider/TorBox operation was performed.
+
+
 ## Stage 5 release parser follow-up (2026-12-23)
 
 - Release parsing is conservative and fixture-tested, not a complete catalogue
