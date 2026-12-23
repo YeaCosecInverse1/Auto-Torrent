@@ -301,7 +301,7 @@ and ranking across the native sources and (enabled by default) supplementary
 Sukebei/Prowlarr sources; you can turn the optional sources off at their
 prompts. Unknown-language candidates are included in ranking for review.
 Lazy Mode then asks you to verify each requested-title/release-title pair
-individually; each prompt defaults to **no**. Only approved pairs are written
+with Enter defaulting to **yes**, `n` keeping the row unapproved, `a` approving all remaining eligible rows, `<` undoing the most recent approval, and `q` stopping review. Only approved pairs are written
 to a separate reviewed plan, leaving the original Discovery output unchanged.
 You do not need to run menu 10 first. A failed or cancelled Discovery run never
 falls through to a previously saved plan.
