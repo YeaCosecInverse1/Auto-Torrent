@@ -2,6 +2,34 @@
 
 Last updated: 2026-12-23
 
+## Latest verified engineering state — 2026-12-23
+
+- Stages 6–8 are implemented on `main`. Stage 6 hardens torrent file-tree parsing
+  against truncation, malformed entries, unsafe path segments, and invalid
+  inspection limits. Stage 7 adds file-composition metrics. Stage 8 exports
+  those metrics to `candidates.csv`, `selected_plan.csv`, and `manifest.csv`.
+- Exported evidence includes whether a summary exists, total files, direct
+  `.cbz/.cbr` count, unsupported manga-format count, non-manga files,
+  sidecars, other files, mixed-content status, and the archive-policy reason.
+  The legacy `unsupported_archive_count` key remains as a compatibility alias;
+  it counts PDF/ZIP/RAR/7z formats, so new code should use the more accurate
+  `unsupported_manga_format_count` name.
+- Selected mixed-content packages receive
+  `mixed_torrent_content_manual_review` in the manifest review reason. This is
+  a review warning, not an automatic approval, rejection, score penalty, or
+  submission. Ranking behavior is otherwise unchanged.
+- Latest CI: run #18 passed on commit
+  `c62ee62b6e25cf1569c94a55b1fd7fd5419f173f`; 175 offline tests passed on
+  Python 3.10, 3.11, 3.12, and 3.13, and compilation passed.
+- No live provider request, production Discovery scan, runtime database
+  migration, archive extraction, TorBox submission, tag mutation, queue
+  control, or deletion was performed for Stages 6–8.
+- Next exact action: review the existing title-identity and coverage selection
+  path for false-positive/false-negative behavior, then add narrowly scoped
+  offline regression tests before changing any ranking or acceptance policy.
+  Do not run a production scan as part of that work.
+
+
 ## Mission
 
 Maintain Auto-Torrent as a safe, dashboard-first manga/anime acquisition system.
@@ -32,8 +60,7 @@ submit approved torrents to TorBox under explicit operator control.
 - The pre-Stage-1 parser returned 779 merged entries, not 780. The current
   identity parser returns 782 records; the 781 normalized canonical-title
   count is a separate text-normalization measure, not a row count.
-- Latest full automated test result: 148 passed (2026-12-23; Stage 2 provider
-  evidence).
+- Historical Stage 2 full automated test result: 148 passed (2026-12-23).
 - Previous full automated test result: 138 passed (2026-12-23; Stage 1).
 - Earlier full automated test result: 126 passed
   (2026-12-23; Lazy Mode identity-review gate).
@@ -77,8 +104,8 @@ submit approved torrents to TorBox under explicit operator control.
   common-secret-pattern scan passed. No live provider, Discovery, or TorBox
   action ran.
 - Latest full automated test result: 171 passed (2026-12-23; Stage 5 parsers).
-- Next exact action: Stage 6 torrent file-tree intelligence; preserve safe
-  metadata-only inspection and do not extract or execute archive contents.
+- Historical next action before Stage 6: torrent file-tree intelligence. Stages
+  6–8 are now completed; see the latest verified engineering state above.
 - Discovery now separates AniList lifecycle status from torrent coverage,
   excludes suggested-only metadata status claims, and interprets explicit manga
   chapter notation more conservatively. `ranking_version=3` invalidates old
