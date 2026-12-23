@@ -52,7 +52,6 @@ from .providers import (
 )
 from .bencode import (
     load_cached_torrent_file_record,
-    load_cached_torrent_files,
     parse_bencode_torrent_files,
     save_cached_torrent_files,
     summarize_file_list,
