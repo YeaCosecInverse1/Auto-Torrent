@@ -1,5 +1,24 @@
 # Known Issues and Risks
 
+## Stage 0 knowledge-intelligence audit (2026-12-23)
+
+- `lists/manga/list.md` has 782 non-comment records. Independent NFKC,
+  casefold, punctuation/whitespace normalization found 781 distinct canonical
+  strings, while existing handoff notes report 780 parsed entries. Reconcile
+  the actual production parser result before assigning permanent IDs.
+- Audit review found one duplicate normalized canonical title and six
+  cross-record normalized label collisions; 10 records also repeat normalized
+  aliases internally, and 165 one-token titles are flagged as broad ambiguity
+  review candidates. These are preserved in `CATALOGUE_AUDIT.csv`; none should
+  be auto-merged or rejected solely by heuristic.
+- Alias type, language/script, source, medium, edition, and external-ID fields
+  are absent from the source-list structure. Missing original-language titles
+  and wrong aliases cannot be reliably counted from the text alone.
+- Provider policies and numeric limits can change. Recheck primary terms/docs
+  before implementation; do not bulk-harvest AniList, use Reddit without
+  current API approval, or use licensed providers without the appropriate
+  access.
+
 ## 2026-12-23 audit remediation follow-up
 
 - The root archives were removed from the current branch without inspection,

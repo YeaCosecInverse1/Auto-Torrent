@@ -1,5 +1,22 @@
 # Chronological History
 
+## 2026-12-23 — Stage 0 knowledge-intelligence audit
+
+- Audited the current shallow `main` checkout and documented architecture,
+  integration points, provider policy constraints, catalogue findings,
+  additive migration proposal, and the staged implementation sequence in
+  `KNOWLEDGE_INTELLIGENCE_AUDIT.md`.
+- Generated `CATALOGUE_AUDIT.csv`, accounting for all 782 non-comment source
+  records in source order without changing `lists/manga/list.md`.
+- Found a 780-versus-781 parser/normalization count discrepancy, one duplicate
+  canonical-title group, six shared normalized-label collisions, 10 records
+  with repeated normalized aliases, and 165 one-token ambiguity candidates.
+  All are review items; no records or aliases were merged or removed.
+- Documentation and generated audit data only; no application tests rerun,
+  no runtime state read, no external scan/API call, and no TorBox operation.
+- Next: reconcile the production parser count and inspect the SQLite schema
+  before Stage 1; do not begin provider harvesting.
+
 ## 2026-12-23 — Harden audit findings and remove root archives
 
 - Tightened title-prefix matching and added regressions for the reported

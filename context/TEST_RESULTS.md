@@ -2,6 +2,30 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 0 knowledge-intelligence audit
+
+Read-only audit commands:
+
+```text
+git status --short --branch
+git log -5 --format='%h %cs %s'
+git rev-parse HEAD
+git ls-remote origin refs/heads/main
+sha256sum lists/manga/list.md
+```
+
+Observed `main` and `origin/main` both at
+`26f5b1aa14fa5b68a9b9a042a6774429bb1d46fc`; the checkout is shallow. Catalogue
+fingerprint:
+`b49527b96bd4474b73021c3a8768f18d36071b9046c00ea154613e05eb2bfbe0`.
+The generated inventory contains 782 data rows plus its header. Independent
+normalization counted 781 canonical values, to be reconciled with the
+application parser and existing 780-entry handoff statement.
+
+No application tests were rerun because no application code changed. No
+network provider/API request, Discovery scan, TorBox action, or runtime-state
+inspection was performed.
+
 ## 2026-12-23 audit remediation
 
 Validation:

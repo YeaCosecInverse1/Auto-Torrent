@@ -13,8 +13,18 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: `8be54db` (per-release Lazy Mode identity review).
-- Latest full automated test result: 126 passed
+- Current `main` revision in this checkout: `26f5b1a` (2026-12-23; the checkout
+  is shallow and earlier commit history is unavailable).
+- Stage 0 knowledge-intelligence audit: `KNOWLEDGE_INTELLIGENCE_AUDIT.md`;
+  per-record source-order inventory: `CATALOGUE_AUDIT.csv`. No application
+  code, catalogue source rows, or runtime data were changed.
+- The handoff's older “780 unique parsed entries” count differs from the
+  independent Stage 0 canonical-title normalization count of 781 across 782
+  records. Reconcile this against the production parser before assigning
+  permanent record IDs or importing the catalogue.
+- Latest full automated test result recorded in this checkout: 130 passed
+  (2026-12-23; audit remediation).
+- Previous full automated test result: 126 passed
   (2026-12-23; Lazy Mode identity-review gate).
 - A resumable `title-knowledge` command now builds exact title/alias candidate
   matches plus related structured facts from Wikidata CC0. It defaults directly

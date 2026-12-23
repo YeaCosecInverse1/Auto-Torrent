@@ -2,6 +2,24 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 0 knowledge-intelligence audit
+
+- Documented the existing architecture, integration points, provider-policy
+  constraints, proposed additive migration model, and staged implementation
+  sequence in `KNOWLEDGE_INTELLIGENCE_AUDIT.md`.
+- Generated `CATALOGUE_AUDIT.csv` with all 782 non-comment records in source
+  order, original line provenance, source SHA-256, and duplicate/collision/
+  edition-style review flags. `lists/manga/list.md` was not changed.
+- Independent normalization found 781 distinct canonical-title values; older
+  handoff notes say 780 unique parsed entries. This must be reconciled with
+  the application parser before stable IDs are assigned.
+- Working tree was clean before these audit documents. No application code,
+  runtime database/cache/journal, credentials, Discovery scan, provider API,
+  or TorBox state was changed or inspected.
+- No tests were rerun: changes are documentation and generated audit data.
+- Next exact action: after Stage 0 review, inspect the current SQLite schema and
+  production list parser, reconcile the record count, then begin Stage 1 only.
+
 ## 2026-12-23 audit remediation
 
 - Tightened candidate title matching to require a contiguous title prefix and
