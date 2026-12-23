@@ -2456,8 +2456,20 @@ class DiscoveryEngine:
                     for label, points in score_release_evidence(rel, min_seeders=min_seeders)
                 )
                 archive_policy = rel.raw.get("manga_archive_policy") or {}
+                file_summary = rel.raw.get("file_summary") or {}
                 row["manga_archive_verified"] = str(archive_policy.get("accepted") is True).lower()
                 row["manga_archive_formats"] = ", ".join(archive_policy.get("accepted_extensions", []))
+                row["file_tree_inspected"] = str(bool(file_summary)).lower()
+                row["file_count_total"] = file_summary.get("file_count_total", "")
+                row["supported_manga_archive_count"] = file_summary.get("supported_manga_archive_count", "")
+                row["unsupported_manga_format_count"] = file_summary.get(
+                    "unsupported_manga_format_count", file_summary.get("unsupported_archive_count", "")
+                )
+                row["non_manga_file_count"] = file_summary.get("non_manga_file_count", "")
+                row["sidecar_file_count"] = file_summary.get("sidecar_file_count", "")
+                row["other_file_count"] = file_summary.get("other_file_count", "")
+                row["mixed_content"] = str(file_summary.get("mixed_content", False)).lower()
+                row["manga_archive_policy_reason"] = archive_policy.get("reason", "")
                 row["selected"] = rel.info_hash in selected_hashes
                 row["selection_reason"] = entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, "")
                 row["rejection_reason"] = entry.get("coverage", {}).get("rejection_reasons", {}).get(rel.info_hash, "")
@@ -2486,9 +2498,22 @@ class DiscoveryEngine:
                         "manga_archive_formats": ", ".join(
                             (rel.raw.get("manga_archive_policy") or {}).get("accepted_extensions", [])
                         ),
+                        "file_tree_inspected": str(bool(rel.raw.get("file_summary"))).lower(),
+                        "file_count_total": (rel.raw.get("file_summary") or {}).get("file_count_total", ""),
+                        "supported_manga_archive_count": (rel.raw.get("file_summary") or {}).get("supported_manga_archive_count", ""),
+                        "unsupported_manga_format_count": (rel.raw.get("file_summary") or {}).get(
+                            "unsupported_manga_format_count",
+                            (rel.raw.get("file_summary") or {}).get("unsupported_archive_count", ""),
+                        ),
+                        "non_manga_file_count": (rel.raw.get("file_summary") or {}).get("non_manga_file_count", ""),
+                        "sidecar_file_count": (rel.raw.get("file_summary") or {}).get("sidecar_file_count", ""),
+                        "other_file_count": (rel.raw.get("file_summary") or {}).get("other_file_count", ""),
+                        "mixed_content": str((rel.raw.get("file_summary") or {}).get("mixed_content", False)).lower(),
+                        "manga_archive_policy_reason": (rel.raw.get("manga_archive_policy") or {}).get("reason", ""),
                     })
 
-        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "score_evidence", "selected", "selection_reason", "rejection_reason", "manga_archive_verified", "manga_archive_formats"]
+        file_evidence_fields = ["file_tree_inspected", "file_count_total", "supported_manga_archive_count", "unsupported_manga_format_count", "non_manga_file_count", "sidecar_file_count", "other_file_count", "mixed_content", "manga_archive_policy_reason"]
+        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "score_evidence", "selected", "selection_reason", "rejection_reason", "manga_archive_verified", "manga_archive_formats", *file_evidence_fields]
         with (out_dir / "candidates.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=all_fields, extrasaction="ignore"); w.writeheader()
             for row in all_candidates:
@@ -2496,11 +2521,11 @@ class DiscoveryEngine:
                 row["quality_tags"] = ", ".join(row.get("quality_tags", [])); row["coverage_units"] = ", ".join(row.get("coverage_units", []))
                 w.writerow(row)
 
-        manifest_fields = ["manga", "bucket", "role", "approved", "verified", "review_reason", "coverage_type", "coverage_summary", "coverage_note", "selection_reason", "manga_archive_verified", "manga_archive_formats", "title", "size", "size_bytes", "seeders", "cached", "editions", "info_hash", "magnet", "nyaa_url"]
+        manifest_fields = ["manga", "bucket", "role", "approved", "verified", "review_reason", "coverage_type", "coverage_summary", "coverage_note", "selection_reason", "manga_archive_verified", "manga_archive_formats", *file_evidence_fields, "title", "size", "size_bytes", "seeders", "cached", "editions", "info_hash", "magnet", "nyaa_url"]
         with (out_dir / "manifest.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=manifest_fields); w.writeheader(); w.writerows(selected_rows)
         atomic_write_text(out_dir / "magnets.md", "\n".join(r["magnet"] for r in selected_rows) + ("\n" if selected_rows else ""))
-        plan_fields = ["media_title", "rank", "title", "score", "score_evidence", "source", "found_in_sources", "curated_tier", "language", "seeders", "availability", "quality_tags", "coverage_units", "info_hash", "magnet", "page_url", "notes", "selection_reason", "manga_archive_verified", "manga_archive_formats"]
+        plan_fields = ["media_title", "rank", "title", "score", "score_evidence", "source", "found_in_sources", "curated_tier", "language", "seeders", "availability", "quality_tags", "coverage_units", "info_hash", "magnet", "page_url", "notes", "selection_reason", "manga_archive_verified", "manga_archive_formats", *file_evidence_fields]
         with (out_dir / "selected_plan.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=plan_fields); w.writeheader()
             for entry in state["entries"]:
@@ -2509,6 +2534,7 @@ class DiscoveryEngine:
                 selected_releases.sort(key=lambda r: score_release(r, min_seeders=min_seeders), reverse=True)
                 for rank, rel in enumerate(selected_releases, 1):
                     archive_policy = rel.raw.get("manga_archive_policy") or {}
+                    file_summary = rel.raw.get("file_summary") or {}
                     w.writerow({"media_title": entry["display_name"], "rank": rank, "title": rel.title,
                         "score": round(score_release(rel, min_seeders=min_seeders), 2), "source": rel.source,
                         "score_evidence": "; ".join(
@@ -2522,7 +2548,18 @@ class DiscoveryEngine:
                          "magnet": hash_only_magnet(rel.info_hash), "page_url": rel.page_url, "notes": "; ".join(rel.notes),
                          "selection_reason": entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, ""),
                          "manga_archive_verified": str(archive_policy.get("accepted") is True).lower(),
-                         "manga_archive_formats": ", ".join(archive_policy.get("accepted_extensions", []))})
+                         "manga_archive_formats": ", ".join(archive_policy.get("accepted_extensions", [])),
+                         "file_tree_inspected": str(bool(file_summary)).lower(),
+                         "file_count_total": file_summary.get("file_count_total", ""),
+                         "supported_manga_archive_count": file_summary.get("supported_manga_archive_count", ""),
+                         "unsupported_manga_format_count": file_summary.get(
+                             "unsupported_manga_format_count", file_summary.get("unsupported_archive_count", "")
+                         ),
+                         "non_manga_file_count": file_summary.get("non_manga_file_count", ""),
+                         "sidecar_file_count": file_summary.get("sidecar_file_count", ""),
+                         "other_file_count": file_summary.get("other_file_count", ""),
+                         "mixed_content": str(file_summary.get("mixed_content", False)).lower(),
+                         "manga_archive_policy_reason": archive_policy.get("reason", "")})
         coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "series_status_note", "completion_status", "denominator_confidence", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
         with (out_dir / "coverage.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=coverage_fields); w.writeheader()
