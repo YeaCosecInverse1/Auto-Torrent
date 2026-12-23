@@ -1,5 +1,34 @@
 # Chronological History
 
+## 2026-12-23 — Export file-composition evidence into review reports (Stage 8)
+
+- Added file-tree inspection and composition fields to candidate, selected-plan,
+  and manifest CSV reports, including supported/unsupported manga formats,
+  non-manga files, sidecars, unknown files, and mixed-content status.
+- Selected mixed-content packages now carry an explicit manual-review reason.
+  This is a warning only; selected rows remain review-only and ranking/approval
+  semantics are unchanged.
+- Correctly named the unsupported-format metric while retaining the old key
+  as a compatibility alias for saved scan state.
+- GitHub Actions run #18 passed: 175 tests on Python 3.10–3.13 and compilation
+  on all four versions. No live provider, production scan, runtime DB migration,
+  archive extraction, or TorBox action ran.
+
+## 2026-12-23 — Add torrent file-composition metrics (Stage 7)
+
+- Added total-file, direct CBZ/CBR, unsupported-format, non-manga, sidecar,
+  other-file, and mixed-content summary evidence.
+- Added offline regression coverage. No ranking or archive acceptance policy
+  change was made in this stage.
+
+## 2026-12-23 — Harden torrent file-tree parsing (Stage 6)
+
+- Rejects oversized file trees rather than silently truncating them.
+- Rejects malformed file entries, missing/invalid paths, unsafe path segments,
+  and non-positive inspection limits.
+- Added offline regression tests. No archive extraction or execution occurs.
+
+
 ## 2026-12-23 — Add conservative anime and manga release parsers
 
 - Added a shared Unicode-aware tokenizer and separate offline anime/manga
