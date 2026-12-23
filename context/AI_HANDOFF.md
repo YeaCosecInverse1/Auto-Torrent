@@ -306,3 +306,20 @@ After each meaningful action:
 3. Update `CURRENT_STATE.md`.
 4. Append a dated entry to `HISTORY.md`.
 5. Update this file if the next action or safety boundary changed.
+
+## 2026-12-23 Stage 6 file-tree parser hardening
+
+- The first Stage 6 slice hardens metadata-only torrent file-tree parsing:
+  inspection now fails closed when a multi-file tree exceeds the configured
+  file limit, contains malformed entries/path segments, or uses unsafe path
+  segments. It no longer silently returns a truncated subset that could be
+  mistaken for a complete package.
+- Added offline regression cases for overflow, valid bounded multi-file trees,
+  unsafe segments, and invalid limits.
+- Changes are committed on `main`; GitHub Actions validation is pending.
+- No torrent was downloaded, no archive was extracted, no runtime cache or
+  database was touched, and no Discovery or TorBox operation was performed.
+- Next: inspect the CI result. If green, continue Stage 6 by adding explicit
+  file-tree evidence diagnostics (counts and mixed-content indicators) while
+  keeping existing submission policy fail-closed.
+
