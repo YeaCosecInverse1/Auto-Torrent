@@ -317,6 +317,28 @@ class CoverageParsingTests(unittest.TestCase):
             self.assertFalse(cached_rel.raw["file_tree_info_hash_verified"])
             self.assertEqual(cached_rel.coverage_basis, "unverified_file_list")
 
+    def test_verified_anime_file_tree_cache_remains_strong_coverage(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cache_dir = root / "cache" / "intelligence-torrent-files"
+            save_cached_torrent_files(
+                cache_dir, "9" * 40, ["Example Show S01E01.mkv"],
+                info_hash_verified=True,
+            )
+            engine = DiscoveryEngine(root)
+            rel = Release(
+                title="Example Show S01E01", info_hash="9" * 40,
+                source="nyaa", seeders=10, language="english_verified",
+            )
+            with patch.object(engine.nekobt, "get_torrent") as get_torrent:
+                self.assertTrue(engine._inspect_release_files(rel, "anime", []))
+                get_torrent.assert_not_called()
+            self.assertTrue(rel.raw["file_tree_info_hash_verified"])
+            self.assertEqual(rel.coverage_basis, "file_list")
+            _, coverage = select_coverage_plan([rel], {"ep:1"})
+            self.assertEqual(coverage["strong_covered_count"], 1)
+            self.assertEqual(coverage["unverified_file_list_count"], 0)
+
     def test_cached_file_tree_loader_preserves_hash_attestation(self):
         with tempfile.TemporaryDirectory() as td:
             cache_dir = Path(td)
