@@ -1914,11 +1914,20 @@ class DiscoveryEngine:
             rel.info_hash,
             require_info_hash_verified=(media == "manga"),
         )
-        info_hash_verified = False
+        # Manga cache reads require the hash-attested marker; direct torrent
+        # metadata is verified below, while provider detail trees need an
+        # explicit matching hash from the detail response.
+        info_hash_verified = bool(files) and media == "manga"
         if files is None:
             try:
                 if rel.source == "nekobt" and rel.source_record_id:
                     detail, _ = self.nekobt.get_torrent(rel.source_record_id)
+                    detail_hash = normalize_info_hash(
+                        str(detail.get("info_hash") or detail.get("infoHash") or "")
+                    )
+                    info_hash_verified = bool(
+                        detail_hash and detail_hash == normalize_info_hash(rel.info_hash)
+                    )
                     raw_files = detail.get("files") or []
                     files = [str(x.get("path") or x.get("name") or "") for x in raw_files if isinstance(x, dict)]
                     files = [x for x in files if x]
@@ -1975,11 +1984,19 @@ class DiscoveryEngine:
             rel.coverage_basis = "+".join(sorted(prior_basis))
         combined_tags = quality_tags(rel.title + " " + " ".join(Path(x).name for x in files[:200]))
         rel.quality_tags = list(dict.fromkeys(rel.quality_tags + combined_tags))
+        rel.raw["file_tree_info_hash_verified"] = info_hash_verified
         summary = summarize_file_list(files, aliases=aliases, source=rel.source)
         if summary:
             rel.raw["file_summary"] = summary
             if media == "manga":
-                archive_policy = summary["manga_archive_policy"]
+                archive_policy = dict(summary["manga_archive_policy"])
+                archive_policy["info_hash_verified"] = info_hash_verified
+                if not info_hash_verified:
+                    archive_policy["accepted"] = False
+                    archive_policy["reason"] = (
+                        "file tree is not verified against the candidate info-hash; "
+                        + str(archive_policy.get("reason", ""))
+                    ).rstrip()
                 rel.raw["manga_archive_policy"] = archive_policy
                 rel.notes.append(f"comic archive check: {archive_policy['reason']}")
         rel.raw["file_count"] = len(files)
@@ -2460,6 +2477,9 @@ class DiscoveryEngine:
                 row["manga_archive_verified"] = str(archive_policy.get("accepted") is True).lower()
                 row["manga_archive_formats"] = ", ".join(archive_policy.get("accepted_extensions", []))
                 row["file_tree_inspected"] = str(bool(file_summary)).lower()
+                row["file_tree_hash_verified"] = str(
+                    rel.raw.get("file_tree_info_hash_verified") is True
+                ).lower()
                 row["file_count_total"] = file_summary.get("file_count_total", "")
                 row["supported_manga_archive_count"] = file_summary.get("supported_manga_archive_count", "")
                 row["unsupported_manga_format_count"] = file_summary.get(
@@ -2502,6 +2522,9 @@ class DiscoveryEngine:
                             (rel.raw.get("manga_archive_policy") or {}).get("accepted_extensions", [])
                         ),
                         "file_tree_inspected": str(bool(rel.raw.get("file_summary"))).lower(),
+                        "file_tree_hash_verified": str(
+                            rel.raw.get("file_tree_info_hash_verified") is True
+                        ).lower(),
                         "file_count_total": (rel.raw.get("file_summary") or {}).get("file_count_total", ""),
                         "supported_manga_archive_count": (rel.raw.get("file_summary") or {}).get("supported_manga_archive_count", ""),
                         "unsupported_manga_format_count": (rel.raw.get("file_summary") or {}).get(
@@ -2515,7 +2538,7 @@ class DiscoveryEngine:
                         "manga_archive_policy_reason": (rel.raw.get("manga_archive_policy") or {}).get("reason", ""),
                     })
 
-        file_evidence_fields = ["file_tree_inspected", "file_count_total", "supported_manga_archive_count", "unsupported_manga_format_count", "non_manga_file_count", "sidecar_file_count", "other_file_count", "mixed_content", "manga_archive_policy_reason"]
+        file_evidence_fields = ["file_tree_inspected", "file_tree_hash_verified", "file_count_total", "supported_manga_archive_count", "unsupported_manga_format_count", "non_manga_file_count", "sidecar_file_count", "other_file_count", "mixed_content", "manga_archive_policy_reason"]
         all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "score_evidence", "selected", "selection_reason", "rejection_reason", "manga_archive_verified", "manga_archive_formats", *file_evidence_fields]
         with (out_dir / "candidates.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=all_fields, extrasaction="ignore"); w.writeheader()
@@ -2553,6 +2576,9 @@ class DiscoveryEngine:
                          "manga_archive_verified": str(archive_policy.get("accepted") is True).lower(),
                          "manga_archive_formats": ", ".join(archive_policy.get("accepted_extensions", [])),
                          "file_tree_inspected": str(bool(file_summary)).lower(),
+                         "file_tree_hash_verified": str(
+                             rel.raw.get("file_tree_info_hash_verified") is True
+                         ).lower(),
                          "file_count_total": file_summary.get("file_count_total", ""),
                          "supported_manga_archive_count": file_summary.get("supported_manga_archive_count", ""),
                          "unsupported_manga_format_count": file_summary.get(
