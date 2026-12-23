@@ -250,6 +250,7 @@ class CoverageParsingTests(unittest.TestCase):
         self.assertEqual(summary["file_count_total"], 7)
         self.assertEqual(summary["supported_manga_archive_count"], 2)
         self.assertEqual(summary["unsupported_archive_count"], 1)
+        self.assertEqual(summary["unsupported_manga_format_count"], 1)
         self.assertEqual(summary["non_manga_file_count"], 1)
         self.assertEqual(summary["sidecar_file_count"], 2)
         self.assertEqual(summary["other_file_count"], 1)
