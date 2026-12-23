@@ -13,7 +13,7 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Latest code commit: `95bb51e` (title knowledge defaults to `list.md`).
+- Latest code commit: `8be54db` (per-release Lazy Mode identity review).
 - Latest full automated test result: 126 passed
   (2026-12-23; Lazy Mode identity-review gate).
 - A resumable `title-knowledge` command now builds exact title/alias candidate
