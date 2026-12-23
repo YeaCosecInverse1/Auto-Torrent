@@ -14,7 +14,12 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from modules.bencode import manga_archive_policy, parse_bencode_torrent_files, summarize_file_list
+from modules.bencode import (
+    load_cached_torrent_files,
+    manga_archive_policy,
+    parse_bencode_torrent_files,
+    summarize_file_list,
+)
 from modules.intelligence import (
     DiscoveryEngine,
     AniListClient,
@@ -235,6 +240,65 @@ class CoverageParsingTests(unittest.TestCase):
     def test_manga_archive_policy_rejects_unverified_and_non_comic_file_lists(self):
         self.assertFalse(manga_archive_policy([])["accepted"])
         self.assertFalse(manga_archive_policy(["Series/Volume 01.epub"])["accepted"])
+
+    def test_neko_bt_manga_file_tree_without_matching_hash_is_not_attested(self):
+        with tempfile.TemporaryDirectory() as td:
+            engine = DiscoveryEngine(Path(td))
+            rel = Release(
+                title="Example Series Volume 01",
+                info_hash="a" * 40,
+                source="nekobt",
+                source_record_id="123",
+                seeders=10,
+                language="english_verified",
+            )
+            detail = {
+                "info_hash": "b" * 40,
+                "files": [{"path": "Example Series/Volume 01.cbz"}],
+            }
+            with patch.object(engine.nekobt, "get_torrent", return_value=(detail, False)):
+                self.assertTrue(engine._inspect_release_files(rel, "manga", []))
+
+            self.assertFalse(rel.raw["file_tree_info_hash_verified"])
+            self.assertFalse(rel.raw["manga_archive_policy"]["accepted"])
+            self.assertIn("not verified against the candidate info-hash", rel.raw["manga_archive_policy"]["reason"])
+            cache_dir = Path(td) / "cache" / "intelligence-torrent-files"
+            self.assertIsNone(load_cached_torrent_files(
+                cache_dir, rel.info_hash, require_info_hash_verified=True
+            ))
+            selected, coverage = select_coverage_plan(
+                [rel], set(), include_unknown_language=True, require_manga_archives=True
+            )
+            self.assertEqual(selected, [])
+            self.assertIn("not verified against", coverage["rejection_reasons"][rel.info_hash])
+
+    def test_neko_bt_manga_file_tree_with_matching_hash_is_attested(self):
+        with tempfile.TemporaryDirectory() as td:
+            engine = DiscoveryEngine(Path(td))
+            rel = Release(
+                title="Example Series Volume 01",
+                info_hash="c" * 40,
+                source="nekobt",
+                source_record_id="456",
+                seeders=10,
+                language="english_verified",
+            )
+            detail = {
+                "infoHash": "c" * 40,
+                "files": [{"path": "Example Series/Volume 01.cbz"}],
+            }
+            with patch.object(engine.nekobt, "get_torrent", return_value=(detail, False)):
+                self.assertTrue(engine._inspect_release_files(rel, "manga", []))
+
+            self.assertTrue(rel.raw["file_tree_info_hash_verified"])
+            self.assertTrue(rel.raw["manga_archive_policy"]["accepted"])
+            cache_dir = Path(td) / "cache" / "intelligence-torrent-files"
+            self.assertEqual(
+                load_cached_torrent_files(
+                    cache_dir, rel.info_hash, require_info_hash_verified=True
+                ),
+                ["Example Series/Volume 01.cbz"],
+            )
 
     def test_file_list_summary_reports_mixed_content_and_archive_counts(self):
         summary = summarize_file_list([
