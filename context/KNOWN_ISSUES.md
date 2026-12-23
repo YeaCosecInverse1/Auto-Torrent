@@ -1,5 +1,19 @@
 # Known Issues and Risks
 
+## Stage 16 source media-kind follow-up (2026-12-23)
+
+- `lists/manga/list.md` contains mixed-media records and aliases. The audit
+  found 376 rows with explicit media hints, 406 with
+  no recognized hint, and 47 with multiple hint categories.
+- `IdentityEntry` has no authoritative media-kind field. Discovery's
+  `anime`/`manga` run parameter controls AniList query type and source
+  category filters, but does not prove the intended medium of each input row.
+- Do not infer or rewrite source media kinds automatically. An anime and a
+  manga adaptation can share a title while remaining distinct media objects.
+- A reviewable sidecar keyed by stable source record ID is the next safe
+  design; unreviewed/unknown records must not be auto-promoted.
+
+
 ## Stage 15 AniList Unicode similarity follow-up (2026-12-23)
 
 - Fixed the empty-string similarity problem for non-Latin AniList title

@@ -1,5 +1,21 @@
 # AI Handoff Memory — Auto-Torrent
 
+## Latest completed review — Stage 16 media-kind source-list audit (2026-12-23)
+
+- Audited explicit media hints in all 782 source records. Report:
+  `context/MEDIA_KIND_AUDIT.md`.
+- 376 rows contain at least one recognized media hint; 406
+  have none; 47 contain multiple hint categories. There are
+  103 rows with an anime marker and no manga/film marker.
+- Confirmed the source identity schema has no authoritative media kind,
+  alias provenance/type, or edition relation. Discovery's run-level media
+  parameter and provider category checks do not establish each source row's
+  intended media type.
+- No source row was changed and no classification was inferred. No live
+  provider, production scan, runtime DB, archive, or TorBox action occurred.
+- Next exact action: design a reviewable, additive media-kind sidecar keyed by
+  stable source record ID. Unknown remains unknown; do not auto-classify.
+
 ## Latest verified engineering work — Stage 15 Unicode-aware AniList matching (2026-12-23)
 
 - AniList similarity scoring previously used an ASCII-only normalizer. Pure

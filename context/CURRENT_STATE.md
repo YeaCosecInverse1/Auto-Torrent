@@ -1,5 +1,18 @@
 # Current State
 
+## 2026-12-23 Stage 16 media-kind source-list audit (completed)
+
+- Audited explicit media markers across all 782 source records. See
+  `context/MEDIA_KIND_AUDIT.md`.
+- 376 rows have an explicit media hint; 406 have no
+  recognized hint; 47 have multiple hint categories.
+- Source identity records do not carry an authoritative media kind. Discovery
+  filters candidate categories but cannot validate intended media type per
+  source row.
+- No classifications or source-list edits were made. Next: design an
+  approval-based media-kind sidecar; unknown entries must stay unknown.
+
+
 ## 2026-12-23 Stage 15 Unicode-aware AniList title similarity (verified)
 
 - AniList title similarity now uses Unicode-aware NFKC/casefold normalization

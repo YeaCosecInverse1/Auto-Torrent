@@ -1,5 +1,16 @@
 # Chronological History
 
+## 2026-12-23 — Audit source-list media-kind gaps (Stage 16)
+
+- Audited explicit media hints across 782 source records. 376 rows
+  contain a hint, 406 have no recognized hint, and 47
+  contain multiple hint categories.
+- Documented the current gap between mixed-media source aliases and
+  run-level Discovery media filters in `context/MEDIA_KIND_AUDIT.md`.
+- No media classification or source-list edit was made. Next: design a
+  reviewable sidecar keyed by stable source record ID.
+
+
 ## 2026-12-23 — Preserve non-Latin titles in AniList similarity (Stage 15)
 
 - Added a Unicode-aware NFKC/casefold normalizer for AniList title similarity.

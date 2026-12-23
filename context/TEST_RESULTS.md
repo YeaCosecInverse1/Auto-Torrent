@@ -1,5 +1,17 @@
 # Test and Observation Results
 
+## 2026-12-23 Stage 16 media-kind inventory observation
+
+- Static scan of the current source list found 782 records:
+  376 with explicit media hints, 406 without a
+  recognized hint, and 47 with multiple hint categories.
+- The full marker counts and review queues are documented in
+  `context/MEDIA_KIND_AUDIT.md`.
+- This is an inventory observation, not an application test run. No provider
+  request, source edit, production scan, runtime DB operation, archive
+  extraction, or TorBox action occurred.
+
+
 ## 2026-12-23 Stage 15 Unicode-aware AniList title similarity
 
 Validation: GitHub Actions run #60, commit
