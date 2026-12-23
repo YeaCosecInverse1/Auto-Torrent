@@ -1,5 +1,16 @@
 # Chronological History
 
+## 2026-12-23 — Offline manga catalogue identity audit (Stage 13)
+
+- Audited all 782 non-comment source records without modifying the list.
+- Found 781 normalized canonical keys, one duplicate canonical group, six
+  cross-record alias collision groups, 27 rows with redundant
+  same-row aliases, and 36 rows with edition/release markers.
+- Documented exact lines, risks, and a conservative correction order in
+  `context/CATALOGUE_IDENTITY_AUDIT.md`.
+- No application code, provider/indexer request, production scan, runtime
+  database, archive, or TorBox state was changed.
+
 ## 2026-12-23 — Quarantine ambiguous aliases and duplicate torrent claims (Stage 12)
 
 - Added a shared normalized-key filter that blocks ambiguous aliases from

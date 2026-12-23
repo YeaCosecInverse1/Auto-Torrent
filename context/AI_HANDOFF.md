@@ -1,5 +1,24 @@
 # AI Handoff Memory — Auto-Torrent
 
+## Latest completed work — Stage 13 offline manga catalogue audit (2026-12-23)
+
+- Audited all 782 non-comment records in `lists/manga/list.md` against the
+  repository's normalized identity-key behavior. Report:
+  `context/CATALOGUE_IDENTITY_AUDIT.md`.
+- Found 781 normalized canonical keys, one duplicate canonical group
+  (Wake up, Sleeping Beauty, lines 739/743), six cross-record alias collision
+  groups, 27 rows with redundant same-row aliases, and
+  36 rows with edition/release-style markers.
+- Confirmed the Stage 12 collision quarantine is necessary. The six groups
+  include 20th/21st Century Boys, Fullmetal Alchemist/Brotherhood, Jujutsu
+  Kaisen/Modulo, Wake up, Sleeping Beauty/Ohayou Ibarahime, and Wind Breaker.
+- No source list rows or application code were changed. No live provider,
+  indexer, archive, runtime database, or TorBox operation was performed.
+- Next exact action: inspect candidate-to-series matching paths and design
+  offline regression fixtures for adaptation/sequel ambiguity, media-type
+  confusion, and edition-name contamination. Do not edit the source list
+  without explicit approval.
+
 ## Latest verified engineering work — Stage 12 identity and duplicate-hash quarantine (2026-12-23)
 
 - Stage 12 is implemented on main. GitHub Actions run #52 passed all four

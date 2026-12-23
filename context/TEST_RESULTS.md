@@ -1,5 +1,21 @@
 # Test and Observation Results
 
+## 2026-12-23 Stage 13 offline catalogue audit
+
+- Inspected the current `lists/manga/list.md` blob
+  (`12bb793754ad0effc7a2d165a37bbdc563b07d86`) and the repository identity normalizer.
+- Counted 782 non-comment records, 781 normalized canonical keys, zero exact
+  duplicate raw rows, one duplicate canonical group, six cross-record alias
+  collision groups, 27 rows with redundant same-row aliases,
+  and 36 rows with edition/release-style markers.
+- Detailed findings and affected source lines are in
+  `context/CATALOGUE_IDENTITY_AUDIT.md`.
+- This was a source-inventory audit, not an application test run. No test suite
+  result is claimed. No source list edit, live provider/indexer request,
+  production scan, archive extraction, runtime database operation, or TorBox
+  action occurred.
+
+
 ## 2026-12-23 Stage 12 identity and duplicate-hash safeguards
 
 Validation: GitHub Actions run #52, commit

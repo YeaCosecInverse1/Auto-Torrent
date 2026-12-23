@@ -1,5 +1,22 @@
 # Current State
 
+## 2026-12-23 Stage 13 offline manga catalogue audit (completed)
+
+- Audited all 782 non-comment records in `lists/manga/list.md`; report:
+  `context/CATALOGUE_IDENTITY_AUDIT.md`.
+- Inventory: 781 normalized canonical keys; one duplicate canonical group;
+  six cross-record alias collision groups; 27 rows with
+  redundant same-row aliases; 36 rows with edition/release
+  markers; zero exact duplicate raw rows.
+- Stage 12 already blocks all six collision groups from automated matching.
+  The audit identifies the required human decisions but does not edit the
+  source list.
+- No application code, runtime state, provider, indexer, archive, or TorBox
+  action was changed or run.
+- Next: offline review of candidate-to-series matching with adaptation,
+  sequel, media-type, and edition-name fixtures.
+
+
 ## Stage 12 identity and duplicate-hash safeguards (2026-12-23; verified)
 
 - GitHub Actions run #52 passed: 188 offline tests on Python 3.10, 3.11, 3.12,

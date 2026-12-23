@@ -1,5 +1,26 @@
 # Known Issues and Risks
 
+## Stage 13 catalogue audit follow-up (2026-12-23)
+
+- The full source-list inventory is documented in
+  `context/CATALOGUE_IDENTITY_AUDIT.md`. Six cross-record collision groups
+  remain quarantined; none has been adjudicated or edited in the source list.
+- The *Wake up, Sleeping Beauty* cluster at lines 739–743 contains duplicate
+  canonical/alias records plus a metadata-bearing row at line 740. Consolidate
+  only after reviewing the full cluster.
+- Line 10 assigns *21st Century Boys* as an alias of *20th Century Boys*;
+  likely erroneous, but source edits require approval.
+- *Fullmetal Alchemist: Brotherhood* and *Jujutsu Kaisen Modulo* collide with
+  base-work keys after normalization; adaptations/sequels must remain distinct.
+- The generic *Wind Breaker* alias is shared by two different media records.
+- 27 rows contain same-row aliases that normalize identically;
+  36 rows contain edition/release markers. Neither group
+  should be bulk-cleaned without preserving useful search spellings and
+  edition distinctions.
+- The audit is text-only and does not externally verify bibliographic identity
+  or torrent contents.
+
+
 ## Stage 12 remaining identity-review items (2026-12-23)
 
 - The six normalized alias collisions in the source catalogue are now blocked
