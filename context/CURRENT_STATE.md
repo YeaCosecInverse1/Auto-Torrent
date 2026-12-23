@@ -2,6 +2,25 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 4 progress and adaptation claims
+
+- Extended the existing `knowledge_claims` evidence model with review state
+  and timestamps in additive schema version 7; v6 claims migrate as pending.
+- Added validated source-specific progress claim shapes for status, quantity,
+  and dates. Original publication, official/fan translation, airing,
+  torrent-observed, and locally verified scopes remain distinct; zero differs
+  from explicit unknown.
+- Added adaptation mapping claims with source/adaptation identifiers,
+  chapter/volume-to-episode ranges, explicit `UNKNOWN` mapping state, and a
+  separate canon state. `get_knowledge_progress()` returns claims and provider
+  fetch outcomes without combining them; `review_knowledge_claim()` does not
+  rewrite source evidence.
+- No current provider adapter emits these claims. AniList remains per-title
+  within Discovery and was not copied into a mass or permanent catalogue. No
+  live data was fetched. Full offline suite: 160 passed; compilation and
+  `git diff --check` passed.
+- Next exact action: Stage 5, build offline anime and manga release parsers.
+
 ## 2026-12-23 Stage 3 sourced relationship graph
 
 - Added schema-version-6 `knowledge_relationships` with source-claim linkage,

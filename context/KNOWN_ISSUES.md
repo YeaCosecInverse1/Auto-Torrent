@@ -1,5 +1,19 @@
 # Known Issues and Risks
 
+## Stage 4 progress/adaptation follow-up (2026-12-23)
+
+- Stage 4 supplies typed, reviewable claim storage and read APIs, but no
+  provider adapter currently emits publication/translation/airing progress or
+  chapter-to-episode mapping claims. Existing AniList queries remain confined
+  to per-title Discovery and are not persisted into a bulk catalogue.
+- The new API reports missing claims as `UNKNOWN`; this is lack of recorded
+  evidence, not proof that publication, airing, or adaptation coverage does
+  not exist. Source-reported claims remain unverified unless reviewed and
+  corroborated by evidence.
+- No real catalogue was enriched or migrated in this stage. Provider terms,
+  freshness, and the availability of reliable adaptation maps remain
+  unverified.
+
 ## Stage 1 canonical identity follow-up (2026-12-23)
 
 - Stage 1 preserves all 782 source rows, but an edited raw row receives a new

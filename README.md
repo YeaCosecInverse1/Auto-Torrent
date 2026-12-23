@@ -235,6 +235,13 @@ Other modules can traverse the persisted review graph with
 Traversal limits are configurable; returned provider IDs and catalogue-record
 matches remain evidence candidates, not merged identities or verified works.
 
+Source-specific progress and adaptation claims use the existing evidence store.
+`modules.catalogue.get_knowledge_progress(db_path, record_id)` returns each
+provider claim separately; absent progress or chapter-to-episode mappings are
+reported as `UNKNOWN`, never inferred from title similarity or torrent labels.
+These claims can be reviewed with `review_knowledge_claim`; review does not
+change the source evidence or mark it verified.
+
 Use `--max-titles 25` to build a resumable partial reference, then rerun the
 same command to continue. The default request batch is 10 titles, with a
 six-second minimum between Wikidata requests, including paginated/retried

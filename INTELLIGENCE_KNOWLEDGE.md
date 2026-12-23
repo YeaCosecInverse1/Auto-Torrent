@@ -55,6 +55,13 @@ model or torrent-network scraping is required for title enrichment.
   Traversal is depth/node/edge bounded and cycle-safe; ambiguous catalogue
   matches are returned as separate review candidates. New edges start pending
   and unverified, and rejected edges are not traversed.
+- **Progress and adaptation claims stay source-scoped.** Typed claims distinguish
+  original publication, official/fan translation, airing, torrent observation,
+  and local verification; counts and dates are not combined across these scopes.
+  Mapping claims preserve source/episode ranges, canon status, provenance, and
+  review state. A missing mapping is `UNKNOWN`, not an invented chapter range.
+  The current provider adapters do not yet supply these claims; this is a
+  storage/validation contract, not an enriched catalogue.
 - **AniList is not bulk-harvested.** AniList's terms prohibit data hoarding and
   mass collection. Its status and counts remain queried per title within the
   normal Discovery flow; this project does not build a persistent 780-title

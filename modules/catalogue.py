@@ -27,7 +27,7 @@ from .providers import (
     ProviderRelationship,
 )
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Each entry maps a Wikidata property to a local relation and edge reversal.
 _WIKIDATA_RELATIONSHIP_TYPES = {
@@ -369,6 +369,9 @@ def init_db(db_path: Path) -> None:
                 evidence_state IN ('VERIFIED','CORROBORATED','UNVERIFIED','CONFLICTED','UNKNOWN')
             ),
             provider_schema_version INTEGER NOT NULL,
+            review_status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(review_status IN ('pending','approved','rejected')),
+            reviewed_at INTEGER,
             first_seen_at INTEGER NOT NULL,
             last_seen_at INTEGER NOT NULL
         );
@@ -421,6 +424,17 @@ def init_db(db_path: Path) -> None:
             con.execute("ALTER TABLE releases ADD COLUMN plan_generation_id TEXT NOT NULL DEFAULT ''")
         if "plan_fingerprint" not in release_columns:
             con.execute("ALTER TABLE releases ADD COLUMN plan_fingerprint TEXT NOT NULL DEFAULT ''")
+        claim_columns = {
+            row[1] for row in con.execute("PRAGMA table_info(knowledge_claims)").fetchall()
+        }
+        if "review_status" not in claim_columns:
+            con.execute(
+                """ALTER TABLE knowledge_claims ADD COLUMN review_status TEXT NOT NULL
+                   DEFAULT 'pending'
+                   CHECK(review_status IN ('pending','approved','rejected'))"""
+            )
+        if "reviewed_at" not in claim_columns:
+            con.execute("ALTER TABLE knowledge_claims ADD COLUMN reviewed_at INTEGER")
         # Backfill the normalized relationship table from the old one-to-one
         # column. INSERT OR IGNORE makes initialization idempotent.
         con.execute("""
@@ -1000,6 +1014,168 @@ def review_knowledge_relationship(
         "relationship_id": relationship_id,
         "review_status": review_status,
         "reviewed_at": reviewed_at,
+    }
+
+
+def review_knowledge_claim(
+    db_path: Path,
+    claim_id: str,
+    review_status: str,
+) -> dict[str, Any]:
+    """Review progress or adaptation evidence without rewriting the source claim."""
+    if review_status not in {"pending", "approved", "rejected"}:
+        raise ValueError("claim review status must be pending, approved, or rejected")
+    init_db(db_path)
+    reviewed_at = _now() if review_status != "pending" else None
+    with _connect(db_path) as con:
+        cursor = con.execute(
+            """
+            UPDATE knowledge_claims
+            SET review_status=?,reviewed_at=?
+            WHERE claim_id=?
+              AND (claim_type LIKE 'progress:%' OR claim_type='adaptation_mapping')
+            """,
+            (review_status, reviewed_at, claim_id),
+        )
+        if cursor.rowcount != 1:
+            raise KeyError(f"unknown progress or adaptation claim: {claim_id}")
+    return {
+        "claim_id": claim_id,
+        "review_status": review_status,
+        "reviewed_at": reviewed_at,
+    }
+
+
+def get_knowledge_progress(db_path: Path, record_id: str) -> dict[str, Any]:
+    """Return provider-specific progress and adaptation claims without combining them."""
+    if not record_id:
+        raise ValueError("a catalogue record ID is required")
+    init_db(db_path)
+    with _connect(db_path) as con:
+        record = con.execute(
+            "SELECT record_id FROM identity_records WHERE record_id=?",
+            (record_id,),
+        ).fetchone()
+        if record is None:
+            raise KeyError(f"unknown catalogue record: {record_id}")
+        rows = con.execute(
+            """
+            SELECT claim_id,provider_id,provider_entity_id,claim_type,value_json,
+                   source_url,retrieved_at,source_updated_at,verification_method,
+                   confidence,evidence_state,provider_schema_version,
+                   review_status,reviewed_at
+            FROM knowledge_claims
+            WHERE record_id=?
+              AND (claim_type LIKE 'progress:%' OR claim_type='adaptation_mapping')
+            ORDER BY provider_id,claim_type,retrieved_at,claim_id
+            """,
+            (record_id,),
+        ).fetchall()
+        fetches = con.execute(
+            """
+            SELECT provider_id,outcome,retrieved_at,error_kind
+            FROM provider_fetches
+            WHERE record_id=?
+            ORDER BY provider_id,retrieved_at,fetch_id
+            """,
+            (record_id,),
+        ).fetchall()
+
+    progress_claims: list[dict[str, Any]] = []
+    adaptation_mappings: list[dict[str, Any]] = []
+    progress_has_value = False
+    adaptation_has_mapping = False
+    for row in rows:
+        value = json.loads(row["value_json"])
+        if not isinstance(value, dict):
+            raise ValueError(f"stored knowledge claim {row['claim_id']} is malformed")
+        try:
+            ProviderClaim(
+                provider_entity_id=str(row["provider_entity_id"]),
+                claim_type=str(row["claim_type"]),
+                value=value,
+                source_url=str(row["source_url"]),
+                retrieved_at=int(row["retrieved_at"]),
+                source_updated_at=row["source_updated_at"],
+                verification_method=str(row["verification_method"]),
+                confidence=row["confidence"],
+                evidence_state=str(row["evidence_state"]),
+                schema_version=int(row["provider_schema_version"]),
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"stored knowledge claim {row['claim_id']} is invalid: {exc}"
+            ) from exc
+        claim = {
+            "claim_id": str(row["claim_id"]),
+            "provider_id": str(row["provider_id"]),
+            "provider_entity_id": str(row["provider_entity_id"]),
+            "claim_type": str(row["claim_type"]),
+            "value": value,
+            "source_url": str(row["source_url"]),
+            "retrieved_at": int(row["retrieved_at"]),
+            "source_updated_at": row["source_updated_at"],
+            "verification_method": str(row["verification_method"]),
+            "confidence": row["confidence"],
+            "evidence_state": str(row["evidence_state"]),
+            "review_status": str(row["review_status"]),
+            "reviewed_at": row["reviewed_at"],
+        }
+        claim_type = claim["claim_type"]
+        if claim_type == "adaptation_mapping":
+            adaptation_mappings.append(claim)
+            adaptation_has_mapping |= value.get("mapping_state") == "REPORTED"
+        else:
+            progress_claims.append(claim)
+            value_key = {
+                "progress:status": "status",
+                "progress:quantity": "quantity",
+                "progress:date": "date",
+            }.get(claim_type)
+            if value_key is None:
+                raise ValueError(f"stored knowledge claim has unsupported type: {claim_type}")
+            progress_has_value |= value.get(value_key) is not None
+
+    return {
+        "record_id": record_id,
+        "progress_state": "SOURCE_REPORTED" if progress_has_value else "UNKNOWN",
+        "progress_unknown_reason": (
+            ""
+            if progress_has_value
+            else (
+                "provider_claims_explicitly_unknown"
+                if progress_claims
+                else "no_progress_claim_recorded"
+            )
+        ),
+        "progress_claims": progress_claims,
+        "adaptation_mapping_state": (
+            "SOURCE_REPORTED" if adaptation_has_mapping else "UNKNOWN"
+        ),
+        "adaptation_mapping_unknown_reason": (
+            ""
+            if adaptation_has_mapping
+            else (
+                "providers_reported_unknown"
+                if adaptation_mappings
+                else "no_adaptation_mapping_claim_recorded"
+            )
+        ),
+        "adaptation_mappings": adaptation_mappings,
+        "provider_fetches": [
+            {
+                "provider_id": str(row["provider_id"]),
+                "outcome": str(row["outcome"]),
+                "retrieved_at": int(row["retrieved_at"]),
+                "error_kind": str(row["error_kind"]),
+            }
+            for row in fetches
+        ],
+        "note": (
+            "Claims remain provider-specific. Values are not inferred publication, "
+            "translation, torrent, or local coverage unless their scope says so; "
+            "unmapped adaptation coverage remains UNKNOWN."
+        ),
     }
 
 

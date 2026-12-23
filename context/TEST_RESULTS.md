@@ -2,6 +2,25 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 4 progress and adaptation claims
+
+Validation:
+
+```text
+python3 -m unittest discover -s tests -q
+Ran 160 tests ... OK
+python3 -m compileall -q modules tests auto_torrent.py
+git diff --check
+```
+
+New offline tests cover source-separated publication/local counts, conflicting
+provider claims, zero versus explicit unknown values, missing mapping
+semantics, mapping range validation, human review without evidence mutation,
+malformed stored claims, and the additive schema-6-to-7 migration. All provider
+and database fixtures are local; no AniList/Wikidata request, runtime DB
+migration, Discovery scan, or TorBox action was performed. Dedicated
+secret-scanning and coordinated validation tools were unavailable.
+
 ## 2026-12-23 Stage 3 sourced relationship graph
 
 Validation:

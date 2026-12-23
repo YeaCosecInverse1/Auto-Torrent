@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from math import isfinite
 from typing import Any, Literal, Mapping, Protocol, Sequence
 
@@ -10,6 +11,23 @@ EvidenceState = Literal[
     "VERIFIED", "CORROBORATED", "UNVERIFIED", "CONFLICTED", "UNKNOWN"
 ]
 FetchOutcome = Literal["ok", "no_match", "error"]
+PROGRESS_SCOPES = {
+    "original_publication",
+    "official_translation",
+    "fan_translation",
+    "airing",
+    "torrent_observed",
+    "local_verified",
+}
+PROGRESS_UNITS = {"chapters", "volumes", "episodes"}
+ADAPTATION_MAPPING_KINDS = {
+    "chapter_to_episode",
+    "volume_to_episode",
+    "anime_original",
+    "recap",
+    "compilation",
+    "other",
+}
 RelationType = Literal[
     "ADAPTATION", "SOURCE", "PREQUEL", "SEQUEL", "SIDE_STORY", "PARENT",
     "SPIN_OFF", "ALTERNATIVE", "REMAKE", "REBOOT", "SUMMARY",
@@ -74,6 +92,146 @@ class ProviderClaim:
             raise ValueError("provider claim confidence must be between 0 and 1")
         if self.schema_version < 1:
             raise ValueError("provider claim schema version must be positive")
+        if self.claim_type.startswith("progress:"):
+            _validate_progress_claim(self.claim_type, self.value)
+        elif self.claim_type == "adaptation_mapping":
+            _validate_adaptation_mapping_claim(self.value)
+
+
+def _validate_progress_claim(
+    claim_type: str,
+    value: Mapping[str, Any],
+) -> None:
+    if claim_type not in {"progress:status", "progress:quantity", "progress:date"}:
+        raise ValueError(f"unsupported progress claim type: {claim_type}")
+    scope = value.get("scope")
+    if not isinstance(scope, str) or scope not in PROGRESS_SCOPES:
+        raise ValueError("progress claims require a supported scope")
+    if scope in {
+        "original_publication", "official_translation", "fan_translation"
+    }:
+        language = value.get("language")
+        if not isinstance(language, str) or not language.strip():
+            raise ValueError("publication progress claims require a language")
+
+    if claim_type == "progress:status":
+        if scope not in {
+            "original_publication", "official_translation", "fan_translation", "airing"
+        }:
+            raise ValueError("progress status requires publication or airing scope")
+        status = value.get("status")
+        if status is not None and (not isinstance(status, str) or not status.strip()):
+            raise ValueError("progress status must be a non-empty source value or unknown")
+        if status is None and not str(value.get("unknown_reason", "")).strip():
+            raise ValueError("unknown progress status requires an explanation")
+    elif claim_type == "progress:quantity":
+        unit = value.get("unit")
+        quantity = value.get("quantity")
+        if not isinstance(unit, str) or unit not in PROGRESS_UNITS:
+            raise ValueError("progress quantity requires a supported unit")
+        if unit == "episodes" and scope not in {
+            "airing", "torrent_observed", "local_verified"
+        }:
+            raise ValueError("episode counts require airing or observed-content scope")
+        if unit in {"chapters", "volumes"} and scope == "airing":
+            raise ValueError("chapter or volume counts cannot use airing scope")
+        if quantity is not None and (
+            isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 0
+        ):
+            raise ValueError("progress quantity must be a non-negative integer or unknown")
+        if quantity is None and not str(value.get("unknown_reason", "")).strip():
+            raise ValueError("unknown progress quantity requires an explanation")
+    else:
+        if scope not in {
+            "original_publication", "official_translation", "fan_translation", "airing"
+        }:
+            raise ValueError("progress date requires publication or airing scope")
+        date_kind = value.get("date_kind")
+        if not isinstance(date_kind, str) or not date_kind.strip():
+            raise ValueError("progress date requires its source-specific date kind")
+        date_value = value.get("date")
+        if date_value is not None and (
+            not isinstance(date_value, str) or not date_value.strip()
+        ):
+            raise ValueError("progress date must be a non-empty source value or unknown")
+        if date_value is None and not str(value.get("unknown_reason", "")).strip():
+            raise ValueError("unknown progress date requires an explanation")
+
+
+def _validate_adaptation_mapping_claim(value: Mapping[str, Any]) -> None:
+    for key in ("source_work_id", "adaptation_work_id"):
+        if not isinstance(value.get(key), str) or not value[key].strip():
+            raise ValueError(f"adaptation mapping requires {key}")
+    mapping_state = value.get("mapping_state")
+    if mapping_state == "UNKNOWN":
+        if not str(value.get("unknown_reason", "")).strip():
+            raise ValueError("unknown adaptation mapping requires an explanation")
+        if value.get("mapping") not in (None, {}):
+            raise ValueError("unknown adaptation mappings cannot include ranges")
+        return
+    if mapping_state != "REPORTED":
+        raise ValueError("adaptation mapping state must be REPORTED or UNKNOWN")
+
+    mapping = value.get("mapping")
+    if not isinstance(mapping, Mapping):
+        raise ValueError("reported adaptation mappings require structured ranges")
+    mapping_kind = mapping.get("kind")
+    if (
+        not isinstance(mapping_kind, str)
+        or mapping_kind not in ADAPTATION_MAPPING_KINDS
+    ):
+        raise ValueError("adaptation mapping requires a supported mapping kind")
+    episode_range = mapping.get("episode_range")
+    if not isinstance(episode_range, Mapping):
+        raise ValueError("reported adaptation mappings require an episode range")
+    episode_start, episode_end = episode_range.get("start"), episode_range.get("end")
+    if (
+        isinstance(episode_start, bool)
+        or isinstance(episode_end, bool)
+        or not isinstance(episode_start, int)
+        or not isinstance(episode_end, int)
+        or episode_start < 1
+        or episode_end < episode_start
+    ):
+        raise ValueError("adaptation episode range must be an ordered positive integer range")
+    season = mapping.get("season")
+    if season is not None and (
+        isinstance(season, bool) or not isinstance(season, int) or season < 1
+    ):
+        raise ValueError("adaptation season must be a positive integer when provided")
+
+    expected_unit = {
+        "chapter_to_episode": "chapters",
+        "volume_to_episode": "volumes",
+    }.get(str(mapping_kind))
+    if expected_unit:
+        source_range = mapping.get("source_range")
+        if not isinstance(source_range, Mapping) or source_range.get("unit") != expected_unit:
+            raise ValueError(
+                f"{mapping_kind} mappings require a {expected_unit} source range"
+            )
+        source_start, source_end = source_range.get("start"), source_range.get("end")
+        try:
+            start_value = Decimal(str(source_start))
+            end_value = Decimal(str(source_end))
+            if (
+                isinstance(source_start, bool)
+                or isinstance(source_end, bool)
+                or not start_value.is_finite()
+                or not end_value.is_finite()
+                or start_value < 0
+                or end_value < start_value
+            ):
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            raise ValueError(
+                "adaptation source range must be ordered numeric endpoints"
+            ) from None
+    canon_status = value.get("canon_status")
+    if not isinstance(canon_status, str) or canon_status not in {
+        "CANON", "NON_CANON", "UNKNOWN"
+    }:
+        raise ValueError("reported adaptation mappings require an explicit canon status")
 
 
 @dataclass(frozen=True)

@@ -316,3 +316,27 @@ projection during schema upgrade. No live provider request, runtime database
 migration, Discovery scan, or TorBox action was performed. The next bounded
 stage is Stage 4 progress and adaptation claims; preserve explicit unknowns and
 keep source-specific publication/airing facts separate.
+
+### Stage 4 implementation status
+
+Schema version 7 adds review status and review timestamps to the existing
+`knowledge_claims` table with an additive migration; it does not introduce a
+second progress database. Typed `progress:status`, `progress:quantity`, and
+`progress:date` claims require an explicit scope and preserve provider values
+separately for original publication, official/fan translation, airing,
+torrent-observed, and locally verified data. Unknown values require an explicit
+reason; numeric zero remains distinct from unknown.
+
+`adaptation_mapping` claims preserve source and adaptation entity IDs,
+chapter/volume and episode ranges when reported, a separate canon state, and
+evidence/review metadata. Invalid or reversed ranges fail validation. A missing
+claim, or an explicit provider-unknown mapping, remains `UNKNOWN`;
+`get_knowledge_progress()` never invents chapter-to-episode coverage or combines
+provider counts. `review_knowledge_claim()` changes review state without
+rewriting source claims.
+
+No current provider adapter emits these progress or mapping claims. AniList
+remains per-title in Discovery and is not copied into a mass or permanent
+catalogue; no live source data was fetched for this stage. Offline tests cover
+source separation, conflicts, explicit unknowns, mapping validation/review,
+and schema-6 migration. The next bounded stage is Stage 5 release parsing.

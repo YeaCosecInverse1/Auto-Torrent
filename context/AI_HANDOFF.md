@@ -60,10 +60,15 @@ submit approved torrents to TorBox under explicit operator control.
   diff checks, and a changed-file common-secret-pattern scan passed. No live
   provider request, runtime database migration, Discovery scan, or TorBox
   action ran.
-- Latest full automated test result: 152 passed (2026-12-23; Stage 3 graph).
-- Next exact action: start Stage 4 with source-specific publication/airing
-  progress and adaptation claims; preserve unknowns and keep provider values
-  separate.
+- Stage 4 adds typed source-specific progress and adaptation mapping claims to
+  the existing evidence store, schema-version-7 review fields, and a query API
+  that keeps provider values separate. Missing values/mappings stay `UNKNOWN`;
+  current provider adapters do not yet emit these claims. Full offline suite:
+  160 passed; compilation and diff checks passed. No live provider request,
+  runtime DB migration, Discovery scan, or TorBox action ran.
+- Latest full automated test result: 160 passed (2026-12-23; Stage 4 claims).
+- Next exact action: Stage 5 anime/manga release parsers; preserve evidence
+  boundaries and do not infer missing progress or adaptation mappings.
 - Discovery now separates AniList lifecycle status from torrent coverage,
   excludes suggested-only metadata status claims, and interprets explicit manga
   chapter notation more conservatively. `ranking_version=3` invalidates old

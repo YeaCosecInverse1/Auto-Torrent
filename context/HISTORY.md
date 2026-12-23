@@ -1,5 +1,21 @@
 # Chronological History
 
+## 2026-12-23 — Add source-scoped progress and adaptation claims
+
+- Added typed progress claims for publication/translation/airing status,
+  quantities, and dates; explicit scopes keep original-language, official and
+  fan translation, torrent-observed, and locally verified values separate.
+- Added structured adaptation mapping claims with source/target work IDs,
+  chapter/volume/episode ranges, explicit unknown mapping state, and canon
+  status. No mapping is generated from title similarity.
+- Schema version 7 adds review fields to existing knowledge claims, preserving
+  all v6 data as pending. The query API reports provider fetch outcomes and
+  claims without aggregation; review does not change evidence.
+- Current providers do not yet populate these claim types. AniList was not
+  bulk-queried or copied; no live provider or runtime database operation ran.
+- Full offline suite: 160 passed; compilation and `git diff --check` passed.
+- Next: Stage 5 offline anime and manga release parsers.
+
 ## 2026-12-23 — Add sourced relationship graph
 
 - Added schema-version-6 `knowledge_relationships`, retaining provider source

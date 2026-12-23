@@ -251,7 +251,7 @@ class KnowledgeGraphTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(len(relationships), 3)
         self.assertEqual({row[1] for row in relationships}, {"pending"})
-        self.assertEqual(schema_version, "6")
+        self.assertEqual(schema_version, "7")
 
 
 if __name__ == "__main__":
