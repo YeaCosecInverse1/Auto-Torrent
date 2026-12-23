@@ -4,9 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from modules.identity import (\n    find_alias_collisions, identity_fingerprint, parse_identity_list,\n    safe_search_aliases,\n)
-from modules.manga import load_manga_list, sanitize_alias\nfrom modules.core import make_entry_key
-
+from modules.identity import (
+    find_alias_collisions, identity_fingerprint, parse_identity_list,
+    safe_search_aliases,
+)
+from modules.manga import load_manga_list, sanitize_alias
+from modules.core import make_entry_key
 
 class IdentityTests(unittest.TestCase):
     def test_alias_collisions_do_not_merge_source_records(self):
