@@ -2,6 +2,29 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 3 sourced relationship graph
+
+- Added schema-version-6 `knowledge_relationships` with source-claim linkage,
+  original Wikidata property IDs, normalized relation types, explicit edge
+  direction, provider QIDs, provenance, source/retrieval timestamps, evidence
+  state, confidence, and pending/approved/rejected review state.
+- The additive upgrade projects eligible relation claims already stored under
+  schema 5 once; newly stored claims project in the same transaction. The
+  initial property mapping covers `P144`, `P155`, `P156`, `P179`, `P361`,
+  `P527`, and `P941`.
+- `traverse_knowledge_relationships()` walks provider-entity edges in either
+  direction with depth, node, and edge caps plus visited-node cycle protection.
+  It reports catalogue matches as separate candidates and excludes rejected
+  edges. No canonical record merge or Discovery integration occurs.
+- Added review API and offline migration/cycle/ambiguity/limit tests. Full
+  suite: 152 passed after final changes; compilation, `git diff --check`, and
+  a changed-file common-secret-pattern scan passed. Depth truncation is
+  reported when unvisited edges remain at the configured boundary. No live
+  provider request or runtime database migration was performed.
+- Next exact action: Stage 4 progress and adaptation intelligence, keeping
+  publication, translation, airing, torrent presence, and local verification
+  as separate source-specific claims.
+
 ## 2026-12-23 Stage 2 provider evidence
 
 - Added shared provider policy, entity, claim, observation, page, error, and

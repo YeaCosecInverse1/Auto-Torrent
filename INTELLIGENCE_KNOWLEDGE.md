@@ -49,6 +49,12 @@ model or torrent-network scraping is required for title enrichment.
   existing SQLite catalogue with QID/source URL, retrieval time, schema
   version, and `UNVERIFIED` evidence state; it does not persist full SPARQL
   payloads. A timeout is recorded separately and never removes older claims.
+- **Relationship paths remain evidence, not canonical links.** Selected
+  Wikidata relation properties are projected into a directed graph while the
+  original property ID, source claim, QIDs, and evidence state remain attached.
+  Traversal is depth/node/edge bounded and cycle-safe; ambiguous catalogue
+  matches are returned as separate review candidates. New edges start pending
+  and unverified, and rejected edges are not traversed.
 - **AniList is not bulk-harvested.** AniList's terms prohibit data hoarding and
   mass collection. Its status and counts remain queried per title within the
   normal Discovery flow; this project does not build a persistent 780-title

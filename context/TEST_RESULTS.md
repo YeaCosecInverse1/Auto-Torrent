@@ -2,6 +2,30 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 3 sourced relationship graph
+
+Validation:
+
+```text
+python3 -m unittest discover -s tests -q
+Ran 152 tests ... OK
+python3 -m compileall -q modules tests auto_torrent.py
+git diff --check
+```
+
+New graph tests cover the schema-5-to-6 projection, normalized edge direction
+with source property retention, cycle termination, ambiguous provider-ID
+matches, review/rejection behavior, and depth/node/edge limits. An initial
+migration test failed because its simulated legacy database retained the new
+backfill marker; the fixture was corrected to represent a true schema-5
+database. The final full suite was rerun after the candidate-evidence
+aggregation and depth-boundary truncation fixes and passed. Tests use temporary
+SQLite databases and mock evidence. Compilation, `git diff --check`, and a
+local common-secret-pattern scan of changed files passed. Dedicated
+secret-scanning and coordinated validation tools were unavailable. No live
+provider request, runtime DB migration, Discovery scan, or TorBox action was
+performed.
+
 ## 2026-12-23 Stage 2 provider evidence
 
 Validation:

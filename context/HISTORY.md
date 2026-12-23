@@ -1,5 +1,24 @@
 # Chronological History
 
+## 2026-12-23 — Add sourced relationship graph
+
+- Added schema-version-6 `knowledge_relationships`, retaining provider source
+  claim/property IDs, normalized relation, directed QID endpoints, provenance,
+  evidence state, confidence, and review state.
+- The additive migration projects eligible Stage 2 Wikidata claims once;
+  later claims project transactionally. Seven explicit properties are mapped,
+  and source relation IDs are preserved alongside local types.
+- Added bounded, cycle-safe traversal from a catalogue record's provider-ID
+  candidates. It exposes ambiguous catalogue matches without merging them,
+  returns evidence/review state, and excludes rejected edges.
+- Added a review API and offline tests for cycles, ambiguity, direction,
+  schema upgrade, rejection, and traversal limits. Candidate evidence states
+  are retained, and traversal reports omitted edges at the depth boundary.
+  Final full suite: 152 passed; compilation, diff checks, and changed-file
+  common-secret-pattern scan passed. No live provider request or runtime DB
+  migration occurred.
+- Next: Stage 4 source-specific progress and adaptation intelligence.
+
 ## 2026-12-23 — Add first provider evidence path
 
 - Added shared provider contracts and a Wikidata adapter for bounded paginated

@@ -10,6 +10,11 @@ EvidenceState = Literal[
     "VERIFIED", "CORROBORATED", "UNVERIFIED", "CONFLICTED", "UNKNOWN"
 ]
 FetchOutcome = Literal["ok", "no_match", "error"]
+RelationType = Literal[
+    "ADAPTATION", "SOURCE", "PREQUEL", "SEQUEL", "SIDE_STORY", "PARENT",
+    "SPIN_OFF", "ALTERNATIVE", "REMAKE", "REBOOT", "SUMMARY",
+    "SHARES_CONTINUITY", "BASED_ON", "INSPIRED_BY", "ORIGINAL_WORK", "OTHER",
+]
 
 
 @dataclass(frozen=True)
@@ -111,6 +116,57 @@ class ProviderObservation:
             raise ValueError("failed provider observations cannot include claims")
         if not self.record_id or not self.query_fingerprint or self.retrieved_at < 1:
             raise ValueError("provider observations require record, query, and retrieval provenance")
+
+
+@dataclass(frozen=True)
+class ProviderRelationship:
+    record_id: str
+    provider_id: str
+    source_claim_id: str
+    subject_external_id: str
+    related_external_id: str
+    related_label: str
+    edge_source_external_id: str
+    edge_target_external_id: str
+    source_relation_type: str
+    relation_type: RelationType
+    source_url: str
+    retrieved_at: int
+    evidence_state: EvidenceState
+    confidence: float | None = None
+    source_updated_at: str | None = None
+    review_status: Literal["pending", "approved", "rejected"] = "pending"
+
+    def __post_init__(self) -> None:
+        if not all((
+            self.record_id, self.provider_id, self.source_claim_id,
+            self.subject_external_id, self.related_external_id,
+            self.source_relation_type, self.source_url,
+        )):
+            raise ValueError("provider relationships require complete provenance")
+        if self.relation_type not in {
+            "ADAPTATION", "SOURCE", "PREQUEL", "SEQUEL", "SIDE_STORY", "PARENT",
+            "SPIN_OFF", "ALTERNATIVE", "REMAKE", "REBOOT", "SUMMARY",
+            "SHARES_CONTINUITY", "BASED_ON", "INSPIRED_BY", "ORIGINAL_WORK", "OTHER",
+        }:
+            raise ValueError(f"unsupported relationship type: {self.relation_type}")
+        if (self.edge_source_external_id, self.edge_target_external_id) not in {
+            (self.subject_external_id, self.related_external_id),
+            (self.related_external_id, self.subject_external_id),
+        }:
+            raise ValueError("relationship edge direction must match its endpoints")
+        if self.retrieved_at < 1:
+            raise ValueError("provider relationships require a retrieval time")
+        if self.evidence_state not in {
+            "VERIFIED", "CORROBORATED", "UNVERIFIED", "CONFLICTED", "UNKNOWN"
+        }:
+            raise ValueError(f"unsupported evidence state: {self.evidence_state}")
+        if self.confidence is not None and (
+            not isfinite(self.confidence) or not 0 <= self.confidence <= 1
+        ):
+            raise ValueError("relationship confidence must be between 0 and 1")
+        if self.review_status not in {"pending", "approved", "rejected"}:
+            raise ValueError(f"unsupported relationship review status: {self.review_status}")
 
 
 class ProviderError(RuntimeError):

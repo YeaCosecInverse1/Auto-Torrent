@@ -269,8 +269,9 @@ bounded HTTP retry behavior plus an inter-request delay, validates response
 shape, and records only selected CC0 claims. Its policy documents source terms,
 license, retention, request interval, cache behavior, and schema version.
 
-The existing SQLite catalogue is now schema version 5, with additive
-`knowledge_sources`, `provider_fetches`, and `knowledge_claims` tables.
+Stage 2 added schema-version-5 `knowledge_sources`, `provider_fetches`, and
+`knowledge_claims` tables to the existing SQLite catalogue; Stage 3 adds the
+relationship projection and advances it to version 6.
 `title-knowledge` synchronizes input record identities before storing
 candidate-QID and fact claims as `UNVERIFIED`, and distinguishes `ok`,
 `no_match`, and sanitized `error` observations. Claims are idempotent and prior
@@ -286,6 +287,32 @@ request, AniList bulk query, runtime database migration, Discovery scan, or
 TorBox action was performed for this implementation. The last known live
 Wikidata probe failed DNS, so endpoint availability remains unverified.
 
-The next bounded stage is Stage 2 provider adapters and evidence storage. Do not
-start provider harvesting or TorBox actions without the stage-specific policy
-and approval gates described above.
+### Stage 3 implementation status
+
+Schema version 6 adds `knowledge_relationships`. On upgrade, the migration
+projects eligible relation claims already stored by Stage 2 exactly once;
+future Wikidata claims are projected in the same transaction as their source
+claims. The source property and source-claim ID remain intact alongside the
+normalized local relation type, edge direction, QIDs, URL, retrieval/update
+times, evidence state, confidence, and review status.
+
+The initial explicit mapping covers Wikidata `P144` (based on), `P155`
+(follows), `P156` (followed by), `P179` and `P361` (part of), `P527` (has
+part), and `P941` (inspired by). `P179`/`P361` are oriented from parent to
+member; `P527` is already oriented parent to part. Source property IDs are
+never replaced by the normalized type. New edges remain pending and inherit
+the claim's evidence state; current Wikidata claims remain `UNVERIFIED`.
+
+`traverse_knowledge_relationships()` starts from a catalogue record's candidate
+provider IDs and returns bounded paths in both directions. It tracks visited
+provider/entity pairs, caps depth/nodes/edges, excludes rejected edges, and
+returns any matching catalogue records as separate candidates. It does not
+merge records or claim a verified work identity. The review API can mark an
+edge pending, approved, or rejected without changing its source claim.
+
+Offline tests cover a relationship cycle, source-versus-normalized direction,
+ambiguous record matches, review decisions, traversal caps, and Stage 2 claim
+projection during schema upgrade. No live provider request, runtime database
+migration, Discovery scan, or TorBox action was performed. The next bounded
+stage is Stage 4 progress and adaptation claims; preserve explicit unknowns and
+keep source-specific publication/airing facts separate.

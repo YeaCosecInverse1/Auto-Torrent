@@ -230,6 +230,11 @@ the identity catalogue. Candidate QIDs and related facts are stored as
 Provider errors are recorded without deleting earlier claims. Full provider
 response payloads are not retained.
 
+Other modules can traverse the persisted review graph with
+`modules.catalogue.traverse_knowledge_relationships(db_path, record_id)`.
+Traversal limits are configurable; returned provider IDs and catalogue-record
+matches remain evidence candidates, not merged identities or verified works.
+
 Use `--max-titles 25` to build a resumable partial reference, then rerun the
 same command to continue. The default request batch is 10 titles, with a
 six-second minimum between Wikidata requests, including paginated/retried

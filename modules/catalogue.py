@@ -13,15 +13,32 @@ import re
 import sqlite3
 import time
 import unicodedata
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
 from .core import extract_hash_from_magnet, make_entry_key, normalize_info_hash
 from .identity import parse_identity_list
-from .providers import ProviderObservation, ProviderPolicy
+from .providers import (
+    ProviderClaim,
+    ProviderObservation,
+    ProviderPolicy,
+    ProviderRelationship,
+)
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
+
+# Each entry maps a Wikidata property to a local relation and edge reversal.
+_WIKIDATA_RELATIONSHIP_TYPES = {
+    "P144": ("BASED_ON", False),
+    "P155": ("SEQUEL", False),
+    "P156": ("PREQUEL", False),
+    "P179": ("PARENT", True),
+    "P361": ("PARENT", True),
+    "P527": ("PARENT", False),
+    "P941": ("INSPIRED_BY", False),
+}
 
 
 def _now() -> int:
@@ -359,6 +376,42 @@ def init_db(db_path: Path) -> None:
             ON knowledge_claims(record_id, claim_type);
         CREATE INDEX IF NOT EXISTS idx_knowledge_claims_provider_id
             ON knowledge_claims(provider_id, provider_entity_id);
+        CREATE TABLE IF NOT EXISTS knowledge_relationships (
+            relationship_id TEXT PRIMARY KEY,
+            source_claim_id TEXT NOT NULL UNIQUE
+                REFERENCES knowledge_claims(claim_id) ON DELETE CASCADE,
+            record_id TEXT NOT NULL REFERENCES identity_records(record_id),
+            provider_id TEXT NOT NULL REFERENCES knowledge_sources(provider_id),
+            subject_external_id TEXT NOT NULL,
+            related_external_id TEXT NOT NULL,
+            related_label TEXT NOT NULL DEFAULT '',
+            edge_source_external_id TEXT NOT NULL,
+            edge_target_external_id TEXT NOT NULL,
+            source_relation_type TEXT NOT NULL,
+            relation_type TEXT NOT NULL CHECK(relation_type IN (
+                'ADAPTATION','SOURCE','PREQUEL','SEQUEL','SIDE_STORY','PARENT',
+                'SPIN_OFF','ALTERNATIVE','REMAKE','REBOOT','SUMMARY',
+                'SHARES_CONTINUITY','BASED_ON','INSPIRED_BY','ORIGINAL_WORK','OTHER'
+            )),
+            source_url TEXT NOT NULL,
+            retrieved_at INTEGER NOT NULL,
+            source_updated_at TEXT,
+            evidence_state TEXT NOT NULL CHECK(
+                evidence_state IN ('VERIFIED','CORROBORATED','UNVERIFIED','CONFLICTED','UNKNOWN')
+            ),
+            confidence REAL CHECK(confidence IS NULL OR confidence BETWEEN 0 AND 1),
+            review_status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(review_status IN ('pending','approved','rejected')),
+            reviewed_at INTEGER,
+            first_seen_at INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_knowledge_relationships_record
+            ON knowledge_relationships(record_id, provider_id);
+        CREATE INDEX IF NOT EXISTS idx_knowledge_relationships_source
+            ON knowledge_relationships(provider_id, edge_source_external_id);
+        CREATE INDEX IF NOT EXISTS idx_knowledge_relationships_target
+            ON knowledge_relationships(provider_id, edge_target_external_id);
         """)
         # Additive migration guard for catalogues created by an earlier development build.
         release_columns = {row[1] for row in con.execute("PRAGMA table_info(releases)").fetchall()}
@@ -380,6 +433,14 @@ def init_db(db_path: Path) -> None:
                    first_seen_at,last_seen_at
             FROM releases
         """)
+        relationship_backfill = con.execute(
+            "SELECT value FROM meta WHERE key='knowledge_relationships_backfilled'"
+        ).fetchone()
+        if relationship_backfill is None:
+            _backfill_provider_relationships(con)
+            con.execute(
+                "INSERT INTO meta(key,value) VALUES('knowledge_relationships_backfilled','1')"
+            )
         con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
 
 
@@ -564,7 +625,382 @@ def store_provider_observations(
                     ),
                 )
                 claims_processed += 1
+                relationship = _relationship_for_claim(
+                    observation.record_id, policy.provider_id, claim_id, claim
+                )
+                if relationship is not None:
+                    _persist_provider_relationship(con, relationship, now)
     return {"observations": len(items), "claims": claims_processed}
+
+
+def _relationship_for_claim(
+    record_id: str,
+    provider_id: str,
+    source_claim_id: str,
+    claim: ProviderClaim,
+) -> ProviderRelationship | None:
+    if provider_id != "wikidata":
+        return None
+    property_match = re.fullmatch(r"property:(P\d+)", claim.claim_type)
+    if property_match is None:
+        return None
+    source_relation_type = property_match.group(1)
+    relation = _WIKIDATA_RELATIONSHIP_TYPES.get(source_relation_type)
+    if relation is None:
+        return None
+    related_external_id = str(claim.value.get("entity_id", ""))
+    if not re.fullmatch(r"Q\d+", claim.provider_entity_id) or not re.fullmatch(
+        r"Q\d+", related_external_id
+    ):
+        return None
+    relation_type, reverse_direction = relation
+    edge_source, edge_target = (
+        (related_external_id, claim.provider_entity_id)
+        if reverse_direction
+        else (claim.provider_entity_id, related_external_id)
+    )
+    return ProviderRelationship(
+        record_id=record_id,
+        provider_id=provider_id,
+        source_claim_id=source_claim_id,
+        subject_external_id=claim.provider_entity_id,
+        related_external_id=related_external_id,
+        related_label=str(claim.value.get("label", "")),
+        edge_source_external_id=edge_source,
+        edge_target_external_id=edge_target,
+        source_relation_type=source_relation_type,
+        relation_type=relation_type,
+        source_url=claim.source_url,
+        retrieved_at=claim.retrieved_at,
+        evidence_state=claim.evidence_state,
+        confidence=claim.confidence,
+        source_updated_at=claim.source_updated_at,
+    )
+
+
+def _persist_provider_relationship(
+    con: sqlite3.Connection,
+    relationship: ProviderRelationship,
+    now: int,
+) -> None:
+    relationship_id = hashlib.sha256(
+        relationship.source_claim_id.encode("utf-8")
+    ).hexdigest()
+    con.execute(
+        """
+        INSERT INTO knowledge_relationships(
+            relationship_id,source_claim_id,record_id,provider_id,
+            subject_external_id,related_external_id,related_label,
+            edge_source_external_id,edge_target_external_id,
+            source_relation_type,relation_type,source_url,retrieved_at,
+            source_updated_at,evidence_state,confidence,review_status,reviewed_at,
+            first_seen_at,last_seen_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)
+        ON CONFLICT(relationship_id) DO UPDATE SET
+            retrieved_at=excluded.retrieved_at,
+            source_updated_at=excluded.source_updated_at,
+            evidence_state=excluded.evidence_state,
+            confidence=excluded.confidence,
+            last_seen_at=excluded.last_seen_at
+        """,
+        (
+            relationship_id, relationship.source_claim_id,
+            relationship.record_id, relationship.provider_id,
+            relationship.subject_external_id, relationship.related_external_id,
+            relationship.related_label, relationship.edge_source_external_id,
+            relationship.edge_target_external_id,
+            relationship.source_relation_type, relationship.relation_type,
+            relationship.source_url, relationship.retrieved_at,
+            relationship.source_updated_at, relationship.evidence_state,
+            relationship.confidence,
+            relationship.review_status, now, now,
+        ),
+    )
+
+
+def _backfill_provider_relationships(con: sqlite3.Connection) -> None:
+    """Project relationships from Stage 2 claims during the additive migration."""
+    rows = con.execute(
+        """
+        SELECT claim_id,record_id,provider_id,provider_entity_id,claim_type,
+               value_json,source_url,retrieved_at,source_updated_at,
+               verification_method,confidence,evidence_state,
+               provider_schema_version
+        FROM knowledge_claims
+        WHERE provider_id='wikidata' AND claim_type LIKE 'property:%'
+        ORDER BY claim_id
+        """
+    ).fetchall()
+    now = _now()
+    for row in rows:
+        value = json.loads(row["value_json"])
+        if not isinstance(value, dict):
+            raise ValueError(
+                f"cannot project malformed provider claim {row['claim_id']}"
+            )
+        claim = ProviderClaim(
+            provider_entity_id=str(row["provider_entity_id"]),
+            claim_type=str(row["claim_type"]),
+            value=value,
+            source_url=str(row["source_url"]),
+            retrieved_at=int(row["retrieved_at"]),
+            source_updated_at=row["source_updated_at"],
+            verification_method=str(row["verification_method"]),
+            confidence=row["confidence"],
+            evidence_state=str(row["evidence_state"]),
+            schema_version=int(row["provider_schema_version"]),
+        )
+        relationship = _relationship_for_claim(
+            str(row["record_id"]),
+            str(row["provider_id"]),
+            str(row["claim_id"]),
+            claim,
+        )
+        if relationship is not None:
+            _persist_provider_relationship(con, relationship, now)
+
+
+def traverse_knowledge_relationships(
+    db_path: Path,
+    record_id: str,
+    *,
+    max_depth: int = 3,
+    max_nodes: int = 100,
+    max_edges: int = 500,
+) -> dict[str, Any]:
+    """Return a review-oriented provider graph without merging catalogue records."""
+    if not record_id:
+        raise ValueError("a catalogue record ID is required")
+    if not 0 <= max_depth <= 10:
+        raise ValueError("relationship traversal depth must be between 0 and 10")
+    if not 1 <= max_nodes <= 1000:
+        raise ValueError("relationship traversal nodes must be between 1 and 1000")
+    if not 1 <= max_edges <= 5000:
+        raise ValueError("relationship traversal edges must be between 1 and 5000")
+
+    init_db(db_path)
+    with _connect(db_path) as con:
+        record = con.execute(
+            "SELECT record_id FROM identity_records WHERE record_id=?",
+            (record_id,),
+        ).fetchone()
+        if record is None:
+            raise KeyError(f"unknown catalogue record: {record_id}")
+        root_rows = con.execute(
+            """
+            SELECT provider_id,provider_entity_id,
+                   GROUP_CONCAT(DISTINCT evidence_state) AS evidence_states,
+                   MAX(retrieved_at) AS retrieved_at
+            FROM knowledge_claims
+            WHERE record_id=? AND claim_type='external_id_candidate'
+            GROUP BY provider_id,provider_entity_id
+            ORDER BY provider_id,provider_entity_id
+            """,
+            (record_id,),
+        ).fetchall()
+
+        def summarize_evidence(states: str) -> tuple[str, list[str]]:
+            evidence_states = sorted(set(states.split(",")))
+            for state in (
+                "CONFLICTED", "VERIFIED", "CORROBORATED", "UNVERIFIED", "UNKNOWN"
+            ):
+                if state in evidence_states:
+                    return state, evidence_states
+            return "UNKNOWN", evidence_states
+
+        def candidate_records(
+            provider_id: str,
+            external_id: str,
+        ) -> list[dict[str, Any]]:
+            rows = con.execute(
+                """
+                SELECT c.record_id,ir.canonical_title,
+                       GROUP_CONCAT(DISTINCT c.evidence_state) AS evidence_states
+                FROM knowledge_claims c
+                JOIN identity_records ir ON ir.record_id=c.record_id
+                WHERE c.provider_id=? AND c.provider_entity_id=?
+                  AND c.claim_type='external_id_candidate' AND ir.is_current=1
+                GROUP BY c.record_id,ir.canonical_title
+                ORDER BY c.record_id
+                """,
+                (provider_id, external_id),
+            ).fetchall()
+            status = "ambiguous" if len(rows) > 1 else "unverified"
+            candidates = []
+            for row in rows:
+                evidence_state, evidence_states = summarize_evidence(
+                    str(row["evidence_states"])
+                )
+                candidates.append({
+                    "record_id": str(row["record_id"]),
+                    "title": str(row["canonical_title"]),
+                    "evidence_state": evidence_state,
+                    "evidence_states": evidence_states,
+                    "resolution": (
+                        status if status == "ambiguous" else evidence_state.casefold()
+                    ),
+                })
+            return candidates
+
+        root_entities = [
+            {
+                "provider_id": str(row["provider_id"]),
+                "external_id": str(row["provider_entity_id"]),
+                "evidence_state": summarize_evidence(
+                    str(row["evidence_states"])
+                )[0],
+                "evidence_states": summarize_evidence(
+                    str(row["evidence_states"])
+                )[1],
+                "retrieved_at": int(row["retrieved_at"]),
+            }
+            for row in root_rows
+        ]
+        frontier = deque()
+        nodes: dict[tuple[str, str], dict[str, Any]] = {}
+        truncated = False
+        for root in root_entities:
+            key = (root["provider_id"], root["external_id"])
+            if key in nodes:
+                continue
+            if len(nodes) >= max_nodes:
+                truncated = True
+                break
+            nodes[key] = {
+                **root,
+                "depth": 0,
+                "catalogue_candidates": candidate_records(*key),
+            }
+            frontier.append((key, 0))
+
+        edges: list[dict[str, Any]] = []
+        seen_edges: set[str] = set()
+        while frontier:
+            current, depth = frontier.popleft()
+            if depth >= max_depth:
+                provider_id, external_id = current
+                boundary_rows = con.execute(
+                    """
+                    SELECT relationship_id FROM knowledge_relationships
+                    WHERE provider_id=?
+                      AND review_status!='rejected'
+                      AND (edge_source_external_id=? OR edge_target_external_id=?)
+                    """,
+                    (provider_id, external_id, external_id),
+                ).fetchall()
+                if any(
+                    str(row["relationship_id"]) not in seen_edges
+                    for row in boundary_rows
+                ):
+                    truncated = True
+                continue
+            provider_id, external_id = current
+            rows = con.execute(
+                """
+                SELECT * FROM knowledge_relationships
+                WHERE provider_id=?
+                  AND review_status!='rejected'
+                  AND (edge_source_external_id=? OR edge_target_external_id=?)
+                ORDER BY relationship_id
+                """,
+                (provider_id, external_id, external_id),
+            ).fetchall()
+            for row in rows:
+                relationship_id = str(row["relationship_id"])
+                if relationship_id in seen_edges:
+                    continue
+                if len(edges) >= max_edges:
+                    truncated = True
+                    frontier.clear()
+                    break
+                source_id = str(row["edge_source_external_id"])
+                target_id = str(row["edge_target_external_id"])
+                if external_id == source_id:
+                    neighbor, traversal_direction = target_id, "forward"
+                else:
+                    neighbor, traversal_direction = source_id, "reverse"
+                neighbor_key = (provider_id, neighbor)
+                if neighbor_key not in nodes and len(nodes) >= max_nodes:
+                    truncated = True
+                    frontier.clear()
+                    break
+                seen_edges.add(relationship_id)
+                edges.append({
+                    "relationship_id": relationship_id,
+                    "provider_id": provider_id,
+                    "source_record_id": str(row["record_id"]),
+                    "subject_external_id": str(row["subject_external_id"]),
+                    "related_external_id": str(row["related_external_id"]),
+                    "related_label": str(row["related_label"]),
+                    "edge_source_external_id": source_id,
+                    "edge_target_external_id": target_id,
+                    "traversal_from_external_id": external_id,
+                    "traversal_to_external_id": neighbor,
+                    "traversal_direction": traversal_direction,
+                    "source_relation_type": str(row["source_relation_type"]),
+                    "relation_type": str(row["relation_type"]),
+                    "source_url": str(row["source_url"]),
+                    "retrieved_at": int(row["retrieved_at"]),
+                    "source_updated_at": row["source_updated_at"],
+                    "evidence_state": str(row["evidence_state"]),
+                    "confidence": row["confidence"],
+                    "review_status": str(row["review_status"]),
+                    "reviewed_at": row["reviewed_at"],
+                    "depth": depth + 1,
+                })
+                if neighbor_key not in nodes:
+                    nodes[neighbor_key] = {
+                        "provider_id": provider_id,
+                        "external_id": neighbor,
+                        "depth": depth + 1,
+                        "catalogue_candidates": candidate_records(*neighbor_key),
+                    }
+                    frontier.append((neighbor_key, depth + 1))
+
+    return {
+        "root_record_id": record_id,
+        "root_entities": root_entities,
+        "nodes": list(nodes.values()),
+        "edges": edges,
+        "truncated": truncated,
+        "limits": {
+            "max_depth": max_depth,
+            "max_nodes": max_nodes,
+            "max_edges": max_edges,
+        },
+        "note": (
+            "Provider-entity paths are evidence candidates, not canonical work "
+            "links. Catalogue records remain separate until reviewed."
+        ),
+    }
+
+
+def review_knowledge_relationship(
+    db_path: Path,
+    relationship_id: str,
+    review_status: str,
+) -> dict[str, Any]:
+    """Record a human review decision without changing sourced relation data."""
+    if review_status not in {"pending", "approved", "rejected"}:
+        raise ValueError("relationship review status must be pending, approved, or rejected")
+    init_db(db_path)
+    reviewed_at = _now() if review_status != "pending" else None
+    with _connect(db_path) as con:
+        cursor = con.execute(
+            """
+            UPDATE knowledge_relationships
+            SET review_status=?,reviewed_at=?
+            WHERE relationship_id=?
+            """,
+            (review_status, reviewed_at, relationship_id),
+        )
+        if cursor.rowcount != 1:
+            raise KeyError(f"unknown knowledge relationship: {relationship_id}")
+    return {
+        "relationship_id": relationship_id,
+        "review_status": review_status,
+        "reviewed_at": reviewed_at,
+    }
 
 
 def _event(con: sqlite3.Connection, series_id: str | None, info_hash: str | None,

@@ -12,8 +12,8 @@
   row and column order.
 - The six shared normalized-label collisions remain review candidates, not
   resolved identities. Stage 2 stores Wikidata claims but does not resolve
-  these identities. No relationship graph or human adjudication workflow has
-  been added yet.
+  these identities. Stage 3 adds a review-oriented provider graph, but no
+  canonical work merge or full human identity adjudication workflow exists.
 - Existing Discovery matching and acquisition decisions are not yet integrated
   with this identity catalogue. Stage 1 changes record/state keys only; they
   do not make current release matching reliable or authorize TorBox actions.
@@ -28,10 +28,26 @@
   endpoint probe failed DNS, and this Stage 2 validation used mocked responses.
   Keep provider availability and live data completeness unknown.
 - Wikidata title matches and structured facts are stored as `UNVERIFIED`.
-  This stage adds no human identity adjudication, canonical work merge,
-  relation graph, conflict-review queue, or automatic Discovery integration.
+  Stage 2 added no human identity adjudication, canonical work merge, or
+  automatic Discovery integration. Stage 3 now projects selected Wikidata
+  properties into a separate review graph.
 - SQLite migration tests use temporary databases; no ignored runtime database
   was migrated or inspected for this work.
+
+## Stage 3 relationship graph follow-up (2026-12-23)
+
+- The graph stores provider QIDs and candidate record matches, not canonical
+  work identities. Duplicate or ambiguous candidate matches remain separate;
+  no automatic record merge or Discovery integration is performed.
+- Only seven selected Wikidata properties are mapped to local relation types.
+  Source property IDs remain attached, and the `P361` part-of mapping may be
+  broad; treat normalized types as review candidates, not verified semantics.
+- New relationships inherit `UNVERIFIED` and start `pending`. The review API is
+  present, but there is no user-facing review queue/UI or cross-provider
+  corroboration yet. Rejected edges are excluded from traversal.
+- The additive schema-5 claim projection is covered with a temporary database;
+  the user's ignored runtime database was not migrated. Live Wikidata
+  availability and real-catalogue graph coverage remain unknown.
 
 ## Stage 0 knowledge-intelligence audit (2026-12-23)
 

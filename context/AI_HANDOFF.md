@@ -51,9 +51,19 @@ submit approved torrents to TorBox under explicit operator control.
 - Stage 2 persists prior evidence across later provider errors and keeps
   conflicting claim values separate. Only Wikidata is implemented against the
   shared adapter contract; the live endpoint remains unverified because the
-  last recorded endpoint probe failed DNS. Next exact action: start Stage 3's
-  sourced relationship graph, keeping ambiguous works distinct and traversal
-  bounded; do not make live provider calls merely to validate mocked behavior.
+  last recorded endpoint probe failed DNS.
+- Stage 3 adds sourced `knowledge_relationships` at schema version 6, projects
+  selected Wikidata claims (including existing schema-5 evidence on first
+  upgrade), and exposes reviewed, bounded, cycle-safe traversal. Source QIDs
+  are not canonical work identities; all imported relations remain pending
+  and unverified. The final full offline suite passed 152 tests; compilation,
+  diff checks, and a changed-file common-secret-pattern scan passed. No live
+  provider request, runtime database migration, Discovery scan, or TorBox
+  action ran.
+- Latest full automated test result: 152 passed (2026-12-23; Stage 3 graph).
+- Next exact action: start Stage 4 with source-specific publication/airing
+  progress and adaptation claims; preserve unknowns and keep provider values
+  separate.
 - Discovery now separates AniList lifecycle status from torrent coverage,
   excludes suggested-only metadata status claims, and interprets explicit manga
   chapter notation more conservatively. `ranking_version=3` invalidates old
