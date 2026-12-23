@@ -15,9 +15,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from modules.bencode import (
+    load_cached_torrent_file_record,
     load_cached_torrent_files,
     manga_archive_policy,
     parse_bencode_torrent_files,
+    save_cached_torrent_files,
     summarize_file_list,
 )
 from modules.intelligence import (
@@ -271,6 +273,67 @@ class CoverageParsingTests(unittest.TestCase):
             )
             self.assertEqual(selected, [])
             self.assertIn("not verified against", coverage["rejection_reasons"][rel.info_hash])
+
+    def test_neko_bt_anime_unmatched_file_tree_is_not_strong_coverage(self):
+        with tempfile.TemporaryDirectory() as td:
+            engine = DiscoveryEngine(Path(td))
+            rel = Release(
+                title="Example Show S01E01",
+                info_hash="d" * 40,
+                source="nekobt",
+                source_record_id="789",
+                seeders=10,
+                language="english_verified",
+            )
+            detail = {
+                "info_hash": "e" * 40,
+                "files": [{"path": "Example Show S01E01.mkv"}],
+            }
+            with patch.object(engine.nekobt, "get_torrent", return_value=(detail, False)):
+                self.assertTrue(engine._inspect_release_files(rel, "anime", []))
+
+            self.assertFalse(rel.raw["file_tree_info_hash_verified"])
+            self.assertEqual(rel.coverage_units, ["ep:1"])
+            self.assertEqual(rel.coverage_basis, "unverified_file_list")
+            selected, coverage = select_coverage_plan([rel], {"ep:1"})
+            self.assertEqual([item.info_hash for item in selected], [rel.info_hash])
+            self.assertEqual(coverage["strong_covered_count"], 0)
+            self.assertEqual(coverage["unverified_file_list_count"], 1)
+            self.assertEqual(
+                coverage["completion_status"],
+                "unverified-file-list-complete-needs-hash-check",
+            )
+            self.assertTrue(any("not verified against" in warning for warning in coverage["warnings"]))
+
+            # A cached provider tree must retain its unverified state on reuse.
+            cached_engine = DiscoveryEngine(Path(td))
+            cached_rel = Release(
+                title=rel.title, info_hash=rel.info_hash, source="nekobt",
+                seeders=10, language="english_verified",
+            )
+            with patch.object(cached_engine.nekobt, "get_torrent") as get_torrent:
+                self.assertTrue(cached_engine._inspect_release_files(cached_rel, "anime", []))
+                get_torrent.assert_not_called()
+            self.assertFalse(cached_rel.raw["file_tree_info_hash_verified"])
+            self.assertEqual(cached_rel.coverage_basis, "unverified_file_list")
+
+    def test_cached_file_tree_loader_preserves_hash_attestation(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache_dir = Path(td)
+            save_cached_torrent_files(
+                cache_dir, "f" * 40, ["Example/episode 01.mkv"],
+                info_hash_verified=True,
+            )
+            self.assertEqual(
+                load_cached_torrent_file_record(cache_dir, "f" * 40),
+                (["Example/episode 01.mkv"], True),
+            )
+            self.assertEqual(
+                load_cached_torrent_files(
+                    cache_dir, "f" * 40, require_info_hash_verified=True
+                ),
+                ["Example/episode 01.mkv"],
+            )
 
     def test_neko_bt_manga_file_tree_with_matching_hash_is_attested(self):
         with tempfile.TemporaryDirectory() as td:
