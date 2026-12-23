@@ -1442,7 +1442,7 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             entry = state["entries"][0]
             self.assertEqual(entry["candidate_count"], 1)
             self.assertEqual(entry["source_status"]["nyaa"]["title_filtered"], 1)
-            self.assertEqual(state["scan_options"]["title_filter_version"], 3)
+            self.assertEqual(state["scan_options"]["title_filter_version"], 4)
             self.assertEqual(state["scan_options"]["ranking_version"], 4)
             self.assertEqual(state["scan_options"]["coverage_evidence_version"], 2)
             with (out / "coverage.csv").open(encoding="utf-8", newline="") as f:
