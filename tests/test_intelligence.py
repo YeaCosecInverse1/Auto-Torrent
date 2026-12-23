@@ -1234,6 +1234,7 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                     exported = list(csv.DictReader(f))
                 self.assertEqual(len(exported), 1, filename)
                 self.assertEqual(exported[0]["file_tree_inspected"], "true", filename)
+                self.assertEqual(exported[0]["file_tree_hash_verified"], "false", filename)
                 self.assertEqual(exported[0]["file_count_total"], "5", filename)
                 self.assertEqual(exported[0]["supported_manga_archive_count"], "1", filename)
                 self.assertEqual(exported[0]["unsupported_manga_format_count"], "0", filename)
