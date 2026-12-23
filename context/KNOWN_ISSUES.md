@@ -7,6 +7,23 @@
   candidate. If the provider omits this field, the candidate is excluded from
   manga selected plans even though the file list remains visible as unverified
   inspection metadata.
+- Manga checkpoint option `manga_archive_filter_version=2` invalidates
+  previously completed manga scan entries from before this hash-binding rule.
+  The old state is preserved as a timestamped backup; the next resumed scan
+  starts fresh. Do not trigger that scan against the production list without
+  first following the bounded-test authorization rules.
+- The existing submitter still independently requires a verified cached tree.
+  Stage 9 adds an earlier Discovery/planning gate; it does not replace the
+  final submitter check.
+- Validation used offline mocks only. Live nekoBT response shape and current
+  provider availability remain unverified.
+
+
+- nekoBT detail file trees are not considered manga archive attestation unless
+  the detail response supplies `info_hash` or `infoHash` exactly matching the
+  candidate. If the provider omits this field, the candidate is excluded from
+  manga selected plans even though the file list remains visible as unverified
+  inspection metadata.
 - This is intentionally fail-closed. Confirming the provider's field contract
   and adding a safe exact-hash binding is preferable to trusting a torrent ID
   or a title match. Anime may still use the file list as unverified coverage

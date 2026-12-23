@@ -9,6 +9,21 @@
 - Added `file_tree_hash_verified` to candidate, selected-plan, and manifest
   reports. Unbound provider file lists remain visible but cannot enter manga
   selected plans.
+- Bumped `manga_archive_filter_version` to 2 so old manga checkpoints cannot
+  reuse potentially unbound file-tree attestations; old state is backed up.
+- Added regression tests for matching/mismatched provider hashes and stale
+  checkpoint invalidation. CI run #30 passed 178 tests on Python 3.10–3.13
+  and compilation on all four. No live provider, production scan, runtime DB
+  migration, archive extraction, or TorBox action ran.
+
+
+- Direct torrent metadata and verified cache records remain bound to the
+  candidate info-hash. nekoBT detail file trees now require an explicit
+  matching `info_hash` or `infoHash`; absent/mismatched values cannot satisfy
+  manga archive policy.
+- Added `file_tree_hash_verified` to candidate, selected-plan, and manifest
+  reports. Unbound provider file lists remain visible but cannot enter manga
+  selected plans.
 - Added regression tests for mismatched and matching provider hashes. CI run
   #27 passed 177 tests on Python 3.10–3.13 and compilation on all four.
   No live provider, production scan, runtime DB migration, archive extraction,

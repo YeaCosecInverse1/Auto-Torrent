@@ -11,17 +11,20 @@ Last updated: 2026-12-23
   info-hash.
 - Direct torrent metadata is hash-checked before caching. Cached manga file
   trees are accepted only when their cache record has the verified marker.
-  nekoBT detail file trees now require an explicit `info_hash` or
-  `infoHash` matching the candidate hash; absent or mismatched hashes remain
-  useful inspection metadata but cannot satisfy the manga archive gate.
-- Reports now expose `file_tree_hash_verified`. An unbound nekoBT tree cannot
-  set `manga_archive_verified=true` or enter a manga selected plan. The
-  existing final submitter cache/hash checks remain in place as a second gate.
-- Mixed-content selected packages still receive
+  nekoBT detail file trees require an explicit `info_hash` or `infoHash`
+  matching the candidate hash; absent or mismatched hashes cannot satisfy the
+  manga archive gate.
+- Reports expose `file_tree_hash_verified`. Unbound nekoBT trees cannot set
+  `manga_archive_verified=true` or enter manga selected plans. Manga scan
+  checkpoint option `manga_archive_filter_version` is now 2, so older
+  checkpoints from before hash-bound attestation are backed up and not reused.
+  Missing legacy hash-attestation fields are exported as blank/unknown, not
+  falsely labeled unverified.
+- Mixed-content selected packages receive
   `mixed_torrent_content_manual_review`; this is a warning, not approval,
   rejection, score penalty, or submission.
-- Latest CI: run #27 passed on commit
-  `edfcc5e5d21115cdc7e379e329ba53070599b845`; 177 offline tests passed on
+- Latest CI: run #30 passed on commit
+  `c37c500aa9859f9f553e5b80420b023d18bf4a8b`; 178 offline tests passed on
   Python 3.10, 3.11, 3.12, and 3.13, and compilation passed.
 - No live provider request, production Discovery scan, runtime database
   migration, archive extraction, TorBox submission, tag mutation, queue

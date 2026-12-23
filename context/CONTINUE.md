@@ -1,6 +1,6 @@
 # Continuation Checklist for the Next AI Agent
 
-Last updated: 2026-12-23. Stages 6–9 are implemented and verified; CI run #27 passed 177 offline tests on Python 3.10–3.13. File-composition and hash-attestation evidence are exported in candidate, selected-plan, and manifest CSVs. Mixed-content rows remain review-only. nekoBT manga file lists without a matching candidate info-hash cannot satisfy archive policy. Next code task: audit title matching/coverage decisions with offline fixtures. Do not start a production scan or TorBox action.
+Last updated: 2026-12-23. Stages 6–9 are implemented and verified; CI run #30 passed 178 offline tests on Python 3.10–3.13. File-composition and hash-attestation evidence are exported in candidate, selected-plan, and manifest CSVs. Mixed-content rows remain review-only. nekoBT manga file lists without a matching candidate info-hash cannot satisfy archive policy. Manga checkpoint filter version 2 invalidates older potentially unbound scan state. Next code task: audit title matching/coverage decisions with offline fixtures. Do not start a production scan or TorBox action.
 
 ## Before doing anything
 

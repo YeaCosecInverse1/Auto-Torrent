@@ -4,6 +4,24 @@ Last updated: 2026-12-23
 
 ## 2026-12-23 Stage 9 hash-bound manga file-tree attestation
 
+- Manga file-tree evidence is accepted only when bound to the candidate's
+  exact info-hash: direct torrent metadata is checked by its bencoded info
+  dictionary; cached manga trees must carry the verified cache marker; nekoBT
+  detail responses must include a matching `info_hash` or `infoHash`.
+- Missing/mismatched nekoBT hashes leave file lists available for inspection
+  but force `manga_archive_policy.accepted=false`; such candidates cannot
+  enter manga selected plans.
+- Added `file_tree_hash_verified` to candidate, selected-plan, and manifest
+  exports. Legacy rows with no attestation value export blank/unknown.
+- Bumped `manga_archive_filter_version` to 2, invalidating old manga scan
+  checkpoints that could contain unbound file-tree attestations. Old state is
+  backed up rather than overwritten.
+- GitHub Actions run #30 passed: 178 tests across Python 3.10–3.13; compilation
+  passed on all versions. No live provider, production scan, runtime DB
+  migration, archive extraction, or TorBox action was performed.
+- Next exact action: audit title identity matching and coverage selection with
+  offline regression cases; no ranking changes or production scan yet.
+
 - Manga file-tree evidence is now accepted only when it is bound to the
   candidate's exact info-hash: direct torrent metadata is checked by the
   bencoded info dictionary; cached manga trees must carry the verified cache
