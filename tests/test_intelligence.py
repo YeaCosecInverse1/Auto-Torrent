@@ -1343,11 +1343,12 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             self.assertEqual(entry["candidate_count"], 1)
             self.assertEqual(entry["source_status"]["nyaa"]["title_filtered"], 1)
             self.assertEqual(state["scan_options"]["title_filter_version"], 3)
-            self.assertEqual(state["scan_options"]["ranking_version"], 3)
+            self.assertEqual(state["scan_options"]["ranking_version"], 4)
             self.assertEqual(state["scan_options"]["coverage_evidence_version"], 2)
             with (out / "coverage.csv").open(encoding="utf-8", newline="") as f:
                 coverage_row = next(csv.DictReader(f))
             self.assertIn("unverified_file_list_count", coverage_row)
+            self.assertIn("duplicate_hash_records_collapsed", coverage_row)
             with (out / "source_health.csv").open(encoding="utf-8", newline="") as f:
                 health = list(csv.DictReader(f))
             nyaa_health = next(row for row in health if row["source"] == "nyaa")
