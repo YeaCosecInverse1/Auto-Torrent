@@ -890,6 +890,16 @@ class WikidataTitleKnowledge:
         return state_path
 
 
+def _title_coverage_claims_conflict(titles: Iterable[str], media: str) -> bool:
+    """Detect incompatible title-derived unit claims attached to one info-hash."""
+    claims = {
+        tuple(sorted(coverage_from_text([str(title)], media)[0]))
+        for title in titles if str(title).strip()
+    }
+    claims.discard(())
+    return len(claims) > 1
+
+
 def _mark_cross_title_info_hash_conflicts(
     entries: list[dict[str, Any]],
 ) -> dict[str, list[str]]:
@@ -2398,9 +2408,22 @@ class DiscoveryEngine:
             neko_expected, _episode_id_map = self._enrich_neko_episode_ids(releases, metadata) if media == "anime" else (set(), {})
             # Title-derived coverage is deliberately lower confidence than file-tree/structured episode IDs.
             for rel in releases:
-                units, kind, basis = coverage_from_text([rel.title], media)
-                if units and not rel.coverage_units:
-                    rel.coverage_units, rel.coverage_kind, rel.coverage_basis = units, kind, basis
+                title_variants = rel.raw.get("observed_title_variants") or [rel.title]
+                if _title_coverage_claims_conflict(title_variants, media):
+                    rel.raw["title_coverage_conflict"] = True
+                    rel.notes.append(
+                        "same info-hash returned with conflicting title-derived coverage claims; "
+                        "title-only coverage suppressed pending file-tree review"
+                    )
+                    basis_parts = set((rel.coverage_basis or "").split("+"))
+                    if not (basis_parts & {"file_list", "structured_metadata", "unverified_file_list"}):
+                        rel.coverage_units = []
+                        rel.coverage_kind = "unknown"
+                        rel.coverage_basis = "none"
+                else:
+                    units, kind, basis = coverage_from_text([rel.title], media)
+                    if units and not rel.coverage_units:
+                        rel.coverage_units, rel.coverage_kind, rel.coverage_basis = units, kind, basis
                 if rel.language == "unknown":
                     guessed, why = language_from_title(rel.title, media, rel.source)
                     if guessed != "unknown": rel.language, rel.language_note = guessed, why
@@ -2552,7 +2575,16 @@ class DiscoveryEngine:
         sources = set(into.raw.get("found_in_sources", [into.source]))
         sources.update(other.raw.get("found_in_sources", [other.source]))
         sources.add(other.source)
-        into.raw["found_in_sources"] = sorted(sources)
+        left_units = set(into.coverage_units)
+        right_units = set(other.coverage_units)
+        left_basis = set((into.coverage_basis or "").split("+")) - {"", "none"}
+        right_basis = set((other.coverage_basis or "").split("+")) - {"", "none"}
+        priority = {"file_list": 3, "structured_metadata": 3, "unverified_file_list": 2, "title": 1}
+        left_priority = max((priority.get(item, 0) for item in left_basis), default=0)
+        right_priority = max((priority.get(item, 0) for item in right_basis), default=0)
+        title_variants = list(into.raw.get("observed_title_variants") or [into.title])
+        title_variants.extend(other.raw.get("observed_title_variants") or [other.title])
+        title_variants = list(dict.fromkeys(str(title).strip() for title in title_variants if str(title).strip()))
         if other.seeders is not None and (into.seeders is None or other.seeders > into.seeders):
             into.seeders = other.seeders
         if other.leechers is not None and (into.leechers is None or other.leechers > into.leechers):
@@ -2566,13 +2598,38 @@ class DiscoveryEngine:
         if other.curated_tier == "seadex_best": into.curated_tier = other.curated_tier
         elif other.curated_tier == "seadex_alt" and not into.curated_tier: into.curated_tier = other.curated_tier
         into.quality_tags = list(dict.fromkeys(into.quality_tags + other.quality_tags))
-        into.coverage_units = sorted(set(into.coverage_units) | set(other.coverage_units))
-        evidence = {x for x in (into.coverage_basis + "+" + other.coverage_basis).split("+") if x and x != "none"}
-        if evidence:
-            into.coverage_basis = "+".join(sorted(evidence))
+        if right_units and not left_units:
+            into.coverage_units = sorted(right_units)
+            into.coverage_kind = other.coverage_kind
+            into.coverage_basis = other.coverage_basis
+        elif left_units and right_units:
+            if left_units == right_units:
+                into.coverage_units = sorted(left_units)
+                into.coverage_basis = "+".join(sorted(left_basis | right_basis))
+            elif right_priority > left_priority:
+                into.coverage_units = sorted(right_units)
+                into.coverage_kind = other.coverage_kind
+                into.coverage_basis = other.coverage_basis
+            elif left_priority > right_priority:
+                pass
+            else:
+                into.coverage_units = []
+                into.coverage_kind = "unknown"
+                into.coverage_basis = "none"
+                into.raw["coverage_evidence_conflict"] = {
+                    "left": {"basis": sorted(left_basis), "units": sorted(left_units)},
+                    "right": {"basis": sorted(right_basis), "units": sorted(right_units)},
+                }
+                into.notes.append(
+                    "same info-hash had conflicting coverage claims of equal evidence strength; "
+                    "coverage claims suppressed pending review"
+                )
         into.notes = list(dict.fromkeys(into.notes + other.notes))
         into.raw.update(other.raw)
         into.raw["found_in_sources"] = sorted(sources)
+        into.raw["observed_title_variants"] = title_variants
+        if len({_normal(title) for title in title_variants}) > 1:
+            into.raw["title_variant_conflict"] = True
 
     def _write_outputs(self, out_dir: Path, state: dict[str, Any], media: str, *, min_seeders: int,
                        include_unknown_language: bool) -> None:
@@ -2610,6 +2667,12 @@ class DiscoveryEngine:
                 row["cross_title_identity_conflict"] = str(
                     rel.raw.get("cross_title_identity_conflict") is True
                 ).lower()
+                row["title_coverage_conflict"] = str(
+                    rel.raw.get("title_coverage_conflict") is True
+                ).lower()
+                row["observed_title_variants"] = " || ".join(
+                    rel.raw.get("observed_title_variants", [rel.title])
+                )
                 row["cross_title_conflict_record_ids"] = ", ".join(
                     rel.raw.get("cross_title_conflict_record_ids", [])
                 )
@@ -2663,7 +2726,7 @@ class DiscoveryEngine:
                     })
 
         file_evidence_fields = ["file_tree_inspected", "file_tree_hash_verified", "file_count_total", "supported_manga_archive_count", "unsupported_manga_format_count", "non_manga_file_count", "sidecar_file_count", "other_file_count", "mixed_content", "manga_archive_policy_reason"]
-        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "score_evidence", "selected", "selection_reason", "rejection_reason", "cross_title_identity_conflict", "cross_title_conflict_record_ids", "manga_archive_verified", "manga_archive_formats", *file_evidence_fields]
+        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "score_evidence", "selected", "selection_reason", "rejection_reason", "cross_title_identity_conflict", "cross_title_conflict_record_ids", "title_coverage_conflict", "observed_title_variants", "manga_archive_verified", "manga_archive_formats", *file_evidence_fields]
         with (out_dir / "candidates.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=all_fields, extrasaction="ignore"); w.writeheader()
             for row in all_candidates:

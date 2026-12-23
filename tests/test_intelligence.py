@@ -33,6 +33,7 @@ from modules.intelligence import (
     _http_bytes,
     _filter_title_releases,
     _mark_cross_title_info_hash_conflicts,
+    _title_coverage_claims_conflict,
     _media_filter_reason,
     _PublicRedirectHandler,
     _validate_public_http_url,
@@ -566,6 +567,27 @@ class CoverageParsingTests(unittest.TestCase):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_same_hash_title_variants_do_not_union_conflicting_coverage(self):
+        with tempfile.TemporaryDirectory() as td:
+            engine = DiscoveryEngine(Path(td))
+            first = Release(
+                title="Chainsaw Man v01-20 + 187-230", info_hash="c" * 40,
+                source="nyaa", coverage_units=[f"vol:{n}" for n in range(1, 21)],
+                coverage_kind="volume", coverage_basis="title",
+            )
+            second = Release(
+                title="Chainsaw Man c23", info_hash="c" * 40,
+                source="prowlarr", coverage_units=["ch:23"],
+                coverage_kind="chapter", coverage_basis="title",
+            )
+            engine._merge_release(first, second)
+            self.assertEqual(first.coverage_units, [])
+            self.assertEqual(first.coverage_basis, "none")
+            self.assertTrue(_title_coverage_claims_conflict(
+                first.raw["observed_title_variants"], "manga"
+            ))
+            self.assertTrue(first.raw["title_variant_conflict"])
+
     def test_same_info_hash_matched_to_multiple_source_records_is_flagged(self):
         shared_hash = "a" * 40
         entries = [
