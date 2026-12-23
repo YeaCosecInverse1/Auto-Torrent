@@ -2,6 +2,31 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 8 file-composition report integration
+
+Validation: GitHub Actions run #18, commit
+`c62ee62b6e25cf1569c94a55b1fd7fd5419f173f`.
+
+- Python 3.10, 3.11, 3.12, and 3.13 matrix: all passed.
+- Full offline suite: 175 tests passed on each matrix version.
+- `python -m compileall -q auto_torrent.py modules tests`: passed on each
+  matrix version.
+- Regression coverage verifies file-composition fields in candidate,
+  selected-plan, and manifest CSV exports, plus the mixed-content manual-review
+  flag. Summary tests cover the precise unsupported-format field and retained
+  compatibility alias.
+- No live provider request, production Discovery scan, runtime database
+  migration, archive extraction, or TorBox action was performed.
+
+## 2026-12-23 Stages 6–7 torrent file-tree safety and composition
+
+- Added strict bencoded torrent file-tree validation: no silent truncation,
+  malformed entry skipping, unsafe path segments, or invalid file limits.
+- Added file composition metrics and mixed-content detection to summaries.
+- Regression tests run as part of the 175-test suite above. No archive contents
+  were extracted or executed.
+
+
 ## 2026-12-23 Stage 5 anime/manga release parsers
 
 Validation:
