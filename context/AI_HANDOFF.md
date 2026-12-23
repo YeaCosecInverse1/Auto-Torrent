@@ -4,31 +4,32 @@ Last updated: 2026-12-23
 
 ## Latest verified engineering state — 2026-12-23
 
-- Stages 6–8 are implemented on `main`. Stage 6 hardens torrent file-tree parsing
-  against truncation, malformed entries, unsafe path segments, and invalid
-  inspection limits. Stage 7 adds file-composition metrics. Stage 8 exports
-  those metrics to `candidates.csv`, `selected_plan.csv`, and `manifest.csv`.
-- Exported evidence includes whether a summary exists, total files, direct
-  `.cbz/.cbr` count, unsupported manga-format count, non-manga files,
-  sidecars, other files, mixed-content status, and the archive-policy reason.
-  The legacy `unsupported_archive_count` key remains as a compatibility alias;
-  it counts PDF/ZIP/RAR/7z formats, so new code should use the more accurate
-  `unsupported_manga_format_count` name.
-- Selected mixed-content packages receive
-  `mixed_torrent_content_manual_review` in the manifest review reason. This is
-  a review warning, not an automatic approval, rejection, score penalty, or
-  submission. Ranking behavior is otherwise unchanged.
-- Latest CI: run #18 passed on commit
-  `c62ee62b6e25cf1569c94a55b1fd7fd5419f173f`; 175 offline tests passed on
+- Stages 6–9 are implemented on `main`. Stage 6 hardens torrent file-tree
+  parsing. Stage 7 adds file-composition metrics. Stage 8 exports those
+  metrics to candidate, selected-plan, and manifest CSVs. Stage 9 makes manga
+  packaging attestation require file-tree evidence bound to the exact candidate
+  info-hash.
+- Direct torrent metadata is hash-checked before caching. Cached manga file
+  trees are accepted only when their cache record has the verified marker.
+  nekoBT detail file trees now require an explicit `info_hash` or
+  `infoHash` matching the candidate hash; absent or mismatched hashes remain
+  useful inspection metadata but cannot satisfy the manga archive gate.
+- Reports now expose `file_tree_hash_verified`. An unbound nekoBT tree cannot
+  set `manga_archive_verified=true` or enter a manga selected plan. The
+  existing final submitter cache/hash checks remain in place as a second gate.
+- Mixed-content selected packages still receive
+  `mixed_torrent_content_manual_review`; this is a warning, not approval,
+  rejection, score penalty, or submission.
+- Latest CI: run #27 passed on commit
+  `edfcc5e5d21115cdc7e379e329ba53070599b845`; 177 offline tests passed on
   Python 3.10, 3.11, 3.12, and 3.13, and compilation passed.
 - No live provider request, production Discovery scan, runtime database
   migration, archive extraction, TorBox submission, tag mutation, queue
-  control, or deletion was performed for Stages 6–8.
-- Next exact action: review the existing title-identity and coverage selection
-  path for false-positive/false-negative behavior, then add narrowly scoped
-  offline regression tests before changing any ranking or acceptance policy.
-  Do not run a production scan as part of that work.
-
+  control, or deletion was performed for Stages 6–9.
+- Next exact action: review title identity matching and coverage selection for
+  false positives/false negatives, then add narrowly scoped offline regression
+  tests before changing ranking or acceptance policy. Do not run a production
+  scan as part of that work.
 
 ## Mission
 
@@ -105,7 +106,7 @@ submit approved torrents to TorBox under explicit operator control.
   action ran.
 - Latest full automated test result: 171 passed (2026-12-23; Stage 5 parsers).
 - Historical next action before Stage 6: torrent file-tree intelligence. Stages
-  6–8 are now completed; see the latest verified engineering state above.
+  6–9 are now completed; see the latest verified engineering state above.
 - Discovery now separates AniList lifecycle status from torrent coverage,
   excludes suggested-only metadata status claims, and interprets explicit manga
   chapter notation more conservatively. `ranking_version=3` invalidates old

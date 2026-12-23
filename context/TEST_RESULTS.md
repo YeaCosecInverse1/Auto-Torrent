@@ -2,6 +2,23 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 9 hash-bound manga file-tree attestation
+
+Validation: GitHub Actions run #27, commit
+`edfcc5e5d21115cdc7e379e329ba53070599b845`.
+
+- Python 3.10, 3.11, 3.12, and 3.13 matrix: all passed.
+- Full offline suite: 177 tests passed on each matrix version.
+- `python -m compileall -q auto_torrent.py modules tests`: passed on each
+  matrix version.
+- New regression tests verify that nekoBT manga file lists with missing or
+  mismatched hashes cannot satisfy archive attestation, while an exact matching
+  hash can be cached as verified. CSV exports expose the hash-attestation
+  state.
+- No live provider request, production Discovery scan, runtime database
+  migration, archive extraction, or TorBox action was performed.
+
+
 ## 2026-12-23 Stage 8 file-composition report integration
 
 Validation: GitHub Actions run #18, commit

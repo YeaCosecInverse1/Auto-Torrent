@@ -1,5 +1,20 @@
 # Chronological History
 
+## 2026-12-23 — Require hash-bound manga file-tree attestation (Stage 9)
+
+- Direct torrent metadata and verified cache records remain bound to the
+  candidate info-hash. nekoBT detail file trees now require an explicit
+  matching `info_hash` or `infoHash`; absent/mismatched values cannot satisfy
+  manga archive policy.
+- Added `file_tree_hash_verified` to candidate, selected-plan, and manifest
+  reports. Unbound provider file lists remain visible but cannot enter manga
+  selected plans.
+- Added regression tests for mismatched and matching provider hashes. CI run
+  #27 passed 177 tests on Python 3.10–3.13 and compilation on all four.
+  No live provider, production scan, runtime DB migration, archive extraction,
+  or TorBox action ran.
+
+
 ## 2026-12-23 — Export file-composition evidence into review reports (Stage 8)
 
 - Added file-tree inspection and composition fields to candidate, selected-plan,

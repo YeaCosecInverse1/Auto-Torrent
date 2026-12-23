@@ -1,5 +1,23 @@
 # Known Issues and Risks
 
+## Stage 9 hash-bound manga file-tree follow-up (2026-12-23)
+
+- nekoBT detail file trees are not considered manga archive attestation unless
+  the detail response supplies `info_hash` or `infoHash` exactly matching the
+  candidate. If the provider omits this field, the candidate is excluded from
+  manga selected plans even though the file list remains visible as unverified
+  inspection metadata.
+- This is intentionally fail-closed. Confirming the provider's field contract
+  and adding a safe exact-hash binding is preferable to trusting a torrent ID
+  or a title match. Anime may still use the file list as unverified coverage
+  metadata; the manga archive gate is stricter.
+- The existing submitter still independently requires a verified cached tree.
+  Stage 9 adds an earlier Discovery/planning gate; it does not replace the
+  final submitter check.
+- Validation used offline mocks only. Live nekoBT response shape and current
+  provider availability remain unverified.
+
+
 ## Stage 8 file-composition reporting follow-up (2026-12-23)
 
 - File-composition fields are evidence for human review, not verified manga
