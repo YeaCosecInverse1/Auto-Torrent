@@ -374,7 +374,9 @@ def summarize_file_list(
         "file_count": len(targets),
         "file_count_total": len(filenames),
         "supported_manga_archive_count": supported_manga_archive_count,
-        # Keep the original key for compatibility with previously written scan state.\n        "unsupported_manga_format_count": unsupported_manga_format_count,\n        "unsupported_archive_count": unsupported_manga_format_count,
+        # Keep the original key for compatibility with previously written scan state.
+        "unsupported_manga_format_count": unsupported_manga_format_count,
+        "unsupported_archive_count": unsupported_manga_format_count,
         "non_manga_file_count": len(non_manga_files),
         "sidecar_file_count": len(sidecar_files),
         "other_file_count": len(other_files),
