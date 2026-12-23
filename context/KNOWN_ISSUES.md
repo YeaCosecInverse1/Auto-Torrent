@@ -339,3 +339,18 @@ only accepted rows to a separate fingerprinted plan, and keeps the original
 Discovery output unchanged. This mitigates unattended false positives but does
 not fix the heuristic title matcher; candidate selection still requires
 individual review and production acquisition is not safe to run unattended.
+
+## 2026-12-23 Stage 6 follow-up
+
+- The parser now rejects oversized and malformed torrent file trees rather
+  than returning a potentially incomplete subset. This closes the known
+  silent-truncation ambiguity at the parser boundary.
+- Still unresolved: torrent metadata paths and file names are untrusted
+  descriptive evidence, not proof that archive contents are readable, safe,
+  complete, or correctly titled. No archive extraction or content inspection
+  is performed. Existing cached file trees remain subject to their historical
+  verification marker and hash checks.
+- Still unresolved: the earlier live TorBox batch must be reconciled from its
+  original runtime journal and account state before any retry. This code change
+  does not resolve that operational uncertainty.
+
