@@ -2134,7 +2134,7 @@ class DiscoveryEngine:
             "identity_parser_version": 1,
             "media_filter_version": 2,
             "title_filter_version": 3,
-            "ranking_version": 3,
+            "ranking_version": 4,
             "coverage_evidence_version": 2,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
             "prowlarr_url": prowlarr_url if prowlarr_key else "",
@@ -2595,7 +2595,7 @@ class DiscoveryEngine:
                          "other_file_count": file_summary.get("other_file_count", ""),
                          "mixed_content": str(file_summary.get("mixed_content", False)).lower(),
                          "manga_archive_policy_reason": archive_policy.get("reason", "")})
-        coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "series_status_note", "completion_status", "denominator_confidence", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "unverified_file_list_count", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
+        coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "series_status_note", "completion_status", "denominator_confidence", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "unverified_file_list_count", "duplicate_hash_records_collapsed", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
         with (out_dir / "coverage.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=coverage_fields); w.writeheader()
             for entry in state["entries"]:
@@ -2613,6 +2613,7 @@ class DiscoveryEngine:
                     "strong_covered_count": cov.get("strong_covered_count", 0),
                     "strong_percent": cov.get("strong_percent", ""), "title_only_count": cov.get("title_only_count", 0),
                     "unverified_file_list_count": cov.get("unverified_file_list_count", 0),
+                    "duplicate_hash_records_collapsed": cov.get("duplicate_hash_records_collapsed", 0),
                     "coverage_basis": cov.get("basis", ""),
                     "expectation_basis": meta.get("coverage_expectation", ""), "candidate_count": entry.get("candidate_count", 0),
                     "selected_count": len(entry.get("selected_plan", [])), "missing_units": ",".join(cov.get("missing_units", []))})
