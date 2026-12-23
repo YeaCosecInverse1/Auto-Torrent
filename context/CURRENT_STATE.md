@@ -2,6 +2,41 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 8 file-composition reporting and review flags
+
+- Exported torrent file-tree composition evidence into `candidates.csv`,
+  `selected_plan.csv`, and `manifest.csv`: inspection state, total files,
+  direct CBZ/CBR count, unsupported manga formats, non-manga files, sidecars,
+  other files, mixed-content state, and archive-policy reason.
+- Selected mixed-content packages receive the explicit
+  `mixed_torrent_content_manual_review` reason. The package remains
+  `approved=review`; no automatic acceptance, rejection, score change, or
+  submission behavior was introduced.
+- Added the accurately named `unsupported_manga_format_count`; retained
+  `unsupported_archive_count` as a compatibility alias for existing saved
+  scan state.
+- CI run #18 passed: 175 tests across Python 3.10–3.13; compile step passed.
+  No live provider, Discovery scan, runtime DB migration, archive extraction,
+  or TorBox action was performed.
+- Next exact action: inspect title matching and coverage selection for
+  false-positive/false-negative cases, then add offline regression tests.
+
+## 2026-12-23 Stage 7 file-composition metrics
+
+- Added total-file, supported CBZ/CBR, unsupported manga-format, non-manga,
+  sidecar, other-file, and mixed-content evidence to file-list summaries.
+- Preserved existing archive acceptance policy and ranking behavior. Added
+  offline tests for mixed package classification. Verified as part of CI run
+  #18 after Stage 8 integration.
+
+## 2026-12-23 Stage 6 torrent file-tree parser hardening
+
+- Rejects over-limit file trees instead of silently truncating them; rejects
+  malformed entries, unsafe path segments, and invalid inspection limits.
+- Added regression tests for truncation and unsafe paths. Verified as part of
+  CI run #18 after subsequent integration.
+
+
 ## 2026-12-23 Stage 5 offline release parsers
 
 - Added one Unicode-aware release-name tokenizer and separate conservative
@@ -17,8 +52,8 @@ Last updated: 2026-12-23
   Compilation, `git diff --check`, and a local secret-pattern scan of 10
   changed/new files passed. No live provider, Discovery, runtime DB, or TorBox
   action was performed.
-- Next exact action: Stage 6 torrent file-tree intelligence; do not extract or
-  execute archives.
+- Historical next action before Stage 6: torrent file-tree intelligence. Stages
+  6–8 are complete; see the latest entries above.
 
 ## 2026-12-23 Stage 4 progress and adaptation claims
 
