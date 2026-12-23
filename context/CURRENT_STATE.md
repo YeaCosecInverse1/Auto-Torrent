@@ -1,5 +1,25 @@
 # Current State
 
+## Stage 12 identity and duplicate-hash safeguards (2026-12-23; CI pending)
+
+- Automated matching excludes every normalized alias key shared by multiple
+  source records. The filter is applied to Discovery, AniList metadata lookup,
+  Wikidata title queries, and the legacy MangaPlugin.
+- Original catalogue rows and aliases are retained. Blocked aliases are
+  visible in Discovery/Wikidata state; a record with no safe alias is marked
+  for manual identity review and receives no automated provider/indexer query.
+- Discovery identity parser version is 2; Wikidata checkpoint identity
+  parser version is 2; MangaPlugin scan parser version is 4. Old checkpoints
+  are not reused under the changed identity rules.
+- Discovery quarantines info-hashes that match multiple source identity
+  records: candidates remain visible but are excluded from all affected
+  automatic coverage plans pending manual review.
+- CI run #49 is pending/in progress. Earlier runs #46–48 failed at test
+  compilation because of malformed test fixture line continuations; those
+  fixtures were corrected. Do not claim Stage 12 validation until run #49
+  finishes successfully.
+- No source-list edits or live operations were performed.
+
 ## 2026-12-23 Stage 11 duplicate torrent identity in coverage planner
 
 - The planner now collapses eligible provider rows that share the same

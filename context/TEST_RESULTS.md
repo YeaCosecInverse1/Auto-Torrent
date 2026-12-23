@@ -1,5 +1,22 @@
 # Test and Observation Results
 
+## 2026-12-23 Stage 12 identity and duplicate-hash safeguards
+
+Validation status: pending GitHub Actions run #49
+https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51271120749
+
+- Added regression tests for all six collision keys in the 782-record source
+  list, specifically ensuring 21st Century Boys is not searched via the
+  colliding key while 20th Century Boys remains searchable.
+- Added a Discovery workflow test proving a record with no safe aliases causes
+  no AniList or indexer query.
+- Added a cross-record info-hash collision test and a Chainsaw Man parser test
+  proving an unmarked trailing numeric range is not assumed to be chapters.
+- The first CI attempts (#46–48) failed in test compilation due to malformed
+  multiline fixture syntax. The source fixtures were corrected before run #49.
+- Results are not yet known. Do not count the tests as passed until run #49
+  completes on Python 3.10–3.13.
+
 ## 2026-12-23 Stage 11 planner hash deduplication
 
 Validation: GitHub Actions run #44, commit

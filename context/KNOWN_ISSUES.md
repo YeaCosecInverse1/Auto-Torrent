@@ -1,5 +1,24 @@
 # Known Issues and Risks
 
+## Stage 12 remaining identity-review items (2026-12-23)
+
+- The six normalized alias collisions in the source catalogue are now blocked
+  from automated lookup/matching, not resolved. Their source rows and aliases
+  still require human adjudication before the blocked labels can be restored.
+- In particular, 21st Century Boys is withheld from automated search because
+  its normalized key collides with an alias on the 20th Century Boys record.
+  20th Century Boys remains searchable through its unambiguous canonical
+  label. Do not merge these works.
+- Cross-record duplicate info-hashes are quarantined from Discovery's
+  automatic selected plans. A human must inspect title, hash-bound file tree,
+  and series identity before one torrent can be attributed to multiple rows.
+- Release-title numbers without explicit chapter/volume markers remain
+  ambiguous. For example, Chainsaw Man v01-20 + 187-230 does not establish
+  that 187–230 are chapters. Explicit markers or verified file-tree paths are
+  required before those chapter units can be claimed.
+- Stage 12 CI validation is pending run #49. No production scan has validated
+  the behavior against live indexer results.
+
 ## Stage 11 planner duplicate identity safeguard (2026-12-23)
 
 - Multiple indexer rows can refer to the same downloadable object. The planner
