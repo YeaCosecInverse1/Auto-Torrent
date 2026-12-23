@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from modules.bencode import manga_archive_policy, parse_bencode_torrent_files
+from modules.bencode import manga_archive_policy, parse_bencode_torrent_files, summarize_file_list
 from modules.intelligence import (
     DiscoveryEngine,
     AniListClient,
@@ -235,6 +235,26 @@ class CoverageParsingTests(unittest.TestCase):
     def test_manga_archive_policy_rejects_unverified_and_non_comic_file_lists(self):
         self.assertFalse(manga_archive_policy([])["accepted"])
         self.assertFalse(manga_archive_policy(["Series/Volume 01.epub"])["accepted"])
+
+    def test_file_list_summary_reports_mixed_content_and_archive_counts(self):
+        summary = summarize_file_list([
+            "Series/Volume 01.cbz",
+            "Series/Volume 02.cbr",
+            "Extras/readme.txt",
+            "Extras/preview.jpg",
+            "Extras/bonus.mp4",
+            "Wrapper/collection.zip",
+            "notes.unknown",
+        ])
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary["file_count_total"], 7)
+        self.assertEqual(summary["supported_manga_archive_count"], 2)
+        self.assertEqual(summary["unsupported_archive_count"], 1)
+        self.assertEqual(summary["non_manga_file_count"], 1)
+        self.assertEqual(summary["sidecar_file_count"], 2)
+        self.assertEqual(summary["other_file_count"], 1)
+        self.assertTrue(summary["mixed_content"])
+        self.assertFalse(summary["manga_archive_policy"]["accepted"])
 
     def test_tokyo_parser_preserves_category_id(self):
         parser = _TokyoRowParser()
