@@ -1,5 +1,7 @@
 # Continuation Checklist for the Next AI Agent
 
+Last updated: 2026-12-23. Stages 6–8 are implemented and verified; CI run #18 passed 175 offline tests on Python 3.10–3.13. File-composition evidence is exported in candidate, selected-plan, and manifest CSVs. Mixed-content selected rows remain review-only and carry a manual-review reason. Next code task: audit title matching/coverage decisions with offline fixtures. Do not start a production scan or TorBox action.
+
 ## Before doing anything
 
 ```bash
