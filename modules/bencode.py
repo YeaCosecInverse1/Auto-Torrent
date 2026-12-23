@@ -388,9 +388,10 @@ def summarize_file_list(
     }
 
 
-def load_cached_torrent_files(
-    cache_dir: Path, info_hash: str, *, require_info_hash_verified: bool = False
-) -> list[str] | None:
+def load_cached_torrent_file_record(
+    cache_dir: Path, info_hash: str
+) -> tuple[list[str], bool] | None:
+    """Return cached paths and their hash-attestation state."""
     normalized_hash = normalize_info_hash(info_hash)
     if not normalized_hash:
         return None
@@ -405,12 +406,23 @@ def load_cached_torrent_files(
             and isinstance(data.get("files"), list)
             and data["files"]
             and all(isinstance(x, str) and x for x in data["files"])
-            and (not require_info_hash_verified or data.get("info_hash_verified") is True)
         ):
-            return list(data["files"])
+            return list(data["files"]), data.get("info_hash_verified") is True
     except Exception:
         pass
     return None
+
+
+def load_cached_torrent_files(
+    cache_dir: Path, info_hash: str, *, require_info_hash_verified: bool = False
+) -> list[str] | None:
+    record = load_cached_torrent_file_record(cache_dir, info_hash)
+    if record is None:
+        return None
+    files, verified = record
+    if require_info_hash_verified and not verified:
+        return None
+    return files
 
 
 def save_cached_torrent_files(
