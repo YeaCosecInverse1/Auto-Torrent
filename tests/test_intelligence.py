@@ -1181,6 +1181,7 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                     "Example Show/mystery.bin",
                 ])
                 rel.raw["file_summary"] = summary
+                rel.raw["file_tree_info_hash_verified"] = False
                 rel.raw["manga_archive_policy"] = summary["manga_archive_policy"]
                 return False
 
@@ -1330,7 +1331,43 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             self.assertIn(".zip", zip_row["rejection_reason"])
 
             state = __import__("json").loads((out / "scan_state.json").read_text(encoding="utf-8"))
-            self.assertEqual(state["scan_options"]["manga_archive_filter_version"], 1)
+            self.assertEqual(state["scan_options"]["manga_archive_filter_version"], 2)
+
+    def test_manga_resume_invalidates_old_unbound_archive_attestations(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media_list = root / "manga.txt"
+            media_list.write_text("Resume Manga\n", encoding="utf-8")
+            out_dir = root / "isolated"
+            engine = DiscoveryEngine(root)
+
+            with patch.object(engine, "_resolve_metadata", return_value={"matched": False, "similarity": 0.0}), \
+                 patch.object(engine, "_search_one", return_value=[]):
+                out = engine.scan(
+                    media_list, "manga", include_sukebei=False,
+                    use_prowlarr=False, max_queries_per_entry=1,
+                    min_seeders=2, max_inspect=0, output_dir=out_dir,
+                )
+
+            state_path = out / "scan_state.json"
+            state = __import__("json").loads(state_path.read_text(encoding="utf-8"))
+            state["scan_options"]["manga_archive_filter_version"] = 1
+            state_path.write_text(__import__("json").dumps(state), encoding="utf-8")
+
+            resumed_engine = DiscoveryEngine(root)
+            with patch.object(resumed_engine, "_resolve_metadata", return_value={"matched": False, "similarity": 0.0}), \
+                 patch.object(resumed_engine, "_search_one", return_value=[]) as search:
+                resumed_engine.scan(
+                    media_list, "manga", include_sukebei=False,
+                    use_prowlarr=False, max_queries_per_entry=1,
+                    min_seeders=2, max_inspect=0, output_dir=out_dir, resume=True,
+                )
+
+            search.assert_called()
+            backups = list(out.glob("scan_state.backup-*.json"))
+            self.assertEqual(len(backups), 1)
+            refreshed = __import__("json").loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(refreshed["scan_options"]["manga_archive_filter_version"], 2)
 
     def test_completed_titles_resume_without_requerying_sources(self):
         with tempfile.TemporaryDirectory() as td:
