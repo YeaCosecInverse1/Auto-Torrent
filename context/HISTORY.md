@@ -1,5 +1,18 @@
 # Chronological History
 
+## 2026-12-23 — Deduplicate planner records by torrent hash (Stage 11)
+
+- Collapsed eligible provider records sharing a normalized info-hash to one
+  planner candidate, preferring stronger evidence rather than unioning
+  potentially conflicting coverage claims.
+- Added duplicate collapse count and warning to coverage reporting and CSV.
+- Bumped ranking_version to 4 to invalidate stale saved plans.
+- Added regression tests for duplicate selection and evidence precedence.
+  CI run #44 passed 183 tests on Python 3.10–3.13; compilation passed on all.
+- No live provider, production scan, runtime DB migration, archive extraction,
+  or TorBox operation was performed.
+
+
 ## 2026-12-23 — Separate unverified file-list coverage (Stage 10)
 
 - Preserved cache hash-attestation state for anime and manga. Manga continues

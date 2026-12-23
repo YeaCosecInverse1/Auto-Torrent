@@ -1,5 +1,6 @@
 # Continuation Checklist for the Next AI Agent
 
+Stage 11 is now implemented and verified. Planner candidates sharing a normalized info-hash are collapsed to one record, preferring stronger evidence and never merging conflicting coverage claims. Coverage CSV exposes the duplicate count. ranking_version=4 invalidates old saved plans. CI run #44 passed 183 tests on Python 3.10–3.13. Next task: audit source-list to identity-catalogue to Discovery alias reconciliation offline. No production scan or TorBox action.
 Last updated: 2026-12-23. Stages 6–10 are implemented and verified; CI run #39 passed 181 offline tests on Python 3.10–3.13. File-composition, hash-attestation, and unverified coverage evidence are exported in reports. Unverified provider file lists cannot count as strong coverage. Manga checkpoint filter version 2 and coverage evidence version 2 invalidate stale state. Next code task: audit title identity matching and coverage parsing with offline fixtures. Do not start a production scan or TorBox action.
 
 ## Before doing anything

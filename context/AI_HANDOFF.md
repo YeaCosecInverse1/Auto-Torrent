@@ -4,33 +4,34 @@ Last updated: 2026-12-23
 
 ## Latest verified engineering state — 2026-12-23
 
-- Stages 6–10 are implemented on main. Stage 6 hardens torrent file-tree
-  parsing. Stage 7 adds file-composition metrics. Stage 8 exports those
-  metrics to candidate, selected-plan, and manifest CSVs. Stage 9 makes manga
-  packaging attestation require file-tree evidence bound to the exact candidate
-  info-hash. Stage 10 separates hash-verified file-tree coverage from
-  unverified provider file-list claims.
-- Cached file-tree reads now preserve their info_hash_verified state for
-  both anime and manga. Manga continues to require verified cache entries.
-  Direct torrent metadata is hash-checked; nekoBT detail file trees are
-  verified only when the response explicitly supplies a matching
-  info_hash or infoHash.
-- An unverified provider file list is retained as coverage metadata but uses
-  unverified_file_list, not file_list. It cannot contribute to strong
-  coverage or verified-complete status. Coverage reports and CSV expose
-  unverified_file_list_count separately and emit an explicit warning.
-- Scan option coverage_evidence_version is now 2, so old checkpoints
-  cannot reuse file-list coverage that was previously treated as strong.
-  Existing manga archive filter version 2 remains in force.
-- Latest CI: run #39 passed on commit
-  0df8e0687e04c4bc76238c20a85ac8f04fcbf14a; 181 offline tests passed on
+- Stages 6–11 are implemented on main. Stages 6–9 harden torrent file-tree
+  parsing, file-composition evidence, report exports, and hash-bound manga
+  archive attestation. Stage 10 separates hash-verified file-tree coverage
+  from unverified provider file-list claims. Stage 11 deduplicates planner
+  candidates by normalized torrent info-hash.
+- The coverage planner now emits at most one selected record per valid
+  info-hash. When indexers disagree, it prefers hash-verified file-list or
+  structured metadata, then unverified file-list, then title-only evidence;
+  quality, explicit unit count, language confidence, cache state, and stable
+  text fields break ties. It does not union conflicting coverage claims.
+- Coverage output and coverage.csv expose duplicate_hash_records_collapsed,
+  with a warning when provider rows sharing a hash were collapsed.
+- Scan option ranking_version is now 4, invalidating old saved plans made
+  before hash deduplication. manga_archive_filter_version=2 and
+  coverage_evidence_version=2 remain in force.
+- Title matching and release parsing were audited offline. Existing
+  conservative prefix/alias, single-token, punctuation, season/episode,
+  volume/chapter, and ambiguous-number tests remain in place. No evidence
+  justified loosening the matcher or treating ambiguous numbers as coverage.
+- Latest CI: run #44 passed on commit
+  124e6562eba7c5f48bae64a9ec4ee40a2f954f82; 183 offline tests passed on
   Python 3.10, 3.11, 3.12, and 3.13, and compilation passed.
 - No live provider request, production Discovery scan, runtime database
   migration, archive extraction, TorBox submission, tag mutation, queue
-  control, or deletion was performed for Stages 6–10.
-- Next exact action: audit title identity matching and volume/episode coverage
-  parsing with bounded offline fixtures. Do not run a production scan as part
-  of that work.
+  control, or deletion was performed for Stages 6–11.
+- Next exact action: inspect candidate identity reconciliation between the
+  source title list, SQLite identity catalogue, and Discovery title aliases.
+  Keep it offline; do not run a production scan.
 
 ## Mission
 

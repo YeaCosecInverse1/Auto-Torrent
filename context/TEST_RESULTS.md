@@ -1,5 +1,23 @@
 # Test and Observation Results
 
+## 2026-12-23 Stage 11 planner hash deduplication
+
+Validation: GitHub Actions run #44, commit
+124e6562eba7c5f48bae64a9ec4ee40a2f954f82.
+
+- Python 3.10, 3.11, 3.12, and 3.13 matrix: all passed.
+- Full offline suite: 183 tests passed on each matrix version.
+- python -m compileall -q auto_torrent.py modules tests: passed on each
+  matrix version.
+- Regression tests prove that duplicate provider rows sharing an info-hash
+  cannot be selected twice or inflate coverage, and that a title-only claim
+  cannot override a hash-verified file-tree record for the same torrent.
+- coverage.csv exports duplicate_hash_records_collapsed.
+- ranking_version=4 invalidates stale saved plans.
+- No live provider request, production Discovery scan, runtime database
+  migration, archive extraction, or TorBox operation was performed.
+
+
 Last updated: 2026-12-23
 
 ## 2026-12-23 Stage 10 verified versus unverified coverage evidence

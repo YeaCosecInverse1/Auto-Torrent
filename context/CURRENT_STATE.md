@@ -1,5 +1,25 @@
 # Current State
 
+## 2026-12-23 Stage 11 duplicate torrent identity in coverage planner
+
+- The planner now collapses eligible provider rows that share the same
+  normalized info-hash. It keeps one record, prioritizing hash-verified
+  file-list/structured evidence over unverified provider file lists, and those
+  over title-only claims. It does not union conflicting coverage claims.
+- Added duplicate_hash_records_collapsed to the coverage result and
+  coverage.csv, plus a warning when duplicates were collapsed.
+- Bumped ranking_version to 4 so resumed scans cannot reuse plans generated
+  before hash-level deduplication.
+- Offline title-matcher and release-parser behavior was reviewed. Existing
+  conservative alias-prefix and explicit-unit parsing rules were retained;
+  no safe evidence justified broadening them.
+- CI run #44 passed 183 tests on Python 3.10–3.13 and compileall on all four.
+  No live provider, production scan, runtime DB migration, archive extraction,
+  or TorBox operation was performed.
+- Next exact action: audit source-list to identity-catalogue to Discovery
+  alias reconciliation offline.
+
+
 Last updated: 2026-12-23
 
 ## 2026-12-23 Stage 10 verified versus unverified coverage evidence

@@ -1,5 +1,18 @@
 # Known Issues and Risks
 
+## Stage 11 planner duplicate identity safeguard (2026-12-23)
+
+- Multiple indexer rows can refer to the same downloadable object. The planner
+  now deduplicates eligible candidates by normalized info-hash and chooses
+  one record by evidence strength. Conflicting coverage units are not merged.
+- A hash-verified file tree outranks an unverified provider list or title-only
+  coverage claim for the same hash. Duplicate collapse count is reported.
+- Old saved plans are invalidated by ranking_version=4.
+- Validation is offline only. Provider metadata can still be inaccurate;
+  exact content verification is only as strong as the recorded hash-bound
+  file-tree evidence. Do not treat title-only units as proof of completeness.
+
+
 ## Stage 10 verified versus unverified coverage evidence (2026-12-23)
 
 - A provider detail file list without an explicit candidate-matching info-hash
