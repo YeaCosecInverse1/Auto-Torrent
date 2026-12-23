@@ -231,7 +231,7 @@ class DashboardTests(unittest.TestCase):
                 encoding="utf-8",
             )
             source_before = source.read_bytes()
-            responses = iter(["", "y"])
+            responses = iter(["n", ""])
             reviewed = _review_lazy_selected_plan(
                 source, root / "manga", lambda _prompt: next(responses)
             )
@@ -242,6 +242,42 @@ class DashboardTests(unittest.TestCase):
                 rows = list(csv.DictReader(f))
             self.assertEqual([row["title"] for row in rows], ["Real v01"])
             self.assertEqual(source.read_bytes(), source_before)
+
+    def test_lazy_identity_review_enter_approves_and_a_approves_remaining(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "selected_plan.csv"
+            source.write_text(
+                "media_title,title,info_hash\n"
+                "One,One v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+                "Two,Two v01,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+                "Three,Three v01,cccccccccccccccccccccccccccccccccccccccc\n",
+                encoding="utf-8",
+            )
+            responses = iter(["", "a"])
+            reviewed = _review_lazy_selected_plan(
+                source, root / "manga", lambda _prompt: next(responses)
+            )
+            assert reviewed is not None
+            with reviewed.open("r", newline="", encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual([row["title"] for row in rows], ["One v01", "Two v01", "Three v01"])
+
+    def test_lazy_identity_review_less_undoes_last_approval(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "selected_plan.csv"
+            source.write_text(
+                "media_title,title,info_hash\n"
+                "One,One v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+                "Two,Two v01,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
+                encoding="utf-8",
+            )
+            responses = iter(["", "<", "n"])
+            reviewed = _review_lazy_selected_plan(
+                source, root / "manga", lambda _prompt: next(responses)
+            )
+            self.assertIsNone(reviewed)
 
     def test_lazy_mode_stops_when_no_title_release_pair_is_approved(self):
         with tempfile.TemporaryDirectory() as td:
