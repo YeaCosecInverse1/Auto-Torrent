@@ -2818,6 +2818,50 @@ def select_coverage_plan(
             continue
         usable.append(rel)
 
+    # One torrent info-hash is one downloadable object, even when several
+    # indexers describe it differently. Keep the strongest evidence record;
+    # never let a duplicate provider row add conflicting coverage a second time.
+    def _candidate_evidence_priority(rel: Release) -> tuple[int, float, int, int, int, str, str]:
+        evidence = set(str(rel.coverage_basis or "none").split("+"))
+        if evidence & {"file_list", "structured_metadata"}:
+            evidence_rank = 3
+        elif "unverified_file_list" in evidence:
+            evidence_rank = 2
+        elif "title" in evidence:
+            evidence_rank = 1
+        else:
+            evidence_rank = 0
+        language_rank = {
+            "english_verified": 2,
+            "english_likely": 1,
+        }.get(rel.language, 0)
+        return (
+            evidence_rank,
+            score_release(rel, min_seeders=min_seeders),
+            len(set(rel.coverage_units)),
+            language_rank,
+            int(rel.cached is True),
+            str(rel.source),
+            str(rel.title),
+        )
+
+    unique_by_hash: dict[str, Release] = {}
+    duplicate_hash_records_collapsed = 0
+    for rel in usable:
+        normalized_hash = normalize_info_hash(rel.info_hash)
+        # Invalid/missing hashes cannot safely establish object identity.
+        if not normalized_hash:
+            unique_by_hash[f"unkeyed:{len(unique_by_hash)}"] = rel
+            continue
+        previous = unique_by_hash.get(normalized_hash)
+        if previous is None:
+            unique_by_hash[normalized_hash] = rel
+            continue
+        duplicate_hash_records_collapsed += 1
+        if _candidate_evidence_priority(rel) > _candidate_evidence_priority(previous):
+            unique_by_hash[normalized_hash] = rel
+    usable = list(unique_by_hash.values())
+
     # Candidate coverage only includes verified episode/file units. A "Complete" title tag is not
     # silently expanded to the whole season; it remains a title claim for a human to inspect.
     universe = set(expected)
@@ -2931,6 +2975,11 @@ def select_coverage_plan(
     warnings: list[str] = []
     if not expected:
         warnings.append("No reliable expected unit count was available; coverage is observed-only and no completion percentage is asserted.")
+    if duplicate_hash_records_collapsed:
+        warnings.append(
+            f"Collapsed {duplicate_hash_records_collapsed} duplicate provider record(s) "
+            "sharing an info-hash; only the strongest evidence record was used."
+        )
     if unverified_file_list_covered:
         warnings.append(
             "One or more covered units come from a provider file list not verified "
@@ -2954,6 +3003,7 @@ def select_coverage_plan(
         "strong_percent": round(verified_percent, 1) if verified_percent is not None else None,
         "title_only_count": len(title_only_covered),
         "unverified_file_list_count": len(unverified_file_list_covered),
+        "duplicate_hash_records_collapsed": duplicate_hash_records_collapsed,
         "completion_status": completion_status,
         "kind": selected[0].coverage_kind if selected else "unknown", "basis": basis,
         "denominator_confidence": "catalogue_metadata" if expected_known else "unknown",
