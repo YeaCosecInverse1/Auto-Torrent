@@ -1,5 +1,19 @@
 # Chronological History
 
+## 2026-12-23 — Separate unverified file-list coverage (Stage 10)
+
+- Preserved cache hash-attestation state for anime and manga. Manga continues
+  to reject unverified cache entries.
+- Provider file trees without a candidate-matching hash now contribute only
+  unverified_file_list coverage; they cannot inflate strong coverage or
+  verified completion. Coverage reports and CSV show their count separately.
+- Added checkpoint invalidation with coverage_evidence_version=2.
+- Added regression tests for mismatched provider hashes, cached trust-state
+  preservation, and stale checkpoint invalidation. CI run #39 passed 181 tests
+  on Python 3.10–3.13 and compilation on all four. No live provider, production
+  scan, runtime DB migration, archive extraction, or TorBox action ran.
+
+
 ## 2026-12-23 — Require hash-bound manga file-tree attestation (Stage 9)
 
 - Direct torrent metadata and verified cache records remain bound to the

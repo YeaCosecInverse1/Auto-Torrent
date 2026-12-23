@@ -4,35 +4,33 @@ Last updated: 2026-12-23
 
 ## Latest verified engineering state — 2026-12-23
 
-- Stages 6–9 are implemented on `main`. Stage 6 hardens torrent file-tree
+- Stages 6–10 are implemented on main. Stage 6 hardens torrent file-tree
   parsing. Stage 7 adds file-composition metrics. Stage 8 exports those
   metrics to candidate, selected-plan, and manifest CSVs. Stage 9 makes manga
   packaging attestation require file-tree evidence bound to the exact candidate
-  info-hash.
-- Direct torrent metadata is hash-checked before caching. Cached manga file
-  trees are accepted only when their cache record has the verified marker.
-  nekoBT detail file trees require an explicit `info_hash` or `infoHash`
-  matching the candidate hash; absent or mismatched hashes cannot satisfy the
-  manga archive gate.
-- Reports expose `file_tree_hash_verified`. Unbound nekoBT trees cannot set
-  `manga_archive_verified=true` or enter manga selected plans. Manga scan
-  checkpoint option `manga_archive_filter_version` is now 2, so older
-  checkpoints from before hash-bound attestation are backed up and not reused.
-  Missing legacy hash-attestation fields are exported as blank/unknown, not
-  falsely labeled unverified.
-- Mixed-content selected packages receive
-  `mixed_torrent_content_manual_review`; this is a warning, not approval,
-  rejection, score penalty, or submission.
-- Latest CI: run #30 passed on commit
-  `c37c500aa9859f9f553e5b80420b023d18bf4a8b`; 178 offline tests passed on
+  info-hash. Stage 10 separates hash-verified file-tree coverage from
+  unverified provider file-list claims.
+- Cached file-tree reads now preserve their info_hash_verified state for
+  both anime and manga. Manga continues to require verified cache entries.
+  Direct torrent metadata is hash-checked; nekoBT detail file trees are
+  verified only when the response explicitly supplies a matching
+  info_hash or infoHash.
+- An unverified provider file list is retained as coverage metadata but uses
+  unverified_file_list, not file_list. It cannot contribute to strong
+  coverage or verified-complete status. Coverage reports and CSV expose
+  unverified_file_list_count separately and emit an explicit warning.
+- Scan option coverage_evidence_version is now 2, so old checkpoints
+  cannot reuse file-list coverage that was previously treated as strong.
+  Existing manga archive filter version 2 remains in force.
+- Latest CI: run #39 passed on commit
+  0df8e0687e04c4bc76238c20a85ac8f04fcbf14a; 181 offline tests passed on
   Python 3.10, 3.11, 3.12, and 3.13, and compilation passed.
 - No live provider request, production Discovery scan, runtime database
   migration, archive extraction, TorBox submission, tag mutation, queue
-  control, or deletion was performed for Stages 6–9.
-- Next exact action: review title identity matching and coverage selection for
-  false positives/false negatives, then add narrowly scoped offline regression
-  tests before changing ranking or acceptance policy. Do not run a production
-  scan as part of that work.
+  control, or deletion was performed for Stages 6–10.
+- Next exact action: audit title identity matching and volume/episode coverage
+  parsing with bounded offline fixtures. Do not run a production scan as part
+  of that work.
 
 ## Mission
 

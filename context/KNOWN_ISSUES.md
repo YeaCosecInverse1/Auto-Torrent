@@ -1,5 +1,22 @@
 # Known Issues and Risks
 
+## Stage 10 verified versus unverified coverage evidence (2026-12-23)
+
+- A provider detail file list without an explicit candidate-matching info-hash
+  is now labeled unverified_file_list. It can inform candidate review but
+  cannot count toward strong coverage or verified-complete status. The
+  coverage report exposes a separate count and warning.
+- Cached file trees preserve their original hash-attestation flag. Manga
+  cache reads continue to require verified entries; anime can reuse either
+  verified or unverified trees without changing their trust level.
+- coverage_evidence_version=2 invalidates old scan checkpoints whose
+  provider file-list coverage may have been treated as strong. The prior
+  state is preserved as a timestamped backup.
+- Offline mocks verified this behavior. Live nekoBT response shape and
+  provider-specific hash guarantees remain unverified; do not assume that a
+  missing hash can be inferred from a provider record ID.
+
+
 ## Stage 9 hash-bound manga file-tree follow-up (2026-12-23)
 
 - nekoBT detail file trees are not considered manga archive attestation unless

@@ -2,7 +2,26 @@
 
 Last updated: 2026-12-23
 
-## 2026-12-23 Stage 9 hash-bound manga file-tree attestation
+## 2026-12-23 Stage 10 verified versus unverified coverage evidence
+
+- Added a cache-record loader that returns both the cached file list and its
+  hash-attestation state. Anime cache reuse now preserves verified versus
+  unverified state instead of silently downgrading every cached tree to
+  unverified; manga cache reuse still requires a verified marker.
+- _inspect_release_files now assigns file_list only when the tree is
+  verified against the candidate info-hash. Provider file lists without a
+  matching hash are retained as unverified_file_list coverage metadata.
+- The planner counts unverified file-list units separately, excludes them
+  from strong coverage, and cannot report them as verified completion. A
+  dedicated completion status and warning explain the required hash check.
+- Added unverified_file_list_count to coverage CSV and human-readable
+  reports. Bumped coverage_evidence_version to 2 to invalidate older scan
+  checkpoints whose provider file lists may have been treated as strong.
+- GitHub Actions run #39 passed: 181 tests across Python 3.10–3.13; compilation
+  passed on all versions. No live provider, production scan, runtime DB
+  migration, archive extraction, or TorBox action was performed.
+- Next exact action: audit title identity matching and volume/episode coverage
+  parsing with offline regression cases.
 
 - Manga file-tree evidence is accepted only when bound to the candidate's
   exact info-hash: direct torrent metadata is checked by its bencoded info

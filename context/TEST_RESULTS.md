@@ -2,7 +2,23 @@
 
 Last updated: 2026-12-23
 
-## 2026-12-23 Stage 9 hash-bound manga file-tree attestation and resume invalidation
+## 2026-12-23 Stage 10 verified versus unverified coverage evidence
+
+Validation: GitHub Actions run #39, commit
+0df8e0687e04c4bc76238c20a85ac8f04fcbf14a.
+
+- Python 3.10, 3.11, 3.12, and 3.13 matrix: all passed.
+- Full offline suite: 181 tests passed on each matrix version.
+- python -m compileall -q auto_torrent.py modules tests: passed on each
+  matrix version.
+- Regression tests verify that unmatched nekoBT file trees remain unverified
+  for anime coverage, do not count as strong evidence, survive cache reuse
+  without gaining trust, and that hash-verified cached anime trees remain
+  strong. Old checkpoints with coverage evidence version 1 are invalidated.
+- Coverage CSV exposes unverified_file_list_count.
+- No live provider request, production Discovery scan, runtime database
+  migration, archive extraction, or TorBox action was performed.
+
 
 Validation: GitHub Actions run #30, commit
 `c37c500aa9859f9f553e5b80420b023d18bf4a8b`.
