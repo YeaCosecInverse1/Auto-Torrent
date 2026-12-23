@@ -156,6 +156,42 @@ class CoverageParsingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             parse_bencode_torrent_files(torrent, expected_info_hash="0" * 40)
 
+    def test_torrent_parser_rejects_file_tree_truncation(self):
+        def bstr(value: bytes) -> bytes:
+            return str(len(value)).encode("ascii") + b":" + value
+
+        entry_one = b"d4:pathl" + bstr(b"Series") + bstr(b"Volume 01.cbz") + b"ee"
+        entry_two = b"d4:pathl" + bstr(b"Series") + bstr(b"Volume 02.cbz") + b"ee"
+        info = b"d4:name4:Test5:filesl" + entry_one + entry_two + b"e" + b"e"
+        torrent = b"d4:info" + info + b"e"
+
+        with self.assertRaisesRegex(ValueError, "exceeds inspection limit"):
+            parse_bencode_torrent_files(torrent, max_files=1)
+        self.assertEqual(
+            parse_bencode_torrent_files(torrent, max_files=2),
+            ["Series/Volume 01.cbz", "Series/Volume 02.cbz"],
+        )
+
+    def test_torrent_parser_rejects_unsafe_or_malformed_file_paths(self):
+        def bstr(value: bytes) -> bytes:
+            return str(len(value)).encode("ascii") + b":" + value
+
+        for segment in (b"..", b".", b"bad/name.cbz", b"bad\\\\name.cbz", b""):
+            with self.subTest(segment=segment):
+                entry = b"d4:pathl" + bstr(segment) + b"ee"
+                info = b"d4:name4:Test5:filesl" + entry + b"ee"
+                torrent = b"d4:info" + info + b"e"
+                with self.assertRaisesRegex(ValueError, "unsafe segment"):
+                    parse_bencode_torrent_files(torrent)
+
+    def test_torrent_parser_requires_positive_file_limit(self):
+        info = b"d4:name4:test"
+        torrent = b"d4:info" + info + b"e"
+        for limit in (0, -1, True):
+            with self.subTest(limit=limit):
+                with self.assertRaisesRegex(ValueError, "positive integer"):
+                    parse_bencode_torrent_files(torrent, max_files=limit)
+
     def test_dynamic_torrent_urls_reject_private_hosts_and_credentials(self):
         private_result = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 80))
         with patch("modules.intelligence.socket.getaddrinfo", return_value=[private_result]):
