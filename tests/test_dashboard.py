@@ -292,7 +292,7 @@ class DashboardTests(unittest.TestCase):
             with patch("modules.dashboard._run_discovery", return_value=True), patch(
                 "modules.torbox.materialize_discovery_submit_plan"
             ) as materialize, patch("modules.dashboard.run_submit_waves") as submit:
-                _run_lazy_mode(paths, Settings(), "manga", lambda _prompt: "")
+                _run_lazy_mode(paths, Settings(), "manga", lambda _prompt: "n")
 
             materialize.assert_not_called()
             submit.assert_not_called()
