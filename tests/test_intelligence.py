@@ -656,6 +656,47 @@ class SelectionTests(unittest.TestCase):
             score_release_evidence(manga),
         )
 
+    def test_planner_collapses_duplicate_info_hash_and_prefers_verified_evidence(self):
+        title_claim = Release(
+            title="Example E01-E12 complete", info_hash="a" * 40,
+            source="nyaa", seeders=20, language="english_verified",
+            coverage_units=[f"ep:{number}" for number in range(1, 13)],
+            coverage_kind="episode", coverage_basis="title",
+        )
+        verified_tree = Release(
+            title="Example E01", info_hash="a" * 40,
+            source="nekobt", seeders=8, language="english_verified",
+            coverage_units=["ep:1"], coverage_kind="episode",
+            coverage_basis="file_list",
+        )
+        selected, coverage = select_coverage_plan(
+            [title_claim, verified_tree], {f"ep:{number}" for number in range(1, 13)}
+        )
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0].coverage_basis, "file_list")
+        self.assertEqual(selected[0].coverage_units, ["ep:1"])
+        self.assertEqual(coverage["covered_count"], 1)
+        self.assertEqual(coverage["strong_covered_count"], 1)
+        self.assertEqual(coverage["duplicate_hash_records_collapsed"], 1)
+        self.assertTrue(any("duplicate provider record" in warning for warning in coverage["warnings"]))
+
+    def test_planner_does_not_select_same_info_hash_twice_for_conflicting_units(self):
+        first = Release(
+            title="Example E01", info_hash="b" * 40, source="nyaa",
+            seeders=10, language="english_verified", coverage_units=["ep:1"],
+            coverage_kind="episode", coverage_basis="title",
+        )
+        second = Release(
+            title="Example E02", info_hash="b" * 40, source="nyaa",
+            seeders=10, language="english_verified", coverage_units=["ep:2"],
+            coverage_kind="episode", coverage_basis="title",
+        )
+        selected, coverage = select_coverage_plan([first, second], {"ep:1", "ep:2"})
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(len({rel.info_hash for rel in selected}), 1)
+        self.assertEqual(coverage["covered_count"], 1)
+        self.assertEqual(coverage["duplicate_hash_records_collapsed"], 1)
+
     def test_planner_exposes_alternatives_and_reasons(self):
         batch = Release(
             title="Complete batch", info_hash="1" * 40, source="nyaa", seeders=10,
