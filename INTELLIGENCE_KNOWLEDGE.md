@@ -62,6 +62,22 @@ model or torrent-network scraping is required for title enrichment.
   review state. A missing mapping is `UNKNOWN`, not an invented chapter range.
   The current provider adapters do not yet supply these claims; this is a
   storage/validation contract, not an enriched catalogue.
+- **Release-name parsing is explicit and conservative.** The offline
+  `modules.release_parser` module uses one Unicode-aware tokenizer for its
+  separate anime and manga parsers. Anime season/cour/episode, manga
+  volume/chapter, special, edition, source, quality, language, batch, revision,
+  release-label, and basic archive-format markers are exposed as text-derived
+  signals. `coverage_from_text()` now uses these parsers while preserving its
+  existing output contract. Bare numbers are reported as ambiguous rather than
+  counted as episodes, volumes, or chapters; special/fractional manga chapter
+  labels remain separate from ordinary sequential coverage.
+- **Parsed release labels do not establish identity or contents.** A title
+  candidate is only a best-effort lexical prefix, and a release-group label is
+  not a trust or quality judgment. The parser does not inspect torrent file
+  trees or archives, resolve titles against canonical catalogue identities, or
+  treat an uploader's batch/complete label as proof of coverage. Its fixtures
+  are offline examples, not evidence that every tracker or group's convention
+  is covered.
 - **AniList is not bulk-harvested.** AniList's terms prohibit data hoarding and
   mass collection. Its status and counts remain queried per title within the
   normal Discovery flow; this project does not build a persistent 780-title

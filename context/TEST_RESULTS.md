@@ -2,6 +2,31 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 5 anime/manga release parsers
+
+Validation:
+
+```text
+python3 -m unittest tests.test_intelligence -q
+Ran 64 tests ... OK
+python3 -m unittest discover -s tests -q
+Ran 171 tests ... OK
+python3 -m compileall -q modules tests auto_torrent.py
+git diff --check
+```
+
+Offline fixtures cover Unicode-aware tokenization and offsets, release groups,
+explicit anime seasons/cours/episode ranges, specials and batch labels, source
+and quality tags, language/audio/subtitle markers, revisions and CRCs, manga
+volume/chapter ranges, special chapter labels, editions, raw/scanlation and
+archive-format claims, and ambiguous bare numbers. Existing
+`coverage_from_text()` regression cases pass with the parser-backed
+implementation. A local common-secret-pattern scan found no matches in the 10
+changed/new files. Dedicated secret-scanning and coordinated validation tools
+were unavailable. All provider, search and TorBox test paths used offline
+fixtures/mocks; no live provider request, Discovery scan, runtime DB migration,
+or TorBox action was performed.
+
 ## 2026-12-23 Stage 4 progress and adaptation claims
 
 Validation:

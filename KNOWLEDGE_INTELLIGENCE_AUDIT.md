@@ -35,7 +35,7 @@ primary documentation before implementation and at relevant upgrades.
 | CLI/dashboard and workflow selection | `auto_torrent.py`, `modules/dashboard.py`, `modules/registry.py` | Existing commands and prompts provide the integration surface; knowledge work should not add a competing discovery entry point. |
 | Name normalization and title identity | `modules/identity.py` | Existing identity matching is heuristic and supports title/alias relevance checks. It is not a permanent work-identity registry and does not encode typed, sourced aliases. Keep its safety gate; do not silently make fuzzy matches authoritative. |
 | Acquisition catalogue | `modules/catalogue.py`, `modules/migrate.py` | SQLite-backed acquisition state, migration support, and readable exports already exist. Acquisition rows/hashes are not interchangeable with catalogue records, works, editions, or external provider entities. Additive knowledge schema must preserve existing DB behavior and migration guarantees. |
-| Discovery, matching, metadata, ranking | `modules/intelligence.py`, `modules/metadata.py`, `modules/manga.py` | Existing pipeline merges source results, filters title relevance before inspection, tracks source health, estimates coverage, and writes reviewable plans with `score_evidence`. AniList lifecycle metadata is kept distinct from torrent coverage. Extend this pipeline at explicit integration points rather than creating a parallel search/rank pipeline. |
+| Discovery, matching, metadata, ranking, release parsing | `modules/intelligence.py`, `modules/metadata.py`, `modules/manga.py`, `modules/release_parser.py` | Existing pipeline merges source results, filters title relevance before inspection, tracks source health, estimates coverage, and writes reviewable plans with `score_evidence`. The shared-tokenizer anime/manga parsers now back `coverage_from_text()`; other parsed release metadata is not yet a ranking or identity authority. AniList lifecycle metadata remains distinct from torrent coverage. Extend this pipeline at explicit integration points rather than creating a parallel search/rank pipeline. |
 | Provider/source search | `modules/trackers.py` and Discovery source orchestration | Native Nyaa/Tokyo Toshokan and optional Prowlarr/Sukebei sources are already integrated. Provider outages are recorded and should remain non-destructive; a source result is evidence, not proof of identity or completeness. |
 | Torrent identity and observed files | `modules/bencode.py`, `modules/archive_manifest.py`, torrent-file cache paths | Raw bencoded info hashes are verified before accepting file-tree evidence; TorBox file-list data is bound to the requested hash. Current manga policy requires verified direct CBZ/CBR evidence and does not open/extract archives. |
 | TorBox submission, review, and recovery | `modules/torbox.py`, `modules/review.py`, `modules/queue_supervisor.py`, `modules/tagging.py` | Reviewed plans, explicit live confirmation, hash checks, queue scope controls, and unknown-outcome journal protection are safety boundaries. Knowledge enrichment must not weaken or bypass them. |
@@ -339,4 +339,23 @@ No current provider adapter emits these progress or mapping claims. AniList
 remains per-title in Discovery and is not copied into a mass or permanent
 catalogue; no live source data was fetched for this stage. Offline tests cover
 source separation, conflicts, explicit unknowns, mapping validation/review,
-and schema-6 migration. The next bounded stage is Stage 5 release parsing.
+and schema-6 migration.
+
+### Stage 5 release parsing
+
+`modules.release_parser` adds a shared Unicode-aware tokenizer and separate
+offline anime and manga parsers. `coverage_from_text()` delegates explicit
+episode, volume, and chapter extraction to them without changing its public
+return shape. Parsers expose best-effort title candidates, leading group labels,
+special/edition/source/quality/language/revision markers, and unclassified
+numbers. Bare numbers are not coverage. Manga fractional and `x`/`y`/`z`
+chapter labels are kept out of regular sequential units, except that historical
+range behavior for a suffix on the final chapter is preserved for compatibility.
+
+Tests use local fixtures for season-qualified and unqualified episodes,
+episodes and volume/chapter ranges, specials, batches, editions, technical and
+language markers, ambiguous numerals, and Unicode tokenization. This stage does
+not resolve candidates to canonical works, infer trust from group names, prove
+completeness from labels, or inspect torrent files/archives. Metadata beyond
+explicit coverage is not yet wired into candidate scoring. The next bounded
+stage is Stage 6 torrent file-tree intelligence.

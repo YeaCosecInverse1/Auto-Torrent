@@ -1,5 +1,17 @@
 # Known Issues and Risks
 
+## Stage 5 release parser follow-up (2026-12-23)
+
+- Release parsing is conservative and fixture-tested, not a complete catalogue
+  of tracker, fansub, scanlation, or private-tracker conventions. Unmarked
+  episode/volume/chapter-like numbers remain ambiguous.
+- Parsed title prefixes and leading group labels are not canonical identity
+  matches or trust signals. The parser does not inspect torrent file trees or
+  archive contents, and uploader claims such as `complete` remain unverified.
+- Only explicit coverage units feed the existing coverage API; other parsed
+  edition, source, quality, language, and revision metadata is not yet used by
+  ranking or identity resolution.
+
 ## Stage 4 progress/adaptation follow-up (2026-12-23)
 
 - Stage 4 supplies typed, reviewable claim storage and read APIs, but no

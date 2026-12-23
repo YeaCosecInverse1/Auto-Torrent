@@ -56,6 +56,11 @@ from .bencode import (
     save_cached_torrent_files,
     summarize_file_list,
 )
+from .release_parser import (
+    parse_anime_release_name,
+    parse_manga_release_name,
+    title_claim_is_batch,
+)
 
 
 DEFAULT_TIMEOUT = 20
@@ -1559,72 +1564,20 @@ def coverage_from_text(texts: Iterable[str], media: str) -> tuple[list[str], str
     can normalize those units explicitly.
     """
     blob = "\n".join(str(x) for x in texts if x)
-    found: set[str] = set()
     if media == "anime":
-        # Season-qualified forms, including S02E01-E12 and S02E01-S02E12.
-        season_pat = re.compile(
-            r"\bS0*(\d{1,2})\s*E(?:P)?\s*0*(\d{1,3})"
-            r"(?:\s*[-~–—]\s*(?:S0*(\d{1,2})\s*)?(?:E(?:P)?\s*)?0*(\d{1,3}))?",
-            re.I,
+        parsed = parse_anime_release_name(blob)
+        if parsed.units:
+            return list(parsed.units), "episode", "title"
+        return (
+            [],
+            "episode",
+            "title_claim" if title_claim_is_batch(blob) else "none",
         )
-        for m in season_pat.finditer(blob):
-            season = int(m.group(1))
-            a = int(m.group(2))
-            end_season = int(m.group(3)) if m.group(3) else season
-            b = int(m.group(4) or a)
-            if 0 < a <= b <= 500 and b - a <= 250 and end_season == season:
-                prefix = "ep" if season in (0, 1) else f"s{season}:e"
-                if prefix == "ep":
-                    found.update(f"ep:{n}" for n in range(a, b + 1))
-                else:
-                    found.update(f"{prefix}{n}" for n in range(a, b + 1))
 
-        # Unqualified E01-E12 / EP01-12; avoid reading the E component already
-        # consumed as part of an SxxEyy token.
-        simple_patterns = [
-            re.compile(r"(?<![A-Z0-9])E(?:P)?\s*0*(\d{1,3})(?:\s*[-~–—]\s*(?:E(?:P)?\s*)?0*(\d{1,3}))?", re.I),
-            re.compile(r"\b(?:episode|ep)\s*0*(\d{1,3})(?:\s*[-~–—]\s*0*(\d{1,3}))?", re.I),
-        ]
-        season_spans = [(m.start(), m.end()) for m in season_pat.finditer(blob)]
-        for pat in simple_patterns:
-            for m in pat.finditer(blob):
-                if any(a <= m.start() < b for a, b in season_spans):
-                    continue
-                a = int(m.group(1)); b = int(m.group(2) or a)
-                if 0 < a <= b <= 500 and b - a <= 250:
-                    found.update(f"ep:{n}" for n in range(a, b + 1))
-        if found:
-            def ep_sort(unit: str) -> tuple[int, int]:
-                if unit.startswith("ep:"):
-                    return (1, int(unit.split(":", 1)[1]))
-                match = re.fullmatch(r"s(\d+):e(\d+)", unit)
-                return (int(match.group(1)) + 1, int(match.group(2))) if match else (999, 999)
-            return sorted(found, key=ep_sort), "episode", "title"
-        return [], "episode", "title_claim" if re.search(r"\b(batch|complete|collection|box.?set|season.?pack)\b", blob, re.I) else "none"
-
-    # Manga: enumerate explicit volumes and chapters/ranges, not generic numbers.
-    vol = re.compile(r"\b(?:vol(?:ume)?s?|v)\.?\s*0*(\d{1,3})(?:\s*[-~–—]\s*(?:v(?:ol(?:ume)?)?\.?\s*)?0*(\d{1,3}))?", re.I)
-    ch = re.compile(
-        r"\b(?:ch(?:apter)?s?|[cd])\.?\s*0*(\d{1,4})([xyz]\d{1,3})?"
-        r"(?:\s*[-~–—]\s*(?:(?:ch(?:apter)?s?|[cd])\.?\s*)?0*(\d{1,4})([xyz]\d{1,3})?)?"
-        r"(?![\d.]|[xyz]\d)",
-        re.I,
-    )
-    for m in vol.finditer(blob):
-        a = int(m.group(1)); b = int(m.group(2) or a)
-        if 0 < a <= b <= 300 and b - a <= 250:
-            found.update(f"vol:{n}" for n in range(a, b + 1))
-    for m in ch.finditer(blob):
-        # x/y/z suffixes identify special or subchapter numbering in common
-        # manga archive conventions, not ordinary sequential chapter numbers.
-        if m.group(2):
-            continue
-        a = int(m.group(1)); b = int(m.group(3) or a)
-        if 0 < a <= b <= 5000 and b - a <= 1000:
-            found.update(f"ch:{n}" for n in range(a, b + 1))
-    kinds = {x.split(":", 1)[0] for x in found}
+    parsed = parse_manga_release_name(blob)
+    kinds = {unit.split(":", 1)[0] for unit in parsed.units}
     kind = "mixed" if len(kinds) > 1 else (next(iter(kinds)) if kinds else "unknown")
-    return sorted(found, key=lambda x: (x.split(":")[0], int(x.split(":")[1]))), kind, "title" if found else "none"
+    return list(parsed.units), kind, "title" if parsed.units else "none"
 
 
 class _TokyoRowParser(HTMLParser):

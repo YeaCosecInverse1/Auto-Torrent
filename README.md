@@ -33,6 +33,11 @@ can compare sources, estimate manga volume/chapter coverage, produce a
 reviewable `selected_plan.csv`, and update the local acquisition catalogue.
 Discovery does not download media and does not submit torrents.
 
+Release-name parsing shares Unicode tokenization across separate anime and
+manga parsers. It counts only explicit episode, volume, and chapter markers;
+bare numbers remain ambiguous, while group names and release labels remain
+unverified text evidence.
+
 ### Important terms
 
 | Term | Meaning |

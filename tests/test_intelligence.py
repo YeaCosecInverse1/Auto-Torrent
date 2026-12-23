@@ -38,6 +38,110 @@ from modules.intelligence import (
     WikidataProviderAdapter,
 )
 from modules.providers import ProviderError, ProviderPage
+from modules.release_parser import (
+    parse_anime_release_name,
+    parse_manga_release_name,
+    tokenize_release_name,
+)
+
+
+class ReleaseParserTests(unittest.TestCase):
+    def test_shared_tokenizer_preserves_unicode_offsets_and_brackets(self):
+        tokens = tokenize_release_name("[群青] 作品 1")
+        group = next(token for token in tokens if token.text == "群青")
+        title = next(token for token in tokens if token.text == "作品")
+        self.assertTrue(group.bracketed)
+        self.assertFalse(title.bracketed)
+        self.assertEqual("[群青] 作品 1"[title.start : title.end], "作品")
+        self.assertEqual(group.normalized, "群青")
+
+    def test_anime_season_range_and_release_metadata(self):
+        parsed = parse_anime_release_name(
+            "[SubsPlease] Frieren S02E01-E03 [1080p] [HEVC 10bit] [AAC] [English Subs]"
+        )
+        self.assertEqual(parsed.release_group, "SubsPlease")
+        self.assertEqual(parsed.title_candidate, "Frieren")
+        self.assertEqual(
+            parsed.units,
+            ("s2:e1", "s2:e2", "s2:e3"),
+        )
+        self.assertEqual(parsed.seasons, (2,))
+        self.assertEqual(parsed.cours, ())
+        self.assertEqual(parsed.resolution, "1080p")
+        self.assertIn("HEVC", parsed.codecs)
+        self.assertEqual(parsed.bit_depth, "10-bit")
+        self.assertEqual(parsed.subtitle_languages, ("English",))
+        self.assertEqual(parsed.ambiguous_numbers, ())
+
+    def test_anime_episode_range_batch_and_special_markers(self):
+        parsed = parse_anime_release_name("[Group] Example EP001-004 Batch OVA NCOP")
+        self.assertEqual(
+            parsed.units,
+            ("ep:1", "ep:2", "ep:3", "ep:4"),
+        )
+        self.assertTrue(parsed.is_batch)
+        self.assertEqual(parsed.special_types, ("NCOP", "OVA"))
+
+    def test_anime_bare_numbers_are_not_episode_claims(self):
+        parsed = parse_anime_release_name("[Group] Series 01-12 1080p")
+        self.assertEqual(parsed.units, ())
+        self.assertEqual(parsed.ambiguous_numbers, ("01", "12"))
+
+    def test_anime_season_and_cour_pack_without_episode_claims(self):
+        parsed = parse_anime_release_name("[Group] Series Season 2 Cour 1 Complete")
+        self.assertEqual(parsed.units, ())
+        self.assertEqual(parsed.seasons, (2,))
+        self.assertEqual(parsed.cours, (1,))
+        self.assertTrue(parsed.is_batch)
+
+    def test_anime_technical_and_revision_markers(self):
+        parsed = parse_anime_release_name(
+            "[Group] Show S01E01 [BD] [x265 10-bit AAC] "
+            "[Japanese Audio] [English Subs] [Dual Audio] [Proper] [ABCDEF12]"
+        )
+        self.assertEqual(parsed.source_type, "Blu-ray")
+        self.assertIn("HEVC", parsed.codecs)
+        self.assertIn("AAC", parsed.codecs)
+        self.assertEqual(parsed.audio_languages, ("Japanese",))
+        self.assertEqual(parsed.subtitle_languages, ("English",))
+        self.assertTrue(parsed.dual_audio)
+        self.assertEqual(parsed.revisions, ("proper",))
+        self.assertEqual(parsed.crc32, "ABCDEF12")
+
+    def test_manga_explicit_ranges_and_edition_signals(self):
+        parsed = parse_manga_release_name(
+            "[Scan Group] Example Vol. 1-3 Ch. 001-004 [Digital Colored Omnibus]"
+        )
+        self.assertEqual(parsed.release_group, "Scan Group")
+        self.assertEqual(parsed.title_candidate, "Example")
+        self.assertEqual(parsed.volumes, (1, 2, 3))
+        self.assertEqual(parsed.chapters, (1, 2, 3, 4))
+        self.assertEqual(parsed.editions, ("Digital", "Colored", "Omnibus"))
+        self.assertEqual(parsed.ambiguous_numbers, ())
+
+    def test_manga_special_chapters_and_extras_do_not_become_regular_units(self):
+        parsed = parse_manga_release_name("Series c010x1 c011.5 Gaiden One-shot")
+        self.assertEqual(parsed.units, ())
+        self.assertEqual(parsed.special_chapters, ("10x1", "11.5"))
+        self.assertEqual(parsed.special_types, ("gaiden", "oneshot"))
+
+    def test_manga_bare_numbers_remain_ambiguous(self):
+        parsed = parse_manga_release_name("Series 01-20 Deluxe Edition")
+        self.assertEqual(parsed.units, ())
+        self.assertEqual(parsed.ambiguous_numbers, ("01", "20"))
+        self.assertEqual(parsed.editions, ("Deluxe",))
+
+    def test_manga_book_and_hash_chapter_markers(self):
+        parsed = parse_manga_release_name("Series Book 1-3 #01-02")
+        self.assertEqual(parsed.volumes, (1, 2, 3))
+        self.assertEqual(parsed.chapters, (1, 2))
+
+    def test_manga_release_labels_and_archive_format_are_claims_only(self):
+        parsed = parse_manga_release_name("[Group] Series Raw Scanlation CBZ")
+        self.assertEqual(parsed.release_group, "Group")
+        self.assertEqual(parsed.release_labels, ("Raw", "Scanlation"))
+        self.assertEqual(parsed.file_formats, ("CBZ",))
+        self.assertEqual(parsed.units, ())
 
 
 class CoverageParsingTests(unittest.TestCase):

@@ -1,5 +1,20 @@
 # Chronological History
 
+## 2026-12-23 — Add conservative anime and manga release parsers
+
+- Added a shared Unicode-aware tokenizer and separate offline anime/manga
+  parsers for explicit episode, volume, and chapter markers plus release
+  metadata. Bare numbers remain ambiguous; group/title output is not treated
+  as canonical identity or trust evidence.
+- Routed the existing `coverage_from_text()` API through the new parser,
+  retaining its legacy coverage units and semantics. Added offline fixtures
+  for ranges, seasons, specials, batches, editions, technical/language tags,
+  and ambiguous numerals.
+- Targeted intelligence tests: 64 passed; full offline suite: 171 passed.
+  Compilation, diff checks, and a local changed-file secret-pattern scan
+  passed. No live provider, Discovery, or TorBox action ran.
+- Next: Stage 6 torrent file-tree intelligence.
+
 ## 2026-12-23 — Add source-scoped progress and adaptation claims
 
 - Added typed progress claims for publication/translation/airing status,

@@ -2,6 +2,24 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 5 offline release parsers
+
+- Added one Unicode-aware release-name tokenizer and separate conservative
+  anime/manga parsers in `modules/release_parser.py`.
+- Routed existing `coverage_from_text()` through the parser while preserving
+  its result shape and existing season/episode, volume, and chapter behavior.
+  Bare unmarked numbers are not counted as coverage.
+- Parser output includes a best-effort title candidate, leading release group,
+  explicit units, special/edition/source/quality/language/revision markers,
+  and ambiguous numbers. It does not claim canonical identity, group trust, or
+  content verification. The extra metadata does not yet affect ranking.
+- Targeted `test_intelligence.py`: 64 passed; full offline suite: 171 passed.
+  Compilation, `git diff --check`, and a local secret-pattern scan of 10
+  changed/new files passed. No live provider, Discovery, runtime DB, or TorBox
+  action was performed.
+- Next exact action: Stage 6 torrent file-tree intelligence; do not extract or
+  execute archives.
+
 ## 2026-12-23 Stage 4 progress and adaptation claims
 
 - Extended the existing `knowledge_claims` evidence model with review state

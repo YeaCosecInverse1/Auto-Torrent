@@ -66,9 +66,19 @@ submit approved torrents to TorBox under explicit operator control.
   current provider adapters do not yet emit these claims. Full offline suite:
   160 passed; compilation and diff checks passed. No live provider request,
   runtime DB migration, Discovery scan, or TorBox action ran.
-- Latest full automated test result: 160 passed (2026-12-23; Stage 4 claims).
-- Next exact action: Stage 5 anime/manga release parsers; preserve evidence
-  boundaries and do not infer missing progress or adaptation mappings.
+- Stage 5 adds a shared Unicode-aware tokenizer with separate anime and manga
+  parsers in `modules/release_parser.py`. Existing `coverage_from_text()` now
+  delegates explicit episode/volume/chapter extraction to them without
+  changing its return shape. Bare numbers remain ambiguous; parsed titles,
+  group labels, editions, and technical tags are text signals, not verified
+  identity, trust, or file-content evidence. Offline parser fixtures cover
+  representative naming forms. Full offline suite: 171 passed; targeted
+  `test_intelligence.py`: 64 passed. Compilation, diff checks, and a local
+  common-secret-pattern scan passed. No live provider, Discovery, or TorBox
+  action ran.
+- Latest full automated test result: 171 passed (2026-12-23; Stage 5 parsers).
+- Next exact action: Stage 6 torrent file-tree intelligence; preserve safe
+  metadata-only inspection and do not extract or execute archive contents.
 - Discovery now separates AniList lifecycle status from torrent coverage,
   excludes suggested-only metadata status claims, and interprets explicit manga
   chapter notation more conservatively. `ranking_version=3` invalidates old
