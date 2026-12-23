@@ -478,6 +478,16 @@ class CoverageParsingTests(unittest.TestCase):
         ))
         self.assertFalse(_candidate_matches_titles("Gintama v01", ["Gintama°"]))
         self.assertTrue(_candidate_matches_titles("Gintama° v01", ["Gintama°"]))
+        self.assertFalse(_candidate_matches_titles("Gintama° v01", ["Gintama"]))
+        self.assertFalse(_candidate_matches_titles(
+            "Jujutsu Kaisen ≡ c01", ["Jujutsu Kaisen"]
+        ))
+        self.assertTrue(_candidate_matches_titles(
+            "Jujutsu Kaisen ≡ c01", ["Jujutsu Kaisen ≡"]
+        ))
+        self.assertTrue(_candidate_matches_titles(
+            "Jujutsu Kaisen c01", ["Jujutsu Kaisen"]
+        ))
 
     def test_single_word_title_matches_prefix_not_incidental_prose(self):
         self.assertTrue(_candidate_matches_titles(

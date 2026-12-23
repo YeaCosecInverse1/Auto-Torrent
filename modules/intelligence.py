@@ -1036,15 +1036,37 @@ def _candidate_matches_titles(
         if not reference:
             continue
         reference_normalized = unicodedata.normalize("NFKC", reference).casefold()
-        reference_tokens = re.findall(r"[^\W_]+", reference_normalized)
+        reference_matches = list(re.finditer(r"[^\\W_]+", reference_normalized))
+        reference_tokens = [match.group() for match in reference_matches]
         if not reference_tokens or len(reference_tokens) == 1 and not allow_single_token:
             continue
         if candidate_tokens[:len(reference_tokens)] != reference_tokens:
             continue
-        if reference_normalized.rstrip().endswith("°"):
-            phrase_end = candidate_matches[len(reference_tokens) - 1].end()
-            if not candidate_normalized[phrase_end:].lstrip().startswith("°"):
-                continue
+
+        # Tokenization intentionally ignores punctuation, but some Unicode
+        # symbols distinguish otherwise identical work titles (for example,
+        # Jujutsu Kaisen ≡). Require trailing identity symbols to agree before
+        # accepting a following volume/chapter marker. This handles the older
+        # Gintama° special case in both directions.
+        phrase_end = candidate_matches[len(reference_tokens) - 1].end()
+        reference_suffix = reference_normalized[reference_matches[-1].end():]
+        candidate_suffix_end = (
+            candidate_matches[len(reference_tokens)].start()
+            if len(candidate_matches) > len(reference_tokens)
+            else len(candidate_normalized)
+        )
+        candidate_suffix = candidate_normalized[phrase_end:candidate_suffix_end]
+        reference_symbols = tuple(
+            char for char in reference_suffix
+            if unicodedata.category(char).startswith("S")
+        )
+        candidate_symbols = tuple(
+            char for char in candidate_suffix
+            if unicodedata.category(char).startswith("S")
+        )
+        if candidate_symbols != reference_symbols:
+            continue
+
         remainder = candidate_tokens[len(reference_tokens):]
         if not remainder:
             return True
@@ -2208,7 +2230,7 @@ class DiscoveryEngine:
         scan_options = {
             "identity_parser_version": 2,
             "media_filter_version": 2,
-            "title_filter_version": 3,
+            "title_filter_version": 4,
             "ranking_version": 4,
             "coverage_evidence_version": 2,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
