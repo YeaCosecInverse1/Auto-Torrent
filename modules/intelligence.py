@@ -2143,7 +2143,8 @@ class DiscoveryEngine:
             "include_unknown_language": bool(include_unknown_language), "timeout": int(self.timeout),
         }
         if media == "manga":
-            scan_options["manga_archive_filter_version"] = 1
+            # Invalidate old checkpoints that may contain unbound provider file trees.
+            scan_options["manga_archive_filter_version"] = 2
         state: dict[str, Any] | None = None
         if resume and state_path.is_file():
             try:
@@ -2477,9 +2478,10 @@ class DiscoveryEngine:
                 row["manga_archive_verified"] = str(archive_policy.get("accepted") is True).lower()
                 row["manga_archive_formats"] = ", ".join(archive_policy.get("accepted_extensions", []))
                 row["file_tree_inspected"] = str(bool(file_summary)).lower()
-                row["file_tree_hash_verified"] = str(
-                    rel.raw.get("file_tree_info_hash_verified") is True
-                ).lower()
+                hash_verified = rel.raw.get("file_tree_info_hash_verified")
+                row["file_tree_hash_verified"] = (
+                    "" if hash_verified is None else str(hash_verified is True).lower()
+                )
                 row["file_count_total"] = file_summary.get("file_count_total", "")
                 row["supported_manga_archive_count"] = file_summary.get("supported_manga_archive_count", "")
                 row["unsupported_manga_format_count"] = file_summary.get(
@@ -2522,9 +2524,10 @@ class DiscoveryEngine:
                             (rel.raw.get("manga_archive_policy") or {}).get("accepted_extensions", [])
                         ),
                         "file_tree_inspected": str(bool(rel.raw.get("file_summary"))).lower(),
-                        "file_tree_hash_verified": str(
-                            rel.raw.get("file_tree_info_hash_verified") is True
-                        ).lower(),
+                        "file_tree_hash_verified": (
+                            "" if rel.raw.get("file_tree_info_hash_verified") is None
+                            else str(rel.raw.get("file_tree_info_hash_verified") is True).lower()
+                        ),
                         "file_count_total": (rel.raw.get("file_summary") or {}).get("file_count_total", ""),
                         "supported_manga_archive_count": (rel.raw.get("file_summary") or {}).get("supported_manga_archive_count", ""),
                         "unsupported_manga_format_count": (rel.raw.get("file_summary") or {}).get(
@@ -2576,9 +2579,10 @@ class DiscoveryEngine:
                          "manga_archive_verified": str(archive_policy.get("accepted") is True).lower(),
                          "manga_archive_formats": ", ".join(archive_policy.get("accepted_extensions", [])),
                          "file_tree_inspected": str(bool(file_summary)).lower(),
-                         "file_tree_hash_verified": str(
-                             rel.raw.get("file_tree_info_hash_verified") is True
-                         ).lower(),
+                         "file_tree_hash_verified": (
+                             "" if rel.raw.get("file_tree_info_hash_verified") is None
+                             else str(rel.raw.get("file_tree_info_hash_verified") is True).lower()
+                         ),
                          "file_count_total": file_summary.get("file_count_total", ""),
                          "supported_manga_archive_count": file_summary.get("supported_manga_archive_count", ""),
                          "unsupported_manga_format_count": file_summary.get(
