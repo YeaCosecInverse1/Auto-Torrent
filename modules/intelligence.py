@@ -2135,6 +2135,7 @@ class DiscoveryEngine:
             "media_filter_version": 2,
             "title_filter_version": 3,
             "ranking_version": 3,
+            "coverage_evidence_version": 2,
             "include_sukebei": bool(include_sukebei), "use_prowlarr": bool(use_prowlarr),
             "prowlarr_url": prowlarr_url if prowlarr_key else "",
             "prowlarr_configured": bool(prowlarr_key),
