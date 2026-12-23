@@ -1,5 +1,21 @@
 # Test and Observation Results
 
+## 2026-12-23 Stage 15 Unicode-aware AniList title similarity
+
+Validation: GitHub Actions run #60, commit
+ddff50a84f3f071ad73f210f9094210e4a336cec.
+
+- Python 3.10, 3.11, 3.12, and 3.13 matrix: all passed.
+- Full offline suite: 190 tests passed on each matrix version.
+- `python -m compileall -q auto_torrent.py modules tests`: passed on all
+  four versions.
+- Regression tests verify an exact Japanese title scores 1.0 and a different
+  Japanese title does not cross the 0.82 AniList acceptance threshold.
+- `title_filter_version` advanced from 4 to 5.
+- No live AniList request, production Discovery scan, runtime database
+  migration, archive extraction, or TorBox operation was performed.
+
+
 ## 2026-12-23 Stage 14 title identity-symbol matching
 
 Validation: GitHub Actions run #57, commit

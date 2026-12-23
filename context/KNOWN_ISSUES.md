@@ -1,5 +1,20 @@
 # Known Issues and Risks
 
+## Stage 15 AniList Unicode similarity follow-up (2026-12-23)
+
+- Fixed the empty-string similarity problem for non-Latin AniList title
+  searches. Exact Japanese titles are compared in their native script, and
+  empty normalized query/candidate strings are ignored.
+- This improves title similarity but does not make AniList a canonical
+  identity authority. Similar titles, adaptations, sequels, and editions still
+  require source/ID/relation evidence; the current source list has no typed
+  alias provenance or media-kind field.
+- `title_filter_version=5` invalidates saved Discovery metadata decisions
+  made under the previous normalizer.
+- No live AniList request was made; the new behavior is covered by offline
+  fixtures only.
+
+
 ## Stage 14 title matcher follow-up (2026-12-23)
 
 - Fixed the trailing-symbol false-positive where `Jujutsu Kaisen ≡ c01`

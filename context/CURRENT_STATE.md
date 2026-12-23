@@ -1,5 +1,19 @@
 # Current State
 
+## 2026-12-23 Stage 15 Unicode-aware AniList title similarity (verified)
+
+- AniList title similarity now uses Unicode-aware NFKC/casefold normalization
+  and preserves non-Latin letters/digits. Empty normalized strings cannot
+  produce a similarity score.
+- The existing ASCII normalizer remains unchanged for other matching logic.
+- Added offline tests for exact Japanese title matching and rejection of an
+  unrelated Japanese title.
+- `title_filter_version=5` invalidates old Discovery checkpoints.
+- CI run #60 passed 190 tests on Python 3.10–3.13 and compileall on all four.
+- No live AniList request, provider scan, source-list edit, runtime DB action,
+  or TorBox operation occurred.
+
+
 ## 2026-12-23 Stage 14 title identity-symbol matching (verified)
 
 - Candidate title matching now preserves trailing Unicode symbols that

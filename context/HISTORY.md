@@ -1,5 +1,16 @@
 # Chronological History
 
+## 2026-12-23 — Preserve non-Latin titles in AniList similarity (Stage 15)
+
+- Added a Unicode-aware NFKC/casefold normalizer for AniList title similarity.
+  Empty normalized strings are ignored rather than receiving a false perfect
+  match. The existing ASCII normalizer remains unchanged elsewhere.
+- Added Japanese exact-match and unrelated-title regression tests.
+- Bumped `title_filter_version` to 5 to invalidate old Discovery checkpoints.
+- CI run #60 passed 190 offline tests on Python 3.10–3.13 and compileall on all
+  four versions. No live AniList or TorBox operation was performed.
+
+
 ## 2026-12-23 — Preserve identity symbols in candidate title matching (Stage 14)
 
 - Fixed a false-positive where a symbol-qualified candidate title could match

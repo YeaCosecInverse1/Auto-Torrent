@@ -1,5 +1,26 @@
 # AI Handoff Memory — Auto-Torrent
 
+## Latest verified engineering work — Stage 15 Unicode-aware AniList matching (2026-12-23)
+
+- AniList similarity scoring previously used an ASCII-only normalizer. Pure
+  Japanese/Korean/non-Latin titles could normalize to empty strings, allowing
+  unrelated empty strings to score as a perfect match.
+- Added a Unicode-aware NFKC/casefold alphanumeric normalizer for AniList
+  similarity only. Empty normalized query/candidate strings now contribute no
+  score. Existing ASCII normalizer behavior remains unchanged elsewhere.
+- Added offline tests for an exact Japanese title and a different Japanese
+  title that must remain below the metadata acceptance threshold.
+- Bumped `title_filter_version` from 4 to 5 so old Discovery checkpoints
+  cannot reuse metadata-match decisions from the previous similarity rule.
+- GitHub Actions run #60 passed all four Python versions (3.10–3.13):
+  190 offline tests passed on each version and compileall passed.
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51273805004
+- No live AniList request, provider scan, production scan, source-list edit,
+  archive extraction, runtime DB operation, or TorBox action occurred.
+- Next exact action: inspect media-type and alias-provenance handling. Keep
+  candidate-to-series reconciliation offline; do not infer media type or
+  rewrite ambiguous source aliases.
+
 ## Latest verified engineering work — Stage 14 title identity-symbol matching (2026-12-23)
 
 - Fixed a false-positive in candidate title matching: punctuation-insensitive
