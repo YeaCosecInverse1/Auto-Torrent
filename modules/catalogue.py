@@ -17,9 +17,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
-from .core import normalize_info_hash, extract_hash_from_magnet
+from .core import extract_hash_from_magnet, make_entry_key, normalize_info_hash
+from .identity import parse_identity_list
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def _now() -> int:
@@ -283,6 +284,34 @@ def init_db(db_path: Path) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_events_hash ON events(info_hash);
         CREATE INDEX IF NOT EXISTS idx_events_series ON events(series_id);
+        CREATE TABLE IF NOT EXISTS identity_records (
+            record_id TEXT PRIMARY KEY,
+            source_path TEXT NOT NULL,
+            source_line INTEGER NOT NULL,
+            first_source_line INTEGER NOT NULL,
+            source_line_text TEXT NOT NULL,
+            canonical_title TEXT NOT NULL,
+            raw_aliases_json TEXT NOT NULL DEFAULT '[]',
+            years_json TEXT NOT NULL DEFAULT '[]',
+            source_sha256 TEXT NOT NULL,
+            is_current INTEGER NOT NULL DEFAULT 1,
+            first_seen_at INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_identity_records_source
+            ON identity_records(source_path, is_current);
+        CREATE TABLE IF NOT EXISTS identity_aliases (
+            record_id TEXT NOT NULL REFERENCES identity_records(record_id) ON DELETE CASCADE,
+            alias_order INTEGER NOT NULL,
+            raw_alias TEXT NOT NULL,
+            search_alias TEXT NOT NULL,
+            normalized_key TEXT NOT NULL,
+            alias_kind TEXT NOT NULL DEFAULT 'unclassified',
+            source_line INTEGER NOT NULL,
+            PRIMARY KEY(record_id, alias_order)
+        );
+        CREATE INDEX IF NOT EXISTS idx_identity_aliases_normalized
+            ON identity_aliases(normalized_key);
         """)
         # Additive migration guard for catalogues created by an earlier development build.
         release_columns = {row[1] for row in con.execute("PRAGMA table_info(releases)").fetchall()}
@@ -305,6 +334,85 @@ def init_db(db_path: Path) -> None:
             FROM releases
         """)
         con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('schema_version',?)", (str(SCHEMA_VERSION),))
+
+
+def sync_identity_catalogue(db_path: Path, source_path: Path) -> dict[str, Any]:
+    """Persist source records and aliases without merging or deleting records."""
+    entries = parse_identity_list(source_path)
+    if not entries:
+        raise ValueError(f"Identity source is empty: {source_path}")
+    source_key = entries[0].source_path
+    source_sha256 = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    now = _now()
+    init_db(db_path)
+    with _connect(db_path) as con:
+        con.execute(
+            "UPDATE identity_records SET is_current=0, last_seen_at=? WHERE source_path=?",
+            (now, source_key),
+        )
+        for entry in entries:
+            source_line = entry.source_lines[0]
+            source_line_text = entry.raw_lines[0]
+            con.execute(
+                """
+                INSERT INTO identity_records(
+                    record_id,source_path,source_line,first_source_line,source_line_text,
+                    canonical_title,raw_aliases_json,years_json,source_sha256,
+                    is_current,first_seen_at,last_seen_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,1,?,?)
+                ON CONFLICT(record_id) DO UPDATE SET
+                    source_path=excluded.source_path,
+                    source_line=excluded.source_line,
+                    source_line_text=excluded.source_line_text,
+                    canonical_title=excluded.canonical_title,
+                    raw_aliases_json=excluded.raw_aliases_json,
+                    years_json=excluded.years_json,
+                    source_sha256=excluded.source_sha256,
+                    is_current=1,
+                    last_seen_at=excluded.last_seen_at
+                """,
+                (
+                    entry.record_id, source_key, source_line, source_line,
+                    source_line_text, entry.canonical, _json(entry.raw_aliases),
+                    _json(entry.years), source_sha256, now, now,
+                ),
+            )
+            con.execute("DELETE FROM identity_aliases WHERE record_id=?", (entry.record_id,))
+            con.executemany(
+                """
+                INSERT INTO identity_aliases(
+                    record_id,alias_order,raw_alias,search_alias,normalized_key,
+                    alias_kind,source_line
+                ) VALUES(?,?,?,?,?,?,?)
+                """,
+                [
+                    (
+                        entry.record_id, order, raw_alias, search_alias,
+                        make_entry_key(search_alias),
+                        "canonical" if order == 0 else "unclassified",
+                        source_line,
+                    )
+                    for order, (raw_alias, search_alias) in enumerate(entry.alias_pairs)
+                ],
+            )
+        collision_rows = con.execute(
+            """
+            SELECT normalized_key, COUNT(DISTINCT record_id) AS record_count
+            FROM identity_aliases
+            JOIN identity_records USING(record_id)
+            WHERE identity_records.is_current=1
+            GROUP BY normalized_key
+            HAVING COUNT(DISTINCT record_id)>1
+            ORDER BY normalized_key
+            """
+        ).fetchall()
+    return {
+        "record_count": len(entries),
+        "alias_count": sum(len(entry.alias_pairs) for entry in entries),
+        "collision_count": len(collision_rows),
+        "ambiguous_alias_keys": [str(row["normalized_key"]) for row in collision_rows],
+        "source_sha256": source_sha256,
+    }
 
 
 def _event(con: sqlite3.Connection, series_id: str | None, info_hash: str | None,

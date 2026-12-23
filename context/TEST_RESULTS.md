@@ -2,6 +2,26 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 1 canonical identity and aliases
+
+Validation:
+
+```text
+python3 -m unittest discover -s tests -q
+Ran 138 tests ... OK
+python3 -m compileall -q modules tests auto_torrent.py
+git diff --check
+```
+
+The suite covers independent parsing of all 782 source rows, deterministic
+record IDs, duplicate/ambiguous aliases, additive SQLite persistence and
+idempotent sync, preservation of inactive records, record-ID scan state, and
+versioned Wikidata title-knowledge state. The catalogue persistence test uses
+a temporary database. No live provider request, external Discovery scan,
+runtime catalogue/database mutation, or TorBox action was performed.
+`CATALOGUE_AUDIT.csv` was normalized to LF line endings; its 782 record rows
+retain source order and IDs.
+
 ## 2026-12-23 Stage 0 knowledge-intelligence audit
 
 Read-only audit commands:

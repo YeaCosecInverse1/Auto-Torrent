@@ -171,6 +171,13 @@ disambiguates a one-word title, that broad one-word alias cannot alone admit a
 candidate. Exact-ID SeaDex references are retained. Per-source title-filter
 counts are recorded in `source_health.csv` and the report; these count unique
 merged candidates rejected for that source.
+Pipe-separated catalogue rows remain separate records even when their aliases
+normalize to the same text. Auto-Torrent assigns a deterministic record ID,
+stores source-line and alias provenance in the existing SQLite catalogue during
+shared scans, and flags shared normalized aliases for review rather than
+merging the records. IDs survive row reordering; editing a raw row creates a
+new record while retaining the prior one as inactive. Isolated scans do not
+update that shared identity store.
 For manga acquisition plans (Discovery and legacy manga export), the inspected
 torrent file list must contain direct `.cbr` or `.cbz` comic files. Generic
 `.zip`, `.rar`, and `.7z` bundles, PDFs, and uninspected/unknown packaging are

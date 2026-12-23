@@ -38,6 +38,8 @@ from .core import (
     format_size_bytes,
     read_bounded,
 )
+from .catalogue import sync_identity_catalogue
+from .identity import IdentityEntry, parse_identity_list
 from .manga import parse_nyaa_rss_xml
 from .bencode import (
     load_cached_torrent_files,
@@ -64,20 +66,10 @@ WIKIDATA_FACT_PROPERTIES = (
 
 
 def read_title_alias_list(path: Path) -> list[tuple[str, list[str]]]:
-    entries: list[tuple[str, list[str]]] = []
-    seen: set[str] = set()
-    for raw in path.read_text(encoding="utf-8-sig").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        aliases = list(dict.fromkeys(x.strip() for x in line.split("|") if x.strip()))
-        if not aliases:
-            continue
-        key = _normal(aliases[0])
-        if key and key not in seen:
-            seen.add(key)
-            entries.append((aliases[0], aliases))
-    return entries
+    return [
+        (entry.canonical, entry.aliases)
+        for entry in parse_identity_list(path)
+    ]
 
 
 def _sparql_string(value: str) -> str:
@@ -208,13 +200,15 @@ class WikidataTitleKnowledge:
             raise ValueError("batch_size must be between 1 and 20")
         if max_titles is not None and max_titles < 1:
             raise ValueError("max_titles must be positive")
-        entries = read_title_alias_list(list_path)
-        if not entries:
+        identity_entries = parse_identity_list(list_path)
+        if not identity_entries:
             raise ValueError("title list has no entries")
+        query_entries = [(entry.canonical, entry.aliases) for entry in identity_entries]
         list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
         output_dir.mkdir(parents=True, exist_ok=True)
         state_path = output_dir / "title_knowledge.json"
         progress_path = output_dir / "title_knowledge_progress.json"
+        prior = None
         if state_path.exists() and not refresh:
             state = json.loads(state_path.read_text(encoding="utf-8"))
             if state.get("list_sha256") != list_hash:
@@ -222,35 +216,49 @@ class WikidataTitleKnowledge:
                     "existing knowledge checkpoint belongs to a different list; "
                     "use --refresh to preserve it as a backup and rebuild"
                 )
-            prior = state.get("records")
-        else:
-            if state_path.exists():
-                backup_path = state_path.with_name(
-                    f"{state_path.name}.bak.{int(time.time())}"
-                )
-                shutil.copy2(state_path, backup_path)
-            prior = None
+            if (
+                state.get("schema_version") == 2
+                and state.get("identity_parser_version") == 1
+            ):
+                prior = state.get("records")
+            else:
+                refresh = True
+        if state_path.exists() and refresh:
+            stamp = int(time.time())
+            backup_path = state_path.with_name(f"{state_path.name}.bak.{stamp}")
+            suffix = 1
+            while backup_path.exists():
+                backup_path = state_path.with_name(f"{state_path.name}.bak.{stamp}-{suffix}")
+                suffix += 1
+            shutil.copy2(state_path, backup_path)
 
         previous = {
-            str(record.get("title")): record
+            str(record.get("record_id")): record
             for record in prior or []
-            if isinstance(record, dict)
+            if isinstance(record, dict) and record.get("record_id")
         }
         records: list[dict[str, Any]] = []
-        for title, aliases in entries:
-            record = previous.get(title)
+        for identity_entry, (title, aliases) in zip(identity_entries, query_entries):
+            record = previous.get(identity_entry.record_id)
             if (
                 not isinstance(record, dict)
                 or record.get("aliases") != aliases
                 or record.get("query_status") != "complete"
             ):
                 record = {
+                    "record_id": identity_entry.record_id,
                     "title": title, "aliases": aliases,
+                    "source_lines": identity_entry.source_lines,
+                    "identity_conflict_keys": identity_entry.ambiguous_alias_keys,
                     "query_status": "pending", "candidates": [],
                 }
+            else:
+                record["source_lines"] = identity_entry.source_lines
+                record["identity_conflict_keys"] = identity_entry.ambiguous_alias_keys
             records.append(record)
         state = {
-            "schema_version": 1,
+            "schema_version": 2,
+            "identity_parser_version": 1,
             "source": "Wikidata Query Service",
             "source_url": WIKIDATA_SPARQL_ENDPOINT,
             "license": "CC0-1.0",
@@ -276,7 +284,7 @@ class WikidataTitleKnowledge:
             pending = pending[:max_titles]
         for offset in range(0, len(pending), batch_size):
             indices = pending[offset:offset + batch_size]
-            batch = [entries[index] for index in indices]
+            batch = [query_entries[index] for index in indices]
             try:
                 matches = self._query_batch(batch)
             except Exception as exc:
@@ -295,14 +303,18 @@ class WikidataTitleKnowledge:
                 raise
             fetched = int(time.time())
             for index in indices:
-                title, aliases = entries[index]
+                identity_entry = identity_entries[index]
+                title, aliases = query_entries[index]
                 candidates = list(matches.get(title, {}).values())
                 candidates.sort(key=lambda item: (
                     0 if _normal(item["label"]) == _normal(title) else 1,
                     item["label"].casefold(), item["qid"],
                 ))
                 records[index] = {
+                    "record_id": identity_entry.record_id,
                     "title": title, "aliases": aliases,
+                    "source_lines": identity_entry.source_lines,
+                    "identity_conflict_keys": identity_entry.ambiguous_alias_keys,
                     "query_status": "complete",
                     "queried_epoch": fetched,
                     "candidate_count": len(candidates),
@@ -1335,8 +1347,8 @@ class DiscoveryEngine:
         }
         atomic_write_text(progress_path, json.dumps(progress, ensure_ascii=False, indent=2) + "\n")
 
-    def _load_list(self, path: Path) -> list[tuple[str, list[str]]]:
-        return read_title_alias_list(path)
+    def _load_list(self, path: Path) -> list[IdentityEntry]:
+        return parse_identity_list(path)
 
     def _search_one(self, source: Any, query: str, media: str, report: dict[str, Any]) -> list[Release]:
         try:
@@ -1573,15 +1585,27 @@ class DiscoveryEngine:
             raise ValueError("media must be anime or manga")
         if not list_path.is_file():
             raise FileNotFoundError(f"list not found: {list_path}")
-        entries = self._load_list(list_path)
-        if not entries:
+        identity_entries = self._load_list(list_path)
+        if not identity_entries:
             raise ValueError("input list has no media entries")
+        entries = [(entry.canonical, entry.aliases) for entry in identity_entries]
         out_dir = (
             Path(output_dir).expanduser().resolve()
             if output_dir is not None
             else self.base_dir / "database" / "discovery" / media
         )
         out_dir.mkdir(parents=True, exist_ok=True)
+        if output_dir is None:
+            identity_result = sync_identity_catalogue(
+                self.base_dir / "database" / "manga" / "manga_catalogue.sqlite3",
+                list_path,
+            )
+            if identity_result["collision_count"]:
+                self._log(
+                    "Identity review required: "
+                    f"{identity_result['collision_count']} normalized alias keys "
+                    "are shared across records; no records were merged."
+                )
         state_path = out_dir / "scan_state.json"
         progress_path = out_dir / "scan_progress.json"
         global_sources: dict[str, Any] = {}
@@ -1626,6 +1650,7 @@ class DiscoveryEngine:
 
         list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
         scan_options = {
+            "identity_parser_version": 1,
             "media_filter_version": 2,
             "title_filter_version": 3,
             "ranking_version": 3,
@@ -1673,16 +1698,21 @@ class DiscoveryEngine:
                 {"id": i.get("id"), "name": i.get("name"), "implementationName": i.get("implementationName")}
                 for i in prowlarr_names
             ]
-        completed_map = {_normal(str(e.get("display_name", ""))): e for e in state.get("entries", []) if e.get("display_name")}
-        order = {_normal(display): i for i, (display, _aliases) in enumerate(entries)}
-        state["entries"].sort(key=lambda e: order.get(_normal(str(e.get("display_name", ""))), len(order)))
+        completed_map = {
+            str(entry.get("record_id")): entry
+            for entry in state.get("entries", [])
+            if entry.get("record_id")
+        }
+        order = {entry.record_id: i for i, entry in enumerate(identity_entries)}
+        state["entries"].sort(key=lambda entry: order.get(str(entry.get("record_id", "")), len(order)))
         self._write_checkpoint(state_path, progress_path, state, status="running",
                                total=len(entries), completed=len(completed_map),
                                stage="initializing", detail="Source adapters ready")
 
         scan_started = time.monotonic()
-        for n, (display, aliases) in enumerate(entries, 1):
-            entry_key = _normal(display)
+        for n, identity_entry in enumerate(identity_entries, 1):
+            display, aliases = identity_entry.canonical, identity_entry.aliases
+            entry_key = identity_entry.record_id
             if entry_key in completed_map:
                 self._log(f"[RESUME] {n}/{len(entries)} — {display}: already complete; reusing saved result")
                 self._write_checkpoint(state_path, progress_path, state, status="running",
@@ -1854,13 +1884,16 @@ class DiscoveryEngine:
                 require_manga_archives=media == "manga",
             )
             state["entries"].append({
+                "record_id": identity_entry.record_id,
+                "source_lines": identity_entry.source_lines,
+                "identity_conflict_keys": identity_entry.ambiguous_alias_keys,
                 "display_name": display, "aliases": aliases, "metadata": metadata,
                 "expected_units": sorted(expected), "source_status": source_status,
                 "candidate_count": len(releases), "candidates": [r.to_dict() for r in sorted(releases, key=lambda x: score_release(x, min_seeders=min_seeders), reverse=True)],
                 "selected_plan": [r.info_hash for r in selected], "coverage": coverage,
             })
             completed_map[entry_key] = state["entries"][-1]
-            state["entries"].sort(key=lambda e: order.get(_normal(str(e.get("display_name", ""))), len(order)))
+            state["entries"].sort(key=lambda entry: order.get(str(entry.get("record_id", "")), len(order)))
             elapsed = time.monotonic() - entry_started
             self._log(f"    found {len(releases)} unique candidates; inspected {inspected}; planned {len(selected)} release(s); coverage={coverage.get('percent_label', 'unknown')} [{elapsed:.1f}s]")
             self._write_checkpoint(state_path, progress_path, state, status="running",

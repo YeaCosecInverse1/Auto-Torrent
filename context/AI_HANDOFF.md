@@ -13,22 +13,24 @@ submit approved torrents to TorBox under explicit operator control.
 - Workspace: `/mnt/Storage/Server/Services/Auto-Torrent`
 - Branch: `main`
 - Remote: `origin`
-- Current `main` revision in this checkout: `26f5b1a` (2026-12-23; the checkout
+- Stage 0 audit commit: `ebb7b06` on top of `26f5b1a` (2026-12-23; the checkout
   is shallow and earlier commit history is unavailable).
 - Stage 0 knowledge-intelligence audit: `KNOWLEDGE_INTELLIGENCE_AUDIT.md`;
   per-record source-order inventory: `CATALOGUE_AUDIT.csv`. No application
-  code, catalogue source rows, or runtime data were changed.
-- The handoff's older “780 unique parsed entries” count differs from the
-  independent Stage 0 canonical-title normalization count of 781 across 782
-  records. Reconcile this against the production parser before assigning
-  permanent record IDs or importing the catalogue.
-- Latest full automated test result recorded in this checkout: 130 passed
-  (2026-12-23; audit remediation).
+  code, catalogue source rows, or runtime data were changed during Stage 0.
+- Stage 1 implementation now preserves all 782 source records independently,
+  assigns deterministic IDs, records alias collisions, and adds an additive
+  SQLite identity catalogue. These Stage 1 changes and their handoff update
+  are committed and pushed on `main`; see the latest history entry.
+- The pre-Stage-1 parser returned 779 merged entries, not 780. The current
+  identity parser returns 782 records; the 781 normalized canonical-title
+  count is a separate text-normalization measure, not a row count.
+- Latest full automated test result: 138 passed (2026-12-23; Stage 1).
 - Previous full automated test result: 126 passed
   (2026-12-23; Lazy Mode identity-review gate).
 - A resumable `title-knowledge` command now builds exact title/alias candidate
   matches plus related structured facts from Wikidata CC0. It defaults directly
-  to `lists/manga/list.md` (780 unique entries). It has not populated the list
+  to `lists/manga/list.md` (782 source records). It has not populated the list
   in this environment: even a one-title Wikidata endpoint probe failed DNS
   resolution. On a network-enabled host, run
   `./start.sh title-knowledge`; it writes to

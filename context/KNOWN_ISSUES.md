@@ -1,5 +1,22 @@
 # Known Issues and Risks
 
+## Stage 1 canonical identity follow-up (2026-12-23)
+
+- Stage 1 preserves all 782 source rows, but an edited raw row receives a new
+  deterministic ID; the previous database row is retained as inactive rather
+  than automatically reconciled. Review any source-list edits before treating
+  old and new records as the same work.
+- Source aliases still have only limited local typing: the first field is
+  `canonical`, and remaining fields are `unclassified`. The text source does
+  not encode language/script, medium, edition, or alias provenance beyond its
+  row and column order.
+- The six shared normalized-label collisions remain review candidates, not
+  resolved identities. No provider claims, relationship graph, or human
+  adjudication workflow has been added yet.
+- Existing Discovery matching and acquisition decisions are not yet integrated
+  with this identity catalogue. Stage 1 changes record/state keys only; they
+  do not make current release matching reliable or authorize TorBox actions.
+
 ## Stage 0 knowledge-intelligence audit (2026-12-23)
 
 - `lists/manga/list.md` has 782 non-comment records. Independent NFKC,

@@ -86,6 +86,7 @@ and computed collision/review flags. It is strictly an audit artifact; keep
 |---|---:|
 | Non-comment records inventoried | 782 |
 | Source lines | 789 |
+| Entries returned by the pre-Stage-1 parser in this checkout | 779 |
 | Canonical-title values after NFKC, casefold, and punctuation/whitespace normalization | 781 |
 | Total canonical-plus-alias occurrences | 1,835 |
 | Distinct normalized labels across all records | 1,803 |
@@ -98,13 +99,14 @@ and computed collision/review flags. It is strictly an audit artifact; keep
 | Exact duplicate full source records | 0 |
 | External identifiers encoded in this text source | 0 |
 
-The handoff describes 780 unique parsed entries, while the independent
-row-level normalization above finds 781 distinct canonical-title values.
-All 782 source records are present in the generated inventory, but this
-one-record count discrepancy must be reconciled against the application's
-production parser before permanent IDs or an import migration are assigned.
-The normalization method and result are recorded rather than silently
-substituting one count for the other.
+The handoff describes 780 unique parsed entries, the pre-Stage-1 parser in
+this checkout returns 779 merged entries, and independent row-level
+normalization finds 781 distinct canonical-title values. The discrepancy is
+explained by alias-based merges in the old parser: source lines 10 and 11
+become one `20th Century Boys` entry, and lines 739, 742, and 743 become one
+`Wake up, Sleeping Beauty` entry. One of those merges collapses the distinct
+`21st Century Boys` sequel into its predecessor. Stage 1 removes automatic
+alias merging and retains all 782 records; ambiguity is now recorded instead.
 
 ### Collision and review findings
 
@@ -220,10 +222,9 @@ Migration proposal:
    and preserve all current acquisition data. No destructive rename/drop or
    automatic data merge.
 4. Import all 782 source records into a staging/reconciliation view with stable
-   assigned record IDs and original source-line provenance. Reconcile the
-   780-vs-781 parser count before assigning IDs. If a source line changes or
-   an old record cannot be matched uniquely, preserve the old record and
-   create an explicit review item rather than reusing an ID or merging.
+   assigned record IDs and original source-line provenance. If a source row's
+   contents change, preserve its prior record as inactive and create a new ID;
+   never reuse an ID or infer a merge from a title/alias collision.
 5. Keep provider responses term-scoped and minimal. Store provider identifiers,
    normalized claims, timestamps, and source references; avoid retaining
    large duplicate payloads. Provider-specific expiration/deletion must be
@@ -248,9 +249,16 @@ No migration or schema decision has been executed in Stage 0.
 | 7 — Coverage and Discovery integration | Feed only verified/appropriately supported identities and evidence into the existing Discovery pipeline and `score_evidence`. | Candidate explanation includes identity, observed/expected content, uncertainty, source evidence, and ambiguity; approval/journal/TorBox gates remain unchanged. |
 | 8 — Enrichment reports | Produce per-record dossiers, unresolved/collision queues, and incremental update summaries from the one canonical store. | Every record has a report or explicit unresolved status; output is reproducible and does not imply missing provider data is negative evidence. |
 
-### Immediate next step
+### Stage 1 implementation status
 
-Stage 0 is documented. The next bounded task should be Stage 1 design/implementation
-only after confirming the row-count reconciliation and inspecting the live
-SQLite schema/migration mechanics. Do not start provider harvesting, a full
-catalogue scan, or TorBox actions as part of that stage.
+Implemented after this audit: source rows are parsed independently, deterministic
+record IDs survive row reordering, normalized alias collisions remain explicit,
+and additive `identity_records` / `identity_aliases` tables persist the records
+in the existing SQLite catalogue. Normal production scans import the identities;
+isolated scans do not modify the shared catalogue DB. Changed source rows retain
+their old inactive record and receive a new ID. See the latest test results and
+handoff notes for validation and limitations.
+
+The next bounded stage is Stage 2 provider adapters and evidence storage. Do not
+start provider harvesting or TorBox actions without the stage-specific policy
+and approval gates described above.

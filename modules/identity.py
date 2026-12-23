@@ -1,7 +1,7 @@
-"""Conservative canonical identity parsing for user-supplied media lists.
+"""Conservative identity parsing for user-supplied media lists.
 
-This module is deliberately offline-only.  It does not decide whether a work
-is a manga; it only preserves list provenance and merges exact alias matches.
+This module is deliberately offline-only. It preserves each source row and
+its provenance; alias collisions are review signals, never merge instructions.
 External catalogue verification belongs to a later read-only phase.
 """
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,6 +24,10 @@ _TRAILING_VOLUME_RE = re.compile(
     r"\.?\s*0*\d+(?:\s*[-~–—]\s*(?:v|vol)?\.?\s*0*\d+)?\s*$",
     re.IGNORECASE,
 )
+_IDENTITY_NAMESPACE = uuid.uuid5(
+    uuid.NAMESPACE_URL,
+    "https://github.com/YeaCosecInverse1/Auto-Torrent/catalogue-record/v1",
+)
 
 
 @dataclass
@@ -32,6 +37,11 @@ class IdentityEntry:
     source_lines: list[int] = field(default_factory=list)
     raw_lines: list[str] = field(default_factory=list)
     years: list[str] = field(default_factory=list)
+    record_id: str = ""
+    source_path: str = ""
+    raw_aliases: list[str] = field(default_factory=list)
+    alias_pairs: list[tuple[str, str]] = field(default_factory=list)
+    ambiguous_alias_keys: list[str] = field(default_factory=list)
 
 
 def _clean_alias(value: str) -> tuple[str, list[str]]:
@@ -61,52 +71,90 @@ def _clean_alias(value: str) -> tuple[str, list[str]]:
 
 
 def parse_identity_list(path: Path) -> list[IdentityEntry]:
-    """Parse and merge list rows using exact normalized alias identity.
+    """Parse rows independently and assign stable IDs without merging aliases.
 
-    Similar-looking titles are not fuzzy-merged.  A row is merged only when
-    one of its cleaned aliases has the same normalized key as an existing
-    alias.  Raw rows and line numbers remain attached for auditability.
+    An unchanged raw row keeps its ID if rows are reordered. Alias collisions
+    are annotated for review, never treated as proof that records are one work.
     """
     entries: list[IdentityEntry] = []
-    alias_index: dict[str, IdentityEntry] = {}
-    for line_number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    source_path = _source_path_key(path)
+    duplicate_lines: dict[str, int] = {}
+    for line_number, raw in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
         line = raw.strip()
-        if not line or line == "#" or line.startswith(("# ", "#\t", "##")):
+        if not line or line.startswith("#"):
             continue
         cleaned: list[str] = []
         years: list[str] = []
-        for part in line.split("|"):
+        alias_pairs: list[tuple[str, str]] = []
+        raw_aliases = raw.split("|")
+        for part in raw_aliases:
             alias, found_years = _clean_alias(part)
             if alias and alias not in cleaned:
                 cleaned.append(alias)
+            if alias:
+                alias_pairs.append((part, alias))
             years.extend(found_years)
         if not cleaned:
             continue
 
-        target = next((alias_index.get(make_entry_key(alias)) for alias in cleaned), None)
-        if target is None:
-            target = IdentityEntry(canonical=cleaned[0], aliases=[], source_lines=[], raw_lines=[])
-            entries.append(target)
-        for alias in cleaned:
-            if alias not in target.aliases:
-                target.aliases.append(alias)
-            alias_index[make_entry_key(alias)] = target
-        target.source_lines.append(line_number)
-        target.raw_lines.append(raw)
-        for year in years:
-            if year not in target.years:
-                target.years.append(year)
+        occurrence = duplicate_lines.get(raw, 0)
+        duplicate_lines[raw] = occurrence + 1
+        source_key = f"{source_path}\0{raw}\0{occurrence}"
+        record_id = str(uuid.uuid5(_IDENTITY_NAMESPACE, source_key))
+        entries.append(IdentityEntry(
+            canonical=cleaned[0],
+            aliases=cleaned,
+            source_lines=[line_number],
+            raw_lines=[raw],
+            years=list(dict.fromkeys(years)),
+            record_id=record_id,
+            source_path=source_path,
+            raw_aliases=raw_aliases,
+            alias_pairs=alias_pairs,
+        ))
+    for key, matches in find_alias_collisions(entries).items():
+        for entry in matches:
+            entry.ambiguous_alias_keys.append(key)
+    for entry in entries:
+        entry.ambiguous_alias_keys.sort()
     return entries
 
 
+def _source_path_key(path: Path) -> str:
+    resolved = path.expanduser().resolve()
+    repository_root = Path(__file__).resolve().parent.parent
+    try:
+        return resolved.relative_to(repository_root).as_posix()
+    except ValueError:
+        return resolved.as_posix()
+
+
+def find_alias_collisions(entries: list[IdentityEntry]) -> dict[str, list[IdentityEntry]]:
+    """Return normalized alias keys shared by distinct source records."""
+    aliases: dict[str, dict[str, IdentityEntry]] = {}
+    for entry in entries:
+        for alias in entry.aliases:
+            key = make_entry_key(alias)
+            aliases.setdefault(key, {})[entry.record_id or str(id(entry))] = entry
+    return {
+        key: list(matches.values())
+        for key, matches in aliases.items()
+        if len(matches) > 1
+    }
+
+
 def identity_fingerprint(entries: list[IdentityEntry]) -> str:
-    """Return a stable fingerprint for canonical identities and provenance."""
+    """Return a stable fingerprint for record identities and provenance."""
     payload = [
         {
+            "record_id": entry.record_id,
+            "source_path": entry.source_path,
             "canonical": entry.canonical,
             "aliases": entry.aliases,
             "source_lines": entry.source_lines,
+            "raw_lines": entry.raw_lines,
             "years": entry.years,
+            "ambiguous_alias_keys": entry.ambiguous_alias_keys,
         }
         for entry in entries
     ]

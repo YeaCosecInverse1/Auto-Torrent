@@ -48,14 +48,15 @@ from .core import (
     read_bounded,
     resolve_secret,
 )
-from .identity import parse_identity_list
+from .catalogue import sync_identity_catalogue
+from .identity import IdentityEntry, parse_identity_list
 from .paths import AutoTorrentPaths
 from .registry import MediaPlugin
 from .settings import Settings
 from .torbox import TorBoxClient, extract_completed_hashes, load_progress
 
-SCHEMA_VERSION = 3
-SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3)
+SCHEMA_VERSION = 4
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
 NYAA_DEFAULT_TRACKER = "http://nyaa.tracker.wf:7777/announce"
 NYAA_RSS_PAGE_LIMIT = 75
 
@@ -1394,7 +1395,7 @@ def load_manga_list(path: Path) -> list[tuple[str, list[str]]]:
 def _scan_fingerprint(list_path: Path, options: dict[str, Any]) -> str:
     payload = {
         "input_sha256": hashlib.sha256(list_path.read_bytes()).hexdigest(),
-        "parser_version": 2,
+        "parser_version": 3,
         "options": options,
     }
     return hashlib.sha256(
@@ -1402,8 +1403,19 @@ def _scan_fingerprint(list_path: Path, options: dict[str, Any]) -> str:
     ).hexdigest()
 
 
-def _entry_fingerprint(display_name: str, aliases: list[str], scan_fingerprint: str) -> str:
-    payload = {"display_name": display_name, "aliases": aliases, "scan": scan_fingerprint}
+def _entry_fingerprint(
+    display_name: str,
+    aliases: list[str],
+    scan_fingerprint: str,
+    *,
+    record_id: str = "",
+) -> str:
+    payload = {
+        "record_id": record_id,
+        "display_name": display_name,
+        "aliases": aliases,
+        "scan": scan_fingerprint,
+    }
     return hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -1514,13 +1526,24 @@ class MangaPlugin(MediaPlugin):
             print(f"Error: Manga list not found: {list_path}", file=sys.stderr)
             return 2
 
-        entries = load_manga_list(list_path)
+        entries = parse_identity_list(list_path)
         if not entries:
             print("Error: Manga list is empty.", file=sys.stderr)
             return 2
 
         db_dir = Path(overrides.get("output") or paths.media_db_dir("manga")).expanduser().resolve()
         state_path = db_dir / "state" / "candidates.json"
+        if not overrides.get("output"):
+            identity_result = sync_identity_catalogue(
+                paths.media_db_dir("manga") / "manga_catalogue.sqlite3",
+                list_path,
+            )
+            if identity_result["collision_count"]:
+                print(
+                    "Identity review required: "
+                    f"{identity_result['collision_count']} normalized alias keys "
+                    "are shared across records; no records were merged."
+                )
         resume = bool(overrides.get("resume", True))
         refresh_coverage = bool(overrides.get("refresh_coverage", False))
         torbox_check = bool(overrides.get("torbox_check", True))
@@ -1549,7 +1572,7 @@ class MangaPlugin(MediaPlugin):
         state["input_fingerprint"] = hashlib.sha256(list_path.read_bytes()).hexdigest()
         state["scan_fingerprint"] = scan_fingerprint
         state["scan_generation_id"] = f"{int(time.time())}-{scan_fingerprint[:12]}"
-        state["latest_entry_keys"] = [make_entry_key(name) for name, _aliases in entries]
+        state["latest_entry_keys"] = [entry.record_id for entry in entries]
         active_keys = set(state["latest_entry_keys"])
         for old_key, old_entry in state.get("entries", {}).items():
             if isinstance(old_entry, dict):
@@ -1648,10 +1671,14 @@ class MangaPlugin(MediaPlugin):
         total = len(entries)
         paths.torrent_cache_dir.mkdir(parents=True, exist_ok=True)
         try:
-            for idx, (display_name, aliases) in enumerate(entries, 1):
-                key = make_entry_key(display_name)
+            for idx, identity_entry in enumerate(entries, 1):
+                display_name = identity_entry.canonical
+                aliases = identity_entry.aliases
+                key = identity_entry.record_id
                 existing = state["entries"].get(key)
-                entry_fingerprint = _entry_fingerprint(display_name, aliases, scan_fingerprint)
+                entry_fingerprint = _entry_fingerprint(
+                    display_name, aliases, scan_fingerprint, record_id=identity_entry.record_id
+                )
                 if (
                     resume and existing and not existing.get("error") and not refresh_coverage
                     and existing.get("entry_fingerprint") == entry_fingerprint
@@ -1780,8 +1807,11 @@ class MangaPlugin(MediaPlugin):
                             print(f"  [warn] torrent_inspect({tc.info_hash[:8]}): {type(exc).__name__}: {exc}", file=sys.stderr)
 
                 state["entries"][key] = {
+                    "record_id": identity_entry.record_id,
                     "display_name": display_name,
                     "aliases": aliases,
+                    "source_lines": identity_entry.source_lines,
+                    "identity_conflict_keys": identity_entry.ambiguous_alias_keys,
                     "entry_fingerprint": entry_fingerprint,
                     "not_in_latest_input": False,
                     "scan_generation_id": state["scan_generation_id"],

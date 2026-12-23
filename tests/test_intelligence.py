@@ -507,6 +507,33 @@ class WikidataTitleKnowledgeTests(unittest.TestCase):
             self.assertEqual(unmatched["candidate_count"], 0)
             self.assertEqual(unmatched["query_status"], "complete")
 
+    def test_title_knowledge_keeps_duplicate_title_records_separate(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            title_list = root / "titles.txt"
+            title_list.write_text(
+                "Repeated Title | First Alias\nRepeated Title | Second Alias\n",
+                encoding="utf-8",
+            )
+            builder = WikidataTitleKnowledge(timeout=3, request_delay=0)
+            with patch.object(builder, "_query_batch", return_value={"Repeated Title": {}}):
+                state_path = builder.build(title_list, root / "out")
+
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["total_titles"], 2)
+            self.assertEqual(len({record["record_id"] for record in state["records"]}), 2)
+            self.assertEqual(
+                [record["source_lines"] for record in state["records"]],
+                [[1], [2]],
+            )
+            self.assertEqual(
+                [record["aliases"] for record in state["records"]],
+                [
+                    ["Repeated Title", "First Alias"],
+                    ["Repeated Title", "Second Alias"],
+                ],
+            )
+
     def test_title_knowledge_resumes_pending_titles_without_requerying_done(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -660,6 +687,47 @@ class CacheTests(unittest.TestCase):
 
 
 class DiscoveryWorkflowTests(unittest.TestCase):
+    def test_alias_collisions_and_duplicate_canonical_rows_keep_separate_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media_list = root / "manga.txt"
+            media_list.write_text(
+                "Wake up, Sleeping Beauty | Ohayou, Ibarahime\n"
+                "Ohayou, Ibarahime\n"
+                "Wake up, Sleeping Beauty\n",
+                encoding="utf-8",
+            )
+            engine = DiscoveryEngine(root)
+
+            def no_source_results(source, _query, _media, report):
+                report[source.name] = {
+                    "status": "ok", "applicability": "applicable",
+                    "results": 0, "queries": 1, "cache_hits": 0,
+                }
+                return []
+
+            with patch.object(engine, "_resolve_metadata", return_value={"matched": False}), \
+                 patch.object(engine, "_search_one", side_effect=no_source_results):
+                out = engine.scan(
+                    media_list, "manga", include_sukebei=False, use_prowlarr=False,
+                    output_dir=root / "isolated",
+                )
+
+            state = json.loads((out / "scan_state.json").read_text(encoding="utf-8"))
+            entries = state["entries"]
+            self.assertEqual(len(entries), 3)
+            self.assertEqual(len({entry["record_id"] for entry in entries}), 3)
+            self.assertEqual(
+                [entry["display_name"] for entry in entries],
+                [
+                    "Wake up, Sleeping Beauty",
+                    "Ohayou, Ibarahime",
+                    "Wake up, Sleeping Beauty",
+                ],
+            )
+            self.assertIn("ohayou ibarahime", entries[0]["identity_conflict_keys"])
+            self.assertEqual(state["scan_options"]["identity_parser_version"], 1)
+
     def test_prowlarr_error_then_success_is_partial_error_without_cache_hits_keyerror(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

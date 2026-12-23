@@ -2,6 +2,34 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 1 canonical identity and aliases
+
+- Reconciled the old parser discrepancy: it returned 779 entries after
+  alias-based merging; the production source contains 782 non-comment rows.
+  The new parser preserves all 782 records. The independent count of 781
+  normalized canonical-title strings is not a record count.
+- Added deterministic per-record UUID5 identifiers derived from source path,
+  exact raw row, and duplicate occurrence. Reordering rows preserves IDs;
+  editing a row creates a new ID and leaves the previous database identity
+  inactive on the next sync.
+- Shared alias keys are marked ambiguous rather than used to merge records.
+  Added additive `identity_records` / `identity_aliases` tables to the existing
+  SQLite catalogue and sync logic; schema version is now 4. Empty input fails
+  closed. Isolated scans do not write to the shared identity catalogue.
+- Manga and Discovery scan state now keys each source row by its record ID.
+  Wikidata title-knowledge state is versioned to preserve duplicate-title
+  records and collision keys.
+- `CATALOGUE_AUDIT.csv` now has all 782 source-order rows with record IDs and
+  LF line endings. `lists/manga/list.md` is unchanged.
+- Full offline suite: 138 tests passed. Python compilation and
+  `git diff --check` passed. Tests use temporary SQLite files and mocked
+  provider data; no live provider call, Discovery scan, runtime DB write, or
+  TorBox operation was performed.
+- Stage 1 code and handoff updates were committed and pushed to `origin/main`.
+- Next exact action: begin Stage 2 by designing the sourced evidence schema and
+  one independently managed provider adapter; recheck current provider terms
+  first, preserve the current identity model, and do not bulk-harvest AniList.
+
 ## 2026-12-23 Stage 0 knowledge-intelligence audit
 
 - Documented the existing architecture, integration points, provider-policy

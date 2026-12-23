@@ -1,5 +1,26 @@
 # Chronological History
 
+## 2026-12-23 — Preserve catalogue identities and flag alias collisions
+
+- Reconciled the old parser: alias-based merging returned 779 entries from the
+  782-row source; the 781 normalized canonical-title count was not a record
+  count.
+- Stage 1 now parses each source row independently, assigns deterministic
+  UUID5 record IDs, and marks shared normalized aliases for review rather than
+  merging distinct records. The 21st Century Boys sequel and the repeated
+  Wake up, Sleeping Beauty rows remain separate.
+- Added schema-version-4 identity tables and an idempotent additive catalogue
+  sync. Changed source rows retain their prior identity as inactive; empty
+  sources cannot deactivate existing records. Isolated scans do not update the
+  shared identity database.
+- Updated legacy manga and Discovery state to use record IDs; Wikidata
+  title-knowledge checkpoints preserve duplicate records and ambiguity keys.
+- The regenerated CSV inventories all 782 records in source order. The
+  authoritative list itself and runtime state were not changed.
+- Full offline suite: 138 passed; compilation and diff checks passed. No live
+  provider request, Discovery scan, or TorBox operation occurred.
+- Stage 1 code and handoff updates were committed and pushed to `origin/main`.
+
 ## 2026-12-23 — Stage 0 knowledge-intelligence audit
 
 - Audited the current shallow `main` checkout and documented architecture,
