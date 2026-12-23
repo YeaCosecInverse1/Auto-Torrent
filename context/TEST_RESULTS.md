@@ -767,3 +767,14 @@ Selected examples included one candidate per test title.
 AnimeTosho failed all requests with DNS resolution errors for
 `feed.animetosho.org`. The engine recorded the source error and continued with
 other sources.
+
+## 2026-12-23 — Stage 6 torrent file-tree parser hardening
+
+- Added tests for rejection of file-tree truncation beyond `max_files`,
+  acceptance of a valid bounded multi-file tree, rejection of unsafe/malformed
+  path segments, and rejection of non-positive/non-integer limits.
+- The implementation and tests were committed to `main`.
+- Test execution: pending GitHub Actions. No local test run is claimed.
+- No torrent downloads, archive extraction, runtime database/cache writes,
+  Discovery scans, or TorBox operations were performed.
+
