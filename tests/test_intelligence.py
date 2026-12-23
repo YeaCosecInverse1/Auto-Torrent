@@ -1164,6 +1164,7 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             self.assertEqual(len(manifest), 1)
             self.assertEqual(manifest[0]["approved"], "review")
             self.assertEqual(manifest[0]["verified"], "false")
+            self.assertIn("mixed_torrent_content_manual_review", manifest[0]["review_reason"])
             for filename in ("candidates.csv", "selected_plan.csv", "manifest.csv"):
                 with (out / filename).open(encoding="utf-8", newline="") as f:
                     exported = list(csv.DictReader(f))
