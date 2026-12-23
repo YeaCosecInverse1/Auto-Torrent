@@ -1,18 +1,28 @@
 # Known Issues and Risks
 
-## Stage 16 source media-kind follow-up (2026-12-23)
+## Release limitations retained for supervised use (2026-12-23)
 
-- `lists/manga/list.md` contains mixed-media records and aliases. The audit
-  found 372 rows with explicit media hints, 410 with
-  no recognized hint, and 46 with multiple hint categories.
+These are explicit operating boundaries, not a reason to keep extending the
+v1 engineering roadmap:
+
+- `lists/manga/list.md` has 782 records: 372 with explicit media hints,
+  410 without a recognized hint, and 46 with multiple hint categories.
+  Hints are textual clues, not verified classifications.
 - `IdentityEntry` has no authoritative media-kind field. Discovery's
-  `anime`/`manga` run parameter controls AniList query type and source
-  category filters, but does not prove the intended medium of each input row.
-- Do not infer or rewrite source media kinds automatically. An anime and a
-  manga adaptation can share a title while remaining distinct media objects.
-- A reviewable sidecar keyed by stable source record ID is the next safe
-  design; unreviewed/unknown records must not be auto-promoted.
-
+  run-level `anime`/`manga` selection and provider category filters cannot
+  prove each source row's intended medium. A title with an anime-only hint can
+  still enter manga-mode lookup if it is in the manga list.
+- Therefore unknown and mixed-media rows require human title/release review.
+  Do not infer or rewrite source media kinds automatically. A media-kind
+  sidecar is deferred, not a v1 release requirement for approval-gated use.
+- Six cross-record alias collision groups remain quarantined from automated
+  matching. This is intentionally conservative; do not restore colliding
+  aliases without checking the source identities.
+- Hash-bound file-tree evidence establishes the inspected torrent metadata and
+  paths, not the correctness/readability of the bytes inside each archive.
+  Archives are not extracted by the application.
+- GitHub CI is offline. Current live provider availability and the user's
+  local runtime/TorBox state are outside that validation.
 
 ## Stage 15 AniList Unicode similarity follow-up (2026-12-23)
 

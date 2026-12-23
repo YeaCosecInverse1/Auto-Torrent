@@ -1,83 +1,61 @@
-# Continuation Checklist for the Next AI Agent
+# Production Handoff — Auto-Torrent v1
 
-Stage 12 is implemented and verified. CI run #52 passed 188 offline tests on
-Python 3.10–3.13 and compileall on all four versions. Ambiguous aliases are
-blocked across Discovery, AniList, Wikidata, and the legacy MangaPlugin.
-Discovery quarantines cross-record info-hashes and suppresses conflicting
-title-only coverage claims for same-hash title variants. Next task: audit
-malformed, duplicate, and edition-style aliases across the 782 source records
-using offline fixtures. No production scan or live TorBox action.
+Last reviewed: 2026-12-23  
+Branch: `main`  
+Latest code-validation commit: `7abe4db9d05edeac769884ed5daa544c51c2cbb3`  
+CI run: [#64 — Offline test suite](https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51274529712)
 
-## Before doing anything
+## Release decision
 
-```bash
-cd /mnt/Storage/Server/Services/Auto-Torrent
-cat context/AI_HANDOFF.md
-cat context/CURRENT_STATE.md
-cat context/HISTORY.md
-cat context/TEST_RESULTS.md
-cat context/KNOWN_ISSUES.md
-git status --short --branch
-```
+**PASS for supervised, approval-gated production use.**
 
-Never start a second discovery scan until checking:
+GitHub Actions passed all four Python versions (3.10–3.13). Each version ran
+190 offline tests and passed `compileall`. The engineering scope is frozen.
+Do not create another feature stage or build the media-kind sidecar just to
+delay the release.
 
-```bash
-pgrep -af 'auto_torrent.py discover'
-```
+This is not a claim that unattended bulk approval or autonomous TorBox
+submission is safe. The application is designed around review and explicit
+operator control.
 
-## Safe next actions
+## Safe operating path
 
-1. AnimeTosho DNS was checked and still failed to resolve at the last check:
-   ```bash
-   getent hosts feed.animetosho.org
-   ```
-2. The current anime plan/report were inspected; all five plan rows are
-   `approved=review`. Do not submit them.
-3. The new title/alias gate has already been tested with a bounded live scan.
-   The previous output backup is
-   `/tmp/opencode/anime-discovery-before-relevance-test-20261205-085847-dee9b4`.
-   Do not start another scan without first preserving the current output too.
-   Current anime output uses title-filter version 1 and has 5 review-only rows.
-4. Do not submit anime output through the manga submitter.
-5. Keep manga Tag Sync disabled until a non-empty reviewed manga plan exists.
-6. Do not perform any live TorBox mutation without fresh explicit approval.
-7. Reuse `lists/manga/test-list.md` (50 unique random titles, seed `20261205`)
-   for upcoming manga testing. The latest isolated scan completed at
-   `/tmp/opencode/discovery-manga-test-list-20261205`, but predates the archive
-   filter; do not rely on its four rows for packaging review.
-8. The first run is preserved at
-   `/tmp/opencode/discovery-manga-test-list-before-alias-fix-20261205-095712-ae1895`.
-   It exposed a single-word alias false positive corrected in commit `9e7003b`;
-   the rerun had zero `Stalker` candidates and rejected 31 ambiguous results.
-9. The production list has 782 non-comment rows / 780 unique parsed titles.
-   Do not assume the 50-title test authorizes a full production-list scan.
-10. For future smoke tests, use `--output-dir` so shared reports and catalogue
-    state are not overwritten.
-11. Manga plans now require inspected direct `.cbr`/`.cbz` files; `.zip`,
-    `.rar`, `.7z`, PDFs, and unverified formats are excluded. This is covered
-    by 74 local tests, but no fresh live scan has yet validated the rule. Use
-    `--max-inspect` up to 25 if the default five inspected candidates leave
-    packaging unverified.
+1. Start with `./start.sh` and use the dashboard.
+2. For a fresh manga acquisition, prefer **Lazy Mode** when its per-release
+   confirmation flow is appropriate. It asks you to approve each
+   requested-title/release-title pair; prompts default to **No**.
+3. Review the exact work, edition, language confidence, coverage evidence,
+   seeders, and file list. Do not approve a candidate merely because its title
+   looks similar.
+4. Manga acquisition candidates must have direct `.cbz` or `.cbr` files
+   with hash-bound file-tree evidence. Unsupported, unknown, or unverified
+   packaging remains excluded.
+5. Run the dry-run preview and inspect the exact eligible hashes before any
+   live action. Live TorBox submissions, tagging, queue control, and deletion
+   remain separate operator decisions.
 
-## If modifying code
+## Known boundaries
 
-- Add or update tests.
-- Run:
-  ```bash
-  python3 -m unittest discover -s tests
-  python3 -m py_compile auto_torrent.py modules/bencode.py modules/intelligence.py modules/manga.py
-  git diff --check
-  ```
-- Update `AI_HANDOFF.md`, `CURRENT_STATE.md`, `TEST_RESULTS.md`, and
-  `KNOWN_ISSUES.md`.
-- Add a dated entry to `HISTORY.md`.
-- Use a detailed commit message.
-- Push only after verifying the working tree and tests.
+- The source list has 782 records: 372 contain explicit media hints, 410 have
+  no recognized hint, and 46 contain multiple hint categories. These are text
+  hints, not verified media classifications. Unknown/mixed rows need human
+  review.
+- Six cross-record alias collision groups remain quarantined from automated
+  matching. Do not unquarantine them by guesswork.
+- The offline suite does not verify current indexer availability, the local
+  server's runtime data, archive byte integrity/readability, or live TorBox
+  account state.
+- A successful TorBox submission means the request was accepted; it does not
+  mean the download has completed or that every archive is readable.
+- Runtime `database/`, `cache/`, and `auth/` remain local/ignored state.
+  Never overwrite or delete them as part of a code update.
 
-## If resuming the interrupted full manga scan
+## Engineering stop rule
 
-The prior full scan used `manga-clean.txt`, not the production `list.md`.
-Inspect `database/discovery/manga/scan_state.backup-*.json` and the current
-`scan_progress.json` first. Do not blindly resume or overwrite the current
-smoke outputs.
+No further engineering stage is planned. Fix only a reproducible defect found
+during real supervised use, add a regression test, and rerun CI. Do not launch
+another catalogue audit, full-list scan, sidecar project, or feature expansion
+without a concrete operational reason.
+
+No live TorBox mutation or local-server operation is authorized by this
+handoff.

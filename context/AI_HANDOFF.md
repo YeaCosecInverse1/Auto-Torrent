@@ -1,20 +1,25 @@
 # AI Handoff Memory — Auto-Torrent
 
-## Latest completed review — Stage 16 media-kind source-list audit (2026-12-23)
+## Final release decision — 2026-12-23
 
-- Audited explicit media hints in all 782 source records. Report:
-  `context/MEDIA_KIND_AUDIT.md`.
-- 372 rows contain at least one recognized media hint; 406
-  have none; 46 contain multiple hint categories. There are
-  103 rows with an anime marker and no manga/film marker.
-- Confirmed the source identity schema has no authoritative media kind,
-  alias provenance/type, or edition relation. Discovery's run-level media
-  parameter and provider category checks do not establish each source row's
-  intended media type.
-- No source row was changed and no classification was inferred. No live
-  provider, production scan, runtime DB, archive, or TorBox action occurred.
-- Next exact action: design a reviewable, additive media-kind sidecar keyed by
-  stable source record ID. Unknown remains unknown; do not auto-classify.
+- Engineering scope is frozen for v1. No further feature stage or media-kind
+  sidecar is required before supervised use.
+- Latest code-validation commit: `7abe4db9d05edeac769884ed5daa544c51c2cbb3`. GitHub Actions run #64 passed
+  all four Python versions (3.10–3.13): 190 offline tests passed per version
+  and `compileall` passed on every version.
+- The source-list inventory contains 782 records: 372 have at least one
+  explicit media hint, 410 have none, and 46 have multiple hint categories.
+  The 46 are a subset of the 372; these are textual hints, not classifications.
+- The manga source list remains mixed/ambiguous. Do not auto-classify unknown
+  records or unquarantine colliding aliases. Use the approval-gated workflow
+  and inspect each requested-title/release-title pair before approval.
+- Release decision: production-ready for supervised, approval-gated operation.
+  It is not certified for unattended bulk approval or autonomous submission.
+- No current live-provider sweep, local-server test, archive-content validation,
+  or TorBox mutation was performed by this GitHub review.
+- This release decision supersedes historical “next stage” instructions below.
+  Do not start another feature stage unless real production use exposes a
+  reproducible blocker.
 
 ## Latest verified engineering work — Stage 15 Unicode-aware AniList matching (2026-12-23)
 

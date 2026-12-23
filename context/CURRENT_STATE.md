@@ -1,17 +1,22 @@
 # Current State
 
-## 2026-12-23 Stage 16 media-kind source-list audit (completed)
+## 2026-12-23 Final release gate — PASS
 
-- Audited explicit media markers across all 782 source records. See
-  `context/MEDIA_KIND_AUDIT.md`.
-- 372 rows have an explicit media hint; 410 have no
-  recognized hint; 46 have multiple hint categories.
-- Source identity records do not carry an authoritative media kind. Discovery
-  filters candidate categories but cannot validate intended media type per
-  source row.
-- No classifications or source-list edits were made. Next: design an
-  approval-based media-kind sidecar; unknown entries must stay unknown.
-
+- The engineering scope is frozen. No additional feature stage or media-kind
+  sidecar is required for v1 supervised use.
+- Latest code-validation commit: `7abe4db9d05edeac769884ed5daa544c51c2cbb3`. GitHub Actions run #64 passed
+  all four Python versions (3.10–3.13), with 190 offline tests and successful
+  compileall on each version.
+- The 782-record source list has 372 records with explicit media hints,
+  410 without a recognized hint, and 46 with multiple hint categories.
+  Multiple-hint rows overlap the 372; hints are not verified classifications.
+- Release status: production-ready for supervised, approval-gated operation.
+  It is not an unattended auto-approval or autonomous-submission release.
+- Unknown/mixed media records and the six ambiguous alias collision groups
+  remain review-only/quarantined. Resolve them only through deliberate human
+  review, not automatic inference.
+- GitHub validation does not test the user's local runtime, live indexers,
+  archive bytes, or live TorBox account state.
 
 ## 2026-12-23 Stage 15 Unicode-aware AniList title similarity (verified)
 

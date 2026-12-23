@@ -1,5 +1,20 @@
 # Test and Observation Results
 
+## 2026-12-23 Final release CI — PASS
+
+Validation: GitHub Actions run #64, tested code commit
+`7abe4db9d05edeac769884ed5daa544c51c2cbb3`.
+
+- Python 3.10, 3.11, 3.12, and 3.13 matrix: all four jobs succeeded.
+- Full offline suite: 190 tests passed on each version (760 executions total).
+- `python -m compileall -q auto_torrent.py modules tests`: passed on all four.
+- All workflow steps completed successfully; no failed matrix jobs.
+- This validates offline code/tests only. It does not exercise live indexers,
+  the local server, archive bytes, or the TorBox account.
+- Release scope is frozen for supervised, approval-gated use. No further
+  feature stage is required before operating under the documented review
+  controls.
+
 ## 2026-12-23 Stage 16 media-kind inventory observation
 
 - Static scan of the current source list found 782 records:
