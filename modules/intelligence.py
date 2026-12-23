@@ -2480,6 +2480,9 @@ class DiscoveryEngine:
                     if rel.curated_tier == "seadex_best" and rel.coverage_basis == "none": reason = "curated_seadex_best_reference_verify_tracker_and_coverage"
                     if rel.language == "unknown": reason += "; language_unknown_manual_review"
                     if rel.seeders is None and rel.cached is not True: reason += "; availability_unknown"
+                    file_summary = rel.raw.get("file_summary") or {}
+                    if file_summary.get("mixed_content"):
+                        reason += "; mixed_torrent_content_manual_review"
                     selected_rows.append({
                         "manga": entry["display_name"], "bucket": "discovery", "role": "primary",
                         "approved": "review", "verified": "false", "review_reason": reason,
