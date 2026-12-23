@@ -5,7 +5,7 @@
 - Audited explicit media markers across all 782 source records. See
   `context/MEDIA_KIND_AUDIT.md`.
 - 372 rows have an explicit media hint; 410 have no
-  recognized hint; 47 have multiple hint categories.
+  recognized hint; 46 have multiple hint categories.
 - Source identity records do not carry an authoritative media kind. Discovery
   filters candidate categories but cannot validate intended media type per
   source row.
