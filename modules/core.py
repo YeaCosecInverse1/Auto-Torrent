@@ -67,6 +67,13 @@ def extract_hash_from_magnet(magnet: str) -> str:
     return normalize_info_hash(m.group(1)) if m else ""
 
 
+def hash_only_magnet(info_hash: str) -> str:
+    normalized = normalize_info_hash(info_hash)
+    if not normalized:
+        raise ValueError("A valid BitTorrent info-hash is required to build a magnet link")
+    return f"magnet:?xt=urn:btih:{normalized}"
+
+
 def parse_size_bytes(size_str: str) -> int:
     m = SIZE_RE.match(size_str or "")
     if not m:

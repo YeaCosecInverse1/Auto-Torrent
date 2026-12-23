@@ -501,6 +501,11 @@ auth/prowlarr.key
 The application can also use `TORBOX_API_KEY` and `PROWLARR_API_KEY`
 environment variables.
 
+If a credential may have been committed at any point, revoke or rotate it
+immediately. Deleting a file in a later commit does not remove it from Git
+history. Discovery stores only hash-only magnets so tracker passkeys are not
+carried into its response cache or generated plans.
+
 ---
 
 ## 10. Settings
@@ -551,6 +556,10 @@ source-code clutter and should be backed up separately.
 
 The repository contains the application code, launcher, lists, and tests. It
 does not require your personal database or credentials to be committed.
+Malformed submission journals fail closed rather than being treated as empty.
+If TorBox may have accepted a request whose response timed out, the journal
+marks the outcome unknown and blocks retries until you check TorBox by
+info-hash and reconcile the journal.
 
 ### Important local files
 

@@ -1,5 +1,22 @@
 # Chronological History
 
+## 2026-12-23 — Harden audit findings and remove root archives
+
+- Tightened title-prefix matching and added regressions for the reported
+  unrelated-title cases, while retaining explicit volume, chapter, episode,
+  and quality release boundaries.
+- Submission transport failures now persist an unknown outcome and stop later
+  retries; invalid progress journals fail closed.
+- Discovery response-cache magnets are reduced to info-hash-only links,
+  including a migration that scrubs existing cache rows and discards malformed
+  rows.
+- Removed the two root archive files from the current branch without opening
+  them. Git history was not rewritten; possible credentials still need
+  provider-side rotation, and the earlier live batch still needs account/journal
+  reconciliation before retry.
+- 130 offline tests passed; compilation and diff checks passed. No live TorBox
+  action or Discovery scan was performed.
+
 ## 2026-12-23 — Require per-release identity review in Lazy Mode
 
 - The user-provided full-run excerpt showed wrong-title selections and a

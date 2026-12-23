@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import csv
+import http.client
 import hashlib
 import json
 import queue
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -40,6 +42,14 @@ class TorBoxRateLimitError(RuntimeError):
 
 class TorBoxAuthError(RuntimeError):
     """Raised on HTTP 401/403 authentication or plan restriction errors."""
+
+
+class ProgressJournalError(RuntimeError):
+    """Raised when a submission journal cannot be trusted."""
+
+
+class SubmissionOutcomeUnknownError(RuntimeError):
+    """Raised when an earlier TorBox submission may have succeeded."""
 
 
 COMPLETED_PROGRESS_STATUSES = frozenset({
@@ -720,10 +730,17 @@ def load_progress(prog_path: Path, source_hint: str = "") -> dict[str, Any]:
     if prog_path.is_file():
         try:
             loaded = json.loads(prog_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                prog.update(loaded)
-        except Exception:
-            pass
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ProgressJournalError(
+                f"Cannot read submission journal {prog_path}; refusing to treat it as empty: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
+        if not isinstance(loaded, dict) or not isinstance(loaded.get("submitted"), list):
+            raise ProgressJournalError(
+                f"Submission journal {prog_path} has an invalid structure; "
+                "preserve it and repair it before retrying."
+            )
+        prog.update(loaded)
     return prog
 
 
@@ -750,6 +767,19 @@ def load_eligible_rows(
     with manifest_path.open("r", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     prog = load_progress(prog_path, str(manifest_path))
+    uncertain = [
+        normalize_info_hash(str(item.get("info_hash", "")))
+        for item in prog["submitted"]
+        if isinstance(item, dict)
+        and item.get("status") == "submission_outcome_unknown"
+    ]
+    uncertain = [info_hash for info_hash in uncertain if info_hash]
+    if uncertain:
+        raise SubmissionOutcomeUnknownError(
+            "A prior TorBox submission may have succeeded but its response was lost "
+            f"(hashes: {', '.join(uncertain)}). Check the TorBox account by hash before "
+            "retrying; reconcile the journal only after confirming the outcome."
+        )
     already_done = extract_completed_hashes(prog)
 
     allowed_roles = {"primary"}
@@ -976,10 +1006,14 @@ def run_submit_waves(
         print(f"Error: manifest.csv not found in {db_dir} (run `export` first)", file=sys.stderr)
         return 2
 
-    eligible, _prog = load_eligible_rows(
-        manifest_path, prog_path, archive_cache_dir=archive_cache_dir,
-        include_addons=include_addons, include_backups=include_backups,
-    )
+    try:
+        eligible, _prog = load_eligible_rows(
+            manifest_path, prog_path, archive_cache_dir=archive_cache_dir,
+            include_addons=include_addons, include_backups=include_backups,
+        )
+    except (ProgressJournalError, SubmissionOutcomeUnknownError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 5
 
     # The current intelligence selection controls the keep-tag. The legacy
     # approved manifest still controls submissions, but cannot broaden the
@@ -1209,6 +1243,38 @@ def run_submit_waves(
                 except Exception as catalogue_exc:
                     logger.log(f"  [WARN catalogue] Could not journal {row.get('title') or row.get('info_hash')}: {type(catalogue_exc).__name__}: {catalogue_exc}")
 
+            def submit_with_unknown_outcome_guard(
+                row: dict[str, str],
+                mode_used: str,
+                *,
+                add_only_if_cached: bool,
+                as_queued: bool,
+            ) -> dict[str, Any] | None:
+                try:
+                    return client.create_torrent(
+                        row["magnet"],
+                        name=row["title"],
+                        add_only_if_cached=add_only_if_cached,
+                        as_queued=as_queued,
+                        seed=torbox_seed_mode if as_queued else None,
+                    )
+                except (
+                    urllib.error.URLError,
+                    TimeoutError,
+                    OSError,
+                    http.client.HTTPException,
+                ) as exc:
+                    error = f"{type(exc).__name__}: {exc}"[:500]
+                    record_progress(
+                        row, "submission_outcome_unknown", mode_used,
+                        {"error": error},
+                    )
+                    logger.log(
+                        f"[HALT: submission outcome unknown] {row.get('title') or row['info_hash']}: "
+                        f"{error}. Check TorBox by info-hash before retrying."
+                    )
+                    return None
+
             def update_async_tag_status(
                 row: dict[str, str], progress_status: str, mode_used: str,
                 res: dict[str, Any], tag_status: str,
@@ -1403,7 +1469,12 @@ def run_submit_waves(
                         logger.log(f"  [skip-in-account] {label} ({r.get('bucket', '')})")
                         continue
 
-                    res = client.create_torrent(r["magnet"], name=r["title"], add_only_if_cached=True, as_queued=False)
+                    res = submit_with_unknown_outcome_guard(
+                        r, "cached-only", add_only_if_cached=True, as_queued=False
+                    )
+                    if res is None:
+                        final_rc = 5
+                        break
                     outcome = res["outcome"]
                     if outcome == "submitted":
                         wave_cached += 1
@@ -1530,13 +1601,12 @@ def run_submit_waves(
                         wave_in_account += 1
                         continue
 
-                    res = client.create_torrent(
-                        r["magnet"],
-                        name=r["title"],
-                        add_only_if_cached=False,
-                        as_queued=True,
-                        seed=torbox_seed_mode,
+                    res = submit_with_unknown_outcome_guard(
+                        r, "queue-uncached", add_only_if_cached=False, as_queued=True
                     )
+                    if res is None:
+                        final_rc = 5
+                        break
                     outcome = res["outcome"]
                     if outcome == "submitted":
                         wave_uncached += 1

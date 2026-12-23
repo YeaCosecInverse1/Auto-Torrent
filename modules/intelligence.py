@@ -32,6 +32,7 @@ from .core import (
     USER_AGENT,
     atomic_write_text,
     extract_hash_from_magnet,
+    hash_only_magnet,
     normalize_info_hash,
     parse_size_bytes,
     format_size_bytes,
@@ -416,46 +417,45 @@ def _candidate_matches_titles(
     *,
     allow_single_token: bool = True,
 ) -> bool:
-    """Require a meaningful title/alias match before expensive inspection or planning."""
-    candidate_normal = _normal(candidate_title)
-    candidate_tokens = set(candidate_normal.split())
-    # One-word names are especially vulnerable to incidental prose matches
-    # ("Real" in "a real climax"). Treat them as the leading work title, not
-    # as a keyword that may appear anywhere in a release description.
+    """Require a title/alias phrase at the release-title prefix."""
     candidate_core = re.sub(
         r"^(?:\s*\[[^\]]+\]\s*)+", "", candidate_title or ""
     ).strip()
-    candidate_core_tokens = _normal(candidate_core).split()
-    candidate_unicode = re.sub(
-        r"[^\w]+", "", unicodedata.normalize("NFKC", candidate_title or "").casefold()
-    )
+    candidate_normalized = unicodedata.normalize("NFKC", candidate_core).casefold()
+    candidate_matches = list(re.finditer(r"[^\W_]+", candidate_normalized))
+    candidate_tokens = [match.group() for match in candidate_matches]
+    release_markers = {
+        "v", "vol", "volume", "volumes", "ch", "chapter", "c", "ep", "episode",
+        "complete", "completed", "digital", "english", "official",
+        "translation", "scan", "scans", "cbz", "cbr", "manga", "colored",
+        "color", "edition", "batch", "omnibus", "1080p", "720p", "2160p",
+        "480p", "bluray", "web", "hdtv", "x264", "x265", "h264", "h265",
+        "hevc", "av1",
+    }
     for reference in reference_titles:
         reference = str(reference or "").strip()
         if not reference:
             continue
-        reference_unicode = re.sub(
-            r"[^\w]+", "", unicodedata.normalize("NFKC", reference).casefold()
-        )
-        # _normal is Latin-only; retain explicit native-script aliases for titles
-        # that do not have a Latin-script release name.
-        if any(ord(char) > 127 and char.isalnum() for char in reference):
-            if len(reference_unicode) >= 2 and reference_unicode in candidate_unicode:
-                return True
-
-        tokens = _title_match_tokens(reference)
-        if len(tokens) == 1:
-            # Ignore broad one-word names when the caller has a more specific
-            # compound input alias; otherwise an AniList synonym can match an
-            # unrelated title that merely contains the same common word. Even
-            # when allowed, require it near the release-title prefix.
-            token = next(iter(tokens))
-            if (
-                allow_single_token
-                and token in candidate_tokens
-                and token in candidate_core_tokens[:5]
-            ):
-                return True
-        elif tokens and tokens.issubset(candidate_tokens):
+        reference_normalized = unicodedata.normalize("NFKC", reference).casefold()
+        reference_tokens = re.findall(r"[^\W_]+", reference_normalized)
+        if not reference_tokens or len(reference_tokens) == 1 and not allow_single_token:
+            continue
+        if candidate_tokens[:len(reference_tokens)] != reference_tokens:
+            continue
+        if reference_normalized.rstrip().endswith("°"):
+            phrase_end = candidate_matches[len(reference_tokens) - 1].end()
+            if not candidate_normalized[phrase_end:].lstrip().startswith("°"):
+                continue
+        remainder = candidate_tokens[len(reference_tokens):]
+        if not remainder:
+            return True
+        next_token = remainder[0]
+        if (
+            next_token in release_markers
+            or next_token.isdigit()
+            or re.fullmatch(r"(?:v|vol|volume|ch|chapter|c|ep|episode)\d+(?:\.\d+)?", next_token)
+            or re.fullmatch(r"s\d{1,2}(?:e\d{1,4})?|e\d{1,4}", next_token)
+        ):
             return True
     return False
 
@@ -509,7 +509,9 @@ class Release:
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        value = asdict(self)
+        value["magnet"] = hash_only_magnet(self.info_hash)
+        return value
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "Release":
@@ -626,6 +628,60 @@ class ResponseCache:
         with sqlite3.connect(self.path) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS responses (cache_key TEXT PRIMARY KEY, fetched INTEGER NOT NULL, body TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS cache_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.commit()
+        self._scrub_cached_magnets()
+
+    @staticmethod
+    def _sanitize_magnet_fields(value: Any) -> tuple[Any, bool]:
+        changed = False
+        if isinstance(value, list):
+            sanitized = []
+            for item in value:
+                clean, item_changed = ResponseCache._sanitize_magnet_fields(item)
+                sanitized.append(clean)
+                changed = changed or item_changed
+            return sanitized, changed
+        if not isinstance(value, dict):
+            return value, False
+        sanitized = {}
+        info_hash = normalize_info_hash(str(value.get("infoHash") or ""))
+        for key, item in value.items():
+            if str(key).casefold() in {"magnet", "magneturl"} and isinstance(item, str):
+                magnet_hash = extract_hash_from_magnet(item) or info_hash
+                clean = hash_only_magnet(magnet_hash) if magnet_hash else ""
+                sanitized[key] = clean
+                changed = changed or clean != item
+            else:
+                clean, item_changed = ResponseCache._sanitize_magnet_fields(item)
+                sanitized[key] = clean
+                changed = changed or item_changed
+        return sanitized, changed
+
+    def _scrub_cached_magnets(self) -> None:
+        with sqlite3.connect(self.path) as db:
+            row = db.execute(
+                "SELECT value FROM cache_metadata WHERE key='magnet_scrub_version'"
+            ).fetchone()
+            if row and row[0] == "1":
+                return
+            records = db.execute("SELECT cache_key, fetched, body FROM responses").fetchall()
+            for key, fetched, body in records:
+                try:
+                    value = json.loads(body)
+                except json.JSONDecodeError:
+                    db.execute("DELETE FROM responses WHERE cache_key=?", (key,))
+                    continue
+                sanitized, changed = self._sanitize_magnet_fields(value)
+                if changed:
+                    db.execute(
+                        "UPDATE responses SET body=? WHERE cache_key=?",
+                        (json.dumps(sanitized, ensure_ascii=False, separators=(",", ":")), key),
+                    )
+            db.execute(
+                "INSERT INTO cache_metadata(key,value) VALUES('magnet_scrub_version','1') "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+            )
             db.commit()
 
     def get(self, key: str) -> Any | None:
@@ -634,12 +690,17 @@ class ResponseCache:
         if not row or int(time.time()) - int(row[0]) > self.ttl:
             return None
         try:
-            return json.loads(row[1])
+            value = json.loads(row[1])
         except json.JSONDecodeError:
             return None
+        sanitized, changed = self._sanitize_magnet_fields(value)
+        if changed:
+            self.put(key, sanitized)
+        return sanitized
 
     def put(self, key: str, value: Any) -> None:
-        body = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        sanitized, _changed = self._sanitize_magnet_fields(value)
+        body = json.dumps(sanitized, ensure_ascii=False, separators=(",", ":"))
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO responses(cache_key,fetched,body) VALUES(?,?,?) ON CONFLICT(cache_key) DO UPDATE SET fetched=excluded.fetched, body=excluded.body", (key, int(time.time()), body))
             db.commit()
@@ -1225,7 +1286,7 @@ class ProwlarrSource(CachedSource):
             if not ih or not title:
                 continue
             tracker = str(indexer.get("name", "Prowlarr"))
-            magnet = str(r.get("magnetUrl", "") or "")
+            magnet = hash_only_magnet(ih)
             seed = _safe_int(r.get("seeders"))
             lang, note = language_from_title(title, media, tracker.casefold())
             out.append(Release(title, ih, tracker.casefold().replace(" ", "_"), page_url=str(r.get("guid", "")),
@@ -1922,7 +1983,7 @@ class DiscoveryEngine:
                         "seeders": "" if rel.seeders is None else rel.seeders,
                         "cached": "" if rel.cached is None else rel.cached,
                         "editions": ", ".join(rel.quality_tags), "info_hash": rel.info_hash,
-                        "magnet": rel.magnet or f"magnet:?xt=urn:btih:{rel.info_hash}", "nyaa_url": rel.page_url,
+                        "magnet": hash_only_magnet(rel.info_hash), "nyaa_url": rel.page_url,
                         "manga_archive_verified": str(
                             (rel.raw.get("manga_archive_policy") or {}).get("accepted") is True
                         ).lower(),
@@ -1962,7 +2023,7 @@ class DiscoveryEngine:
                         "curated_tier": rel.curated_tier, "language": rel.language, "seeders": rel.seeders,
                         "availability": availability_label(rel, min_seeders), "quality_tags": ", ".join(rel.quality_tags),
                         "coverage_units": ", ".join(rel.coverage_units), "info_hash": rel.info_hash,
-                         "magnet": rel.magnet, "page_url": rel.page_url, "notes": "; ".join(rel.notes),
+                         "magnet": hash_only_magnet(rel.info_hash), "page_url": rel.page_url, "notes": "; ".join(rel.notes),
                          "selection_reason": entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, ""),
                          "manga_archive_verified": str(archive_policy.get("accepted") is True).lower(),
                          "manga_archive_formats": ", ".join(archive_policy.get("accepted_extensions", []))})

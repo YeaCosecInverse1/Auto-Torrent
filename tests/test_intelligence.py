@@ -6,6 +6,7 @@ import io
 import json
 import socket
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -133,6 +134,28 @@ class CoverageParsingTests(unittest.TestCase):
             ["Stalker", "Stalker (1979 film)", "Сталкер"],
             allow_single_token=False,
         ))
+
+    def test_title_matcher_rejects_ambiguous_partial_series_names(self):
+        mismatches = (
+            ("Monster Musume", ["Monster"]),
+            ("Real Account v01", ["Real"]),
+            ("One Piece Party", ["One Piece"]),
+            ("The Demon Sword Master of Excalibur Academy", ["Gosu"]),
+            ("Kingdom Hearts", ["Kingdom"]),
+            ("2.5 Jigen no Ririsa", ["No. 5"]),
+            ("Umineko", ["When They Cry"]),
+            ("Maria Holic", ["xxxHOLiC"]),
+            ("Spiral", ["Uzumaki"]),
+        )
+        for candidate, titles in mismatches:
+            with self.subTest(candidate=candidate):
+                self.assertFalse(_candidate_matches_titles(candidate, titles))
+
+        self.assertTrue(_candidate_matches_titles(
+            "[Group] One Piece v01", ["One Piece"]
+        ))
+        self.assertFalse(_candidate_matches_titles("Gintama v01", ["Gintama°"]))
+        self.assertTrue(_candidate_matches_titles("Gintama° v01", ["Gintama°"]))
 
     def test_single_word_title_matches_prefix_not_incidental_prose(self):
         self.assertTrue(_candidate_matches_titles(
@@ -531,6 +554,34 @@ class CacheTests(unittest.TestCase):
             cache = ResponseCache(Path(td) / "responses.sqlite3", ttl=30)
             cache.put("key", {"result": [1, 2, 3]})
             self.assertEqual(cache.get("key"), {"result": [1, 2, 3]})
+
+    def test_response_cache_redacts_magnets_on_write_and_migrates_existing_rows(self):
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "responses.sqlite3"
+            secret_magnet = (
+                "magnet:?xt=urn:btih:" + "a" * 40
+                + "&tr=https%3A%2F%2Ftracker.example%2Fannounce%3Fpasskey%3Dfake-secret"
+            )
+            with sqlite3.connect(path) as db:
+                db.execute(
+                    "CREATE TABLE responses (cache_key TEXT PRIMARY KEY, fetched INTEGER NOT NULL, body TEXT NOT NULL)"
+                )
+                db.execute(
+                    "INSERT INTO responses VALUES(?,?,?)",
+                    ("legacy", int(time.time()), json.dumps([{"infoHash": "a" * 40, "magnetUrl": secret_magnet}])),
+                )
+
+            cache = ResponseCache(path, ttl=30)
+            expected = "magnet:?xt=urn:btih:" + "a" * 40
+            self.assertEqual(cache.get("legacy"), [{"infoHash": "a" * 40, "magnetUrl": expected}])
+            cache.put("new", {"magnetUrl": secret_magnet})
+            self.assertEqual(cache.get("new"), {"magnetUrl": expected})
+
+            with sqlite3.connect(path) as db:
+                stored = " ".join(row[0] for row in db.execute("SELECT body FROM responses"))
+            self.assertNotIn("fake-secret", stored)
 
     def test_anilist_attempt_count_includes_failed_queries(self):
         with tempfile.TemporaryDirectory() as td:

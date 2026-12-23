@@ -8,7 +8,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from modules.tagging import load_selection_hashes, run_manga_tag_sync
-from modules.torbox import TorBoxClient, load_eligible_rows, run_submit_waves
+from modules.torbox import (
+    ProgressJournalError,
+    SubmissionOutcomeUnknownError,
+    TorBoxClient,
+    load_eligible_rows,
+    load_progress,
+    run_submit_waves,
+)
 
 
 H1 = "0123456789abcdef0123456789abcdef01234567"
@@ -292,6 +299,55 @@ class SyncWorkflowTests(unittest.TestCase):
 
 
 class SubmitAutoTagTests(unittest.TestCase):
+    def test_corrupt_progress_journal_fails_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "progress.json"
+            for content in ("{not valid json", "[]", '{"submitted":{}}'):
+                with self.subTest(content=content):
+                    path.write_text(content, encoding="utf-8")
+                    with self.assertRaises(ProgressJournalError):
+                        load_progress(path)
+
+    def test_timeout_records_unknown_outcome_and_blocks_retry(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "database" / "manga"
+            db.mkdir(parents=True)
+            manifest = db / "manifest.csv"
+            with manifest.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "manga", "title", "info_hash", "magnet", "approved", "role",
+                    "cached", "manga_archive_verified", "manga_archive_formats",
+                ])
+                writer.writeheader()
+                writer.writerow({
+                    "manga": "Test Manga", "title": "Test Manga v01", "info_hash": H1,
+                    "magnet": f"magnet:?xt=urn:btih:{H1}", "approved": "yes",
+                    "role": "primary", "cached": "True",
+                    "manga_archive_verified": "true", "manga_archive_formats": "cbz",
+                })
+            cache_archive_tree(root, H1, "Test Manga/Volume 01.cbz")
+
+            class TimeoutClient:
+                def get_mylist(self, **kwargs):
+                    return []
+                def create_torrent(self, *args, **kwargs):
+                    raise TimeoutError("response timed out")
+
+            rc = run_submit_waves(
+                db, lock_path=root / "locks" / "submit.lock",
+                log_dir=root / "logs", execute=True, mode="cached-only",
+                repeat=False, max_uncached=1, cooldown_minutes=1,
+                max_batches=1, include_addons=True, include_backups=False,
+                check_mylist=True, submit_delay=0, uncached_delay=0,
+                client=TimeoutClient(),
+            )
+            self.assertNotEqual(rc, 0)
+            journal = load_progress(db / "progress.json")
+            self.assertEqual(journal["submitted"][0]["status"], "submission_outcome_unknown")
+            with self.assertRaises(SubmissionOutcomeUnknownError):
+                load_eligible_rows(manifest, db / "progress.json")
+
     def test_new_cached_submission_is_tagged_and_tag_status_is_journaled(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

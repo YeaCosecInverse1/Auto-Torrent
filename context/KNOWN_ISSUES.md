@@ -1,5 +1,18 @@
 # Known Issues and Risks
 
+## 2026-12-23 audit remediation follow-up
+
+- The root archives were removed from the current branch without inspection,
+  but prior Git commits may still contain them. No history rewrite was
+  performed. Rotate any credentials that may have been stored there and
+  request provider-side/history purge separately if required.
+- The exact result of the user's earlier live TorBox run remains unknown because
+  its original progress journal and account state are unavailable here. Check
+  TorBox by info-hash before retrying or cleaning up that run.
+- A new `submission_outcome_unknown` journal record intentionally blocks
+  subsequent submissions until an operator verifies whether TorBox accepted
+  the request and repairs/reconciles the journal.
+
 ## 2026-12-22 title knowledge collection blocked by network
 
 - The new `title-knowledge` command is implemented and its parsing, checkpoint,

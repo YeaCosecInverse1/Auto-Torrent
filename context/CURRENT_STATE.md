@@ -2,6 +2,26 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 audit remediation
+
+- Tightened candidate title matching to require a contiguous title prefix and
+  an explicit release boundary; regressions cover reported unrelated-series
+  examples while preserving recognized volume/episode/quality markers.
+- TorBox network failures during create-torrent calls are journaled as
+  `submission_outcome_unknown`; later runs refuse retries until the operator
+  checks the account by info-hash. Invalid or unreadable progress journals now
+  fail closed.
+- Prowlarr tracker magnet URLs are reduced to info-hash-only magnets before
+  caching or serialization, and existing response-cache entries are scrubbed.
+  Malformed cache rows are discarded during migration.
+- Removed `Archive.7z` and `Archive.rar` from the current branch without
+  extracting or inspecting them. This does not purge Git history. Rotate any
+  credentials that may have been included; do not retry the separately
+  reported live batch until its original journal and TorBox account state are
+  reconciled.
+- Full offline suite: 130 tests passed. Compilation and `git diff --check`
+  passed. Submission tests use fake clients; no live TorBox call or scan ran.
+
 ## 2026-12-23 Lazy Mode identity review gate
 
 - The user supplied a log excerpt from a full Discovery/Lazy Mode run showing

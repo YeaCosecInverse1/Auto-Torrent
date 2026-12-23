@@ -2,6 +2,24 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 audit remediation
+
+Validation:
+
+```text
+python -m unittest discover -s tests -q
+Ran 130 tests ... OK
+python -m compileall -q modules tests auto_torrent.py
+git diff --check
+```
+
+Added regression coverage for ambiguous title-prefix mismatches, malformed
+submission journals, timeout/unknown-outcome retry blocking, and removal of
+tracker passkeys from new and pre-existing response-cache magnets. TorBox
+submission tests use fake clients. Removed root archives from the current
+branch without inspecting contents; Git history was not rewritten. No live
+TorBox action or Discovery scan was performed.
+
 ## 2026-12-23 Lazy Mode title-identity review gate
 
 Validation:
