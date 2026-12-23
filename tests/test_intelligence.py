@@ -185,7 +185,7 @@ class CoverageParsingTests(unittest.TestCase):
                     parse_bencode_torrent_files(torrent)
 
     def test_torrent_parser_requires_positive_file_limit(self):
-        info = b"d4:name4:test"
+        info = b"d4:name4:test" + b"e"
         torrent = b"d4:info" + info + b"e"
         for limit in (0, -1, True):
             with self.subTest(limit=limit):
