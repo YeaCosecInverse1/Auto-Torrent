@@ -1,5 +1,19 @@
 # Chronological History
 
+## 2026-12-23 — Preserve identity symbols in candidate title matching (Stage 14)
+
+- Fixed a false-positive where a symbol-qualified candidate title could match
+  a base work after punctuation-insensitive tokenization discarded a trailing
+  Unicode symbol before a volume/chapter marker.
+- The matcher now requires trailing Unicode symbols to agree. Added
+  Jujutsu Kaisen ≡ and Gintama° regressions while retaining normal chapter
+  marker matching.
+- Bumped `title_filter_version` to 4 to invalidate old Discovery checkpoints.
+- CI run #57 passed 188 offline tests on Python 3.10–3.13 and compileall on all
+  four versions. No live provider, production scan, runtime DB, archive, or
+  TorBox action was performed.
+
+
 ## 2026-12-23 — Offline manga catalogue identity audit (Stage 13)
 
 - Audited all 782 non-comment source records without modifying the list.

@@ -1,5 +1,23 @@
 # Test and Observation Results
 
+## 2026-12-23 Stage 14 title identity-symbol matching
+
+Validation: GitHub Actions run #57, commit
+a91d85b10e71c41778364ef688a54c50f5ef931c.
+
+- Python 3.10, 3.11, 3.12, and 3.13 matrix: all passed.
+- Full offline suite: 188 tests passed on each matrix version.
+- `python -m compileall -q auto_torrent.py modules tests`: passed on all
+  four versions.
+- Regression coverage proves that `Jujutsu Kaisen ≡ c01` is rejected for the
+  base title, accepted for the symbol-qualified title, and that
+  `Gintama°` cannot be confused with `Gintama`. Ordinary chapter-marked
+  base titles remain accepted.
+- `title_filter_version` advanced from 3 to 4.
+- No live provider, production Discovery scan, runtime database migration,
+  archive extraction, or TorBox operation was performed.
+
+
 ## 2026-12-23 Stage 13 offline catalogue audit
 
 - Inspected the current `lists/manga/list.md` blob

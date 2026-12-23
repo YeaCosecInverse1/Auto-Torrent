@@ -1,5 +1,19 @@
 # Current State
 
+## 2026-12-23 Stage 14 title identity-symbol matching (verified)
+
+- Candidate title matching now preserves trailing Unicode symbols that
+  distinguish otherwise identical token sequences. A base title cannot match
+  a symbol-qualified candidate merely because the next token looks like a
+  chapter/volume marker.
+- Added regressions for `Jujutsu Kaisen ≡ c01`, `Gintama°`, and ordinary
+  chapter markers. `title_filter_version=4` invalidates older saved plans.
+- GitHub Actions run #57 passed 188 offline tests on Python 3.10–3.13 and
+  compileall on all four versions.
+- No source list or runtime state was modified; no live provider, production
+  scan, archive extraction, or TorBox action was performed.
+
+
 ## 2026-12-23 Stage 13 offline manga catalogue audit (completed)
 
 - Audited all 782 non-comment records in `lists/manga/list.md`; report:

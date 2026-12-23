@@ -1,5 +1,20 @@
 # Known Issues and Risks
 
+## Stage 14 title matcher follow-up (2026-12-23)
+
+- Fixed the trailing-symbol false-positive where `Jujutsu Kaisen ≡ c01`
+  could match the base title `Jujutsu Kaisen` after tokenization discarded
+  the distinguishing symbol. The matcher now requires trailing Unicode
+  symbols to agree before accepting a release marker.
+- `Gintama°` is checked in both directions; ordinary `Jujutsu Kaisen c01`
+  and symbol-qualified `Jujutsu Kaisen ≡ c01` remain valid for their
+  corresponding references.
+- `title_filter_version=4` invalidates saved Discovery plans created under
+  the previous matcher.
+- The six source-list alias collisions remain quarantined and unresolved.
+  This fix does not adjudicate aliases or change any source row.
+
+
 ## Stage 13 catalogue audit follow-up (2026-12-23)
 
 - The full source-list inventory is documented in

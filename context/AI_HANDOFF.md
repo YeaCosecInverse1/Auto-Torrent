@@ -1,5 +1,26 @@
 # AI Handoff Memory — Auto-Torrent
 
+## Latest verified engineering work — Stage 14 title identity-symbol matching (2026-12-23)
+
+- Fixed a false-positive in candidate title matching: punctuation-insensitive
+  tokenization previously allowed a title such as `Jujutsu Kaisen ≡ c01` to
+  match the base title `Jujutsu Kaisen`, because the distinguishing Unicode
+  symbol was discarded before the chapter marker was checked.
+- Matching now compares trailing Unicode symbol markers between the reference
+  title and candidate phrase before accepting volume/chapter/release markers.
+  The existing `Gintama°` distinction is enforced in both directions.
+- Added regression cases for the Jujutsu Kaisen ≡ collision, Gintama°, and
+  ordinary chapter-marked titles. Bumped `title_filter_version` from 3 to 4
+  so saved Discovery checkpoints are not reused under the changed matcher.
+- GitHub Actions run #57 passed all four Python versions (3.10–3.13):
+  188 offline tests passed on each version and compileall passed.
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51273265825
+- No source-list edit, provider request, production scan, archive extraction,
+  runtime database operation, or TorBox action occurred.
+- Next exact action: inspect candidate-to-series reconciliation across the
+  mixed-media source list and add offline fixtures for adaptations, sequels,
+  and edition contamination. Do not change source aliases without approval.
+
 ## Latest completed work — Stage 13 offline manga catalogue audit (2026-12-23)
 
 - Audited all 782 non-comment records in `lists/manga/list.md` against the
