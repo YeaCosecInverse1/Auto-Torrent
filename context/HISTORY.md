@@ -523,3 +523,16 @@
   and no completed report was generated. No shared catalogue sync or TorBox
   contact occurred. The operator directed that any future scan work use
   25–50-title batches; do not resume this full-list run.
+
+## 2026-12-23 — Fail closed on incomplete torrent file trees
+
+- Hardened the bencode file-tree parser so it rejects trees exceeding the
+  configured file-count limit instead of silently truncating them.
+- Rejects malformed multi-file entries and unsafe path segments, including
+  empty, dot, dot-dot, separator-containing, NUL-containing, and non-bytes
+  segments. Validates the file-count limit and single-file names.
+- Added regression tests for bounded valid trees and all new refusal cases.
+- GitHub Actions validation is pending; no local test result is claimed.
+- No archive contents were extracted and no live provider/runtime operations
+  were performed.
+
