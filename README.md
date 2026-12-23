@@ -208,8 +208,8 @@ instead of silently using a different built-in list.
 
 ### Build a title knowledge reference
 
-To gather openly licensed structured facts and related-work links for every
-unique title and alias in `lists/manga/list.md`, run:
+To gather openly licensed structured facts and related-work links for each
+record in `lists/manga/list.md`, run:
 
 ```bash
 ./start.sh title-knowledge
@@ -223,13 +223,21 @@ work. The checkpointed JSON is written to
 entities, queried fields, and a progress file. It does not search torrent
 indexes, download media, or contact TorBox.
 
+The run also writes minimal, provenance-bearing claims and fetch outcomes to
+`database/manga/manga_catalogue.sqlite3`, after syncing the source records into
+the identity catalogue. Candidate QIDs and related facts are stored as
+`UNVERIFIED`; a no-match is an observation, not proof the work does not exist.
+Provider errors are recorded without deleting earlier claims. Full provider
+response payloads are not retained.
+
 Use `--max-titles 25` to build a resumable partial reference, then rerun the
-same command to continue. The default request batch is 10 titles with a
-six-second pause between batches. Existing checkpoints are matched to the
-input-list hash; `--refresh` preserves the old output as a timestamped backup
-before rebuilding. AniList data is not bulk-copied: AniList's API terms prohibit
-hoarding or mass collection, so its status lookups remain limited to ordinary
-Discovery queries.
+same command to continue. The default request batch is 10 titles, with a
+six-second minimum between Wikidata requests, including paginated/retried
+requests. Existing checkpoints are matched to the input-list hash; `--refresh`
+preserves the old output as a timestamped backup before rebuilding. AniList
+data is not bulk-copied: AniList's API terms prohibit hoarding or mass
+collection, so its status lookups remain limited to ordinary Discovery
+queries.
 
 The strict native-source choice is:
 

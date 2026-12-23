@@ -2,6 +2,26 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 2 provider evidence
+
+Validation:
+
+```text
+python3 -m unittest discover -s tests -q
+Ran 148 tests ... OK
+python3 -m compileall -q modules tests auto_torrent.py
+git diff --check
+```
+
+The added offline tests cover provider policy/value validation, bounded
+Wikidata pagination and QID lookup, malformed responses, sourced candidate and
+fact claims, persisted no-match/error outcomes, idempotent writes, and
+preservation of prior/conflicting claims. Integration tests use mocked provider
+responses and temporary SQLite files. An initial assertion depended on row
+ordering for equal timestamps; it was corrected to assert the outcome set, and
+the full suite then passed. No live provider request, runtime DB migration,
+Discovery scan, or TorBox action was performed.
+
 ## 2026-12-23 Stage 1 canonical identity and aliases
 
 Validation:

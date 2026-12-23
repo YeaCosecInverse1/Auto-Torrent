@@ -45,6 +45,10 @@ model or torrent-network scraping is required for title enrichment.
   not an automatic identity assertion; unmatched titles remain explicit.
   Facts are limited to what Wikidata contributors have entered and may be
   missing, stale, or contradictory.
+  The provider adapter stores selected claims and query outcomes in the
+  existing SQLite catalogue with QID/source URL, retrieval time, schema
+  version, and `UNVERIFIED` evidence state; it does not persist full SPARQL
+  payloads. A timeout is recorded separately and never removes older claims.
 - **AniList is not bulk-harvested.** AniList's terms prohibit data hoarding and
   mass collection. Its status and counts remain queried per title within the
   normal Discovery flow; this project does not build a persistent 780-title

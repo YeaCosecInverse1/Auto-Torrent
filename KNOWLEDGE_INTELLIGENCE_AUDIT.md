@@ -241,7 +241,7 @@ No migration or schema decision has been executed in Stage 0.
 |---|---|---|
 | 0 — Audit (this deliverable) | Map existing architecture, fingerprint and inventory source records, record collisions, provider policy, and migration/integration design. | 782/782 source rows in `CATALOGUE_AUDIT.csv`; discrepancy and unresolved review candidates documented; no application/runtime mutation. |
 | 1 — Canonical records and aliases | Add stable record IDs and typed/sourced aliases; link source rows to works without altering the list or auto-merging. Extend `modules/identity.py` and additive SQLite schema/migrations. | Re-import is idempotent; all 782 rows reconcile; ambiguous aliases yield candidates; duplicate and edition cases remain distinct pending review. |
-| 2 — Provider adapters and claims | Add a shared adapter contract around permitted source-specific query/lookup/pagination/rate-limit/retry/cache/error/provenance behavior. Integrate AniList only for permitted per-title use and reuse Wikidata candidate collection. | Mocked contract tests; each provider policy explicit; failures preserve prior claims; no mass AniList collection or live TorBox dependency. |
+| 2 — Provider adapters and claims | Add a shared adapter contract around permitted source-specific query/lookup/pagination/rate-limit/retry/cache/error/provenance behavior. Integrate AniList only for permitted per-title use and reuse Wikidata candidate collection. | Mocked contract tests for each implemented adapter; each implemented provider policy explicit; failures preserve prior claims; no mass AniList collection or live TorBox dependency. |
 | 3 — Relationship graph | Add sourced directed relation records and bounded traversal, integrating provider IDs and user review. | Cycles terminate; relation types and evidence remain distinct; ambiguous same-title works do not merge. |
 | 4 — Progress and adaptation | Store independent source snapshots for publication, translation, airing, episodes, and chapter/episode mappings. | Unknown remains explicit; no fabricated mappings; source-specific values and conflicts are inspectable. |
 | 5 — Release parsers | Build shared tokenizer plus separate anime/manga parsers with versioned rules and real, redistributable fixtures. | Required fields parse with uncertainty; edition/special/range examples pass offline tests; no parser result alone approves a candidate. |
@@ -258,6 +258,33 @@ in the existing SQLite catalogue. Normal production scans import the identities;
 isolated scans do not modify the shared catalogue DB. Changed source rows retain
 their old inactive record and receive a new ID. See the latest test results and
 handoff notes for validation and limitations.
+
+### Stage 2 implementation status
+
+The first Stage 2 provider slice is implemented in the existing title-knowledge
+workflow. `modules/providers.py` defines provider policy, normalized entity and
+claim, observation, page, error, and adapter contracts. The Wikidata adapter
+supports bounded SPARQL search pagination and QID lookup, applies the existing
+bounded HTTP retry behavior plus an inter-request delay, validates response
+shape, and records only selected CC0 claims. Its policy documents source terms,
+license, retention, request interval, cache behavior, and schema version.
+
+The existing SQLite catalogue is now schema version 5, with additive
+`knowledge_sources`, `provider_fetches`, and `knowledge_claims` tables.
+`title-knowledge` synchronizes input record identities before storing
+candidate-QID and fact claims as `UNVERIFIED`, and distinguishes `ok`,
+`no_match`, and sanitized `error` observations. Claims are idempotent and prior
+claims survive later errors; conflicting values remain separate records.
+AniList remains limited to its existing per-title Discovery behavior and is not
+bulk-harvested or copied into this claim store. This is the first adapter, not
+the completion of all external-provider integrations.
+
+Mocked tests cover paging, QID lookup, malformed responses, provenance,
+SQLite idempotence, no-match/error outcomes, and preservation of old claims.
+The CLI targets `database/manga/manga_catalogue.sqlite3`. No live Wikidata
+request, AniList bulk query, runtime database migration, Discovery scan, or
+TorBox action was performed for this implementation. The last known live
+Wikidata probe failed DNS, so endpoint availability remains unverified.
 
 The next bounded stage is Stage 2 provider adapters and evidence storage. Do not
 start provider harvesting or TorBox actions without the stage-specific policy

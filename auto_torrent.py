@@ -105,7 +105,7 @@ def build_parser(plugin_names: list[str]) -> argparse.ArgumentParser:
 
     p_knowledge = sub.add_parser(
         "title-knowledge",
-        help="Build a sourced CC0 Wikidata title/relationship reference (no torrent or TorBox calls)",
+        help="Build a sourced Wikidata reference and persist unverified claims (no torrent or TorBox calls)",
     )
     p_knowledge.add_argument("list_path", nargs="?", default=None, help="Pipe-separated title list (default: configured manga list)")
     p_knowledge.add_argument("--output-dir", default=None, help="Knowledge output directory (default: database/discovery/knowledge)")
@@ -304,6 +304,10 @@ def main(argv: list[str] | None = None) -> int:
         print("Auto-Torrent title knowledge — Wikidata CC0 structured facts", flush=True)
         print(f"List: {list_path}", flush=True)
         print(f"Output: {output_dir / 'title_knowledge.json'}", flush=True)
+        catalogue_db_path = (
+            paths.media_db_dir("manga") / "manga_catalogue.sqlite3"
+        )
+        print(f"SQLite evidence: {catalogue_db_path}", flush=True)
         print(
             "This batches exact title/alias matches and related structured facts. "
             "Candidates remain unverified; no torrent indexes or TorBox endpoints are contacted.",
@@ -320,6 +324,7 @@ def main(argv: list[str] | None = None) -> int:
                 batch_size=args.batch_size,
                 max_titles=args.max_titles,
                 refresh=args.refresh,
+                catalogue_db_path=catalogue_db_path,
             )
         except KeyboardInterrupt:
             progress_path = output_dir / "title_knowledge_progress.json"

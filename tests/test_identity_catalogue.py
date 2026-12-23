@@ -45,7 +45,7 @@ class IdentityCatalogueTests(unittest.TestCase):
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM releases").fetchone()[0], 1)
                 self.assertEqual(
                     con.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0],
-                    "4",
+                    "5",
                 )
             self.assertEqual(first["record_count"], 2)
             self.assertEqual(first["collision_count"], 1)

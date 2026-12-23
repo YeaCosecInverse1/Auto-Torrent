@@ -1,5 +1,23 @@
 # Chronological History
 
+## 2026-12-23 — Add first provider evidence path
+
+- Added shared provider contracts and a Wikidata adapter for bounded paginated
+  title search and QID lookup. Search facts and candidate IDs remain
+  `UNVERIFIED`; malformed provider responses are classified explicitly.
+- Bumped the additive SQLite catalogue schema to version 5 and added source
+  policies, fetch outcomes, and sourced claims. `title-knowledge` now syncs
+  identity records and persists `ok`, `no_match`, and sanitized `error`
+  observations without deleting earlier claims.
+- Wired the existing CLI to the catalogue database; AniList remains
+  per-title-only and is not bulk-harvested. Updated README, evidence register,
+  and Stage 0 audit with scope and limitations.
+- Full offline suite: 148 passed; compilation and diff checks passed. No live
+  provider request, runtime DB migration, Discovery scan, or TorBox action.
+- Stage 2 implementation and handoff updates were committed and pushed on
+  `main`.
+- Next: Stage 3 sourced relationship records and bounded cycle-safe traversal.
+
 ## 2026-12-23 — Preserve catalogue identities and flag alias collisions
 
 - Reconciled the old parser: alias-based merging returned 779 entries from the

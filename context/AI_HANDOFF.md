@@ -22,11 +22,20 @@ submit approved torrents to TorBox under explicit operator control.
   assigns deterministic IDs, records alias collisions, and adds an additive
   SQLite identity catalogue. These Stage 1 changes and their handoff update
   are committed and pushed on `main`; see the latest history entry.
+- Stage 2's first provider slice is implemented: shared provider contracts, a
+  bounded Wikidata adapter, schema-version-5 claim and fetch-outcome tables,
+  and persistence from `title-knowledge`. The adapter
+  rate-limits each network attempt including retries, keeps candidates
+  unverified, and does not bulk-harvest AniList. Full offline suite: 148 passed;
+  compilation and diff checks passed. No live provider,
+  Discovery, or TorBox calls were made.
 - The pre-Stage-1 parser returned 779 merged entries, not 780. The current
   identity parser returns 782 records; the 781 normalized canonical-title
   count is a separate text-normalization measure, not a row count.
-- Latest full automated test result: 138 passed (2026-12-23; Stage 1).
-- Previous full automated test result: 126 passed
+- Latest full automated test result: 148 passed (2026-12-23; Stage 2 provider
+  evidence).
+- Previous full automated test result: 138 passed (2026-12-23; Stage 1).
+- Earlier full automated test result: 126 passed
   (2026-12-23; Lazy Mode identity-review gate).
 - A resumable `title-knowledge` command now builds exact title/alias candidate
   matches plus related structured facts from Wikidata CC0. It defaults directly
@@ -35,8 +44,16 @@ submit approved torrents to TorBox under explicit operator control.
   resolution. On a network-enabled host, run
   `./start.sh title-knowledge`; it writes to
   `database/discovery/knowledge/title_knowledge.json`, in 10-title request
-  batches with a 6-second pause. `--max-titles 25` makes a bounded resumable
-  pass. Do not treat QID candidates as verified identities.
+  batches with a six-second minimum between Wikidata requests. It also stores
+  minimal sourced candidate/fact claims and `ok`/`no_match`/`error` outcomes in
+  `database/manga/manga_catalogue.sqlite3`. `--max-titles 25` makes a bounded
+  resumable pass. Do not treat QID candidates as verified identities.
+- Stage 2 persists prior evidence across later provider errors and keeps
+  conflicting claim values separate. Only Wikidata is implemented against the
+  shared adapter contract; the live endpoint remains unverified because the
+  last recorded endpoint probe failed DNS. Next exact action: start Stage 3's
+  sourced relationship graph, keeping ambiguous works distinct and traversal
+  bounded; do not make live provider calls merely to validate mocked behavior.
 - Discovery now separates AniList lifecycle status from torrent coverage,
   excludes suggested-only metadata status claims, and interprets explicit manga
   chapter notation more conservatively. `ranking_version=3` invalidates old

@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import socket
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -28,12 +29,15 @@ from modules.intelligence import (
     _PublicRedirectHandler,
     _validate_public_http_url,
     anilist_status_note,
+    build_wikidata_entity_query,
     build_wikidata_title_query,
     coverage_from_text,
     score_release,
     score_release_evidence,
     select_coverage_plan,
+    WikidataProviderAdapter,
 )
+from modules.providers import ProviderError, ProviderPage
 
 
 class CoverageParsingTests(unittest.TestCase):
@@ -430,8 +434,80 @@ class WikidataTitleKnowledgeTests(unittest.TestCase):
         self.assertIn(r'A \"Quoted\" Title', query)
         self.assertIn("LCASE(STR(?matchedAlias))", query)
         self.assertIn("wdt:P179", query)
-        self.assertIn("LIMIT 5001", query)
+        self.assertIn("LIMIT 1000", query)
+        self.assertIn("OFFSET 0", query)
+        self.assertIn("ORDER BY ?listTitle ?queryAlias", query)
         self.assertNotIn("wikibase:mwapi", query)
+
+    def test_wikidata_queries_support_bounded_offset_pagination(self):
+        query = build_wikidata_title_query(
+            [("Example", ["Example"])], limit=25, offset=50
+        )
+        self.assertIn("LIMIT 25", query)
+        self.assertIn("OFFSET 50", query)
+        with self.assertRaises(ValueError):
+            build_wikidata_title_query([("Example", ["Example"])], limit=0)
+
+    def test_wikidata_adapter_paginates_and_normalizes_claim_provenance(self):
+        def binding(qid, title, alias, property_id, value, label):
+            return {
+                "listTitle": {"value": title},
+                "matchedAlias": {"value": alias},
+                "item": {"value": f"http://www.wikidata.org/entity/{qid}"},
+                "itemLabel": {"value": title},
+                "itemDescription": {"value": "A test work"},
+                "property": {"value": f"http://www.wikidata.org/prop/direct/{property_id}"},
+                "propertyLabel": {"value": "part of"},
+                "object": {"value": f"http://www.wikidata.org/entity/{value}"},
+                "objectLabel": {"value": label},
+            }
+
+        responses = [
+            {"results": {"bindings": [
+                binding("Q123", "Example", "Example", "P179", "Q456", "Series")
+            ]}},
+            {"results": {"bindings": [
+                binding("Q123", "Example", "Alt", "P179", "Q789", "Other Series")
+            ]}},
+            {"results": {"bindings": []}},
+        ]
+        builder = WikidataTitleKnowledge(timeout=3, request_delay=0)
+        builder.adapter = WikidataProviderAdapter(
+            timeout=3, request_delay=0, page_size=1
+        )
+        with patch("modules.intelligence._json_request", side_effect=responses) as request:
+            results = builder._query_batch([("Example", ["Example", "Alt"])])
+
+        candidate = results["Example"]["Q123"]
+        self.assertEqual(candidate["matched_aliases"], ["Alt", "Example"])
+        self.assertEqual(len(candidate["facts"]["P179"]), 2)
+        self.assertIn(
+            "OFFSET 1",
+            urllib.parse.parse_qs(
+                request.call_args_list[1].kwargs["payload"].decode()
+            )["query"][0],
+        )
+
+    def test_wikidata_adapter_looks_up_external_ids_and_classifies_timeouts(self):
+        response = {"results": {"bindings": [{
+            "item": {"value": "http://www.wikidata.org/entity/Q123"},
+            "itemLabel": {"value": "Example"},
+        }]}}
+        adapter = WikidataProviderAdapter(
+            timeout=3, request_delay=0, page_size=10
+        )
+        with patch("modules.intelligence._json_request", return_value=response) as request:
+            entity = adapter.lookup_by_external_id("Q123")
+        query = urllib.parse.parse_qs(request.call_args.kwargs["payload"].decode())["query"][0]
+        self.assertIn("VALUES ?item { wd:Q123 }", query)
+        self.assertIn("ORDER BY ?property ?object", query)
+        self.assertEqual(entity.external_id, "Q123")
+
+        with patch("modules.intelligence._json_request", side_effect=TimeoutError()):
+            with self.assertRaises(ProviderError) as raised:
+                adapter.search([("Example", ["Example"])])
+        self.assertEqual(raised.exception.category, "timeout")
+        self.assertTrue(raised.exception.retryable)
 
     def test_wikidata_rows_preserve_source_and_related_entity_provenance(self):
         response = {
@@ -462,6 +538,57 @@ class WikidataTitleKnowledgeTests(unittest.TestCase):
         self.assertEqual(candidate["facts"]["P179"][0]["label"], "Example Franchise")
         self.assertEqual(candidate["confidence"], "exact-label-candidate-unverified")
 
+    def test_wikidata_adapter_classifies_malformed_bindings(self):
+        adapter = WikidataProviderAdapter(timeout=3, request_delay=0)
+        with self.assertRaises(ProviderError) as raised:
+            adapter.normalize(
+                {"item": "not-a-binding"},
+                retrieved_at=1_700_000_000,
+            )
+        self.assertEqual(raised.exception.category, "invalid_response")
+        with patch(
+            "modules.intelligence._json_request",
+            return_value={"results": {"bindings": [None]}},
+        ):
+            with self.assertRaises(ProviderError) as raised:
+                adapter.search([("Example", ["Example"])])
+        self.assertEqual(raised.exception.category, "invalid_response")
+
+    def test_wikidata_rate_limit_runs_before_each_retry_attempt(self):
+        clock = [100.0]
+        delays = []
+
+        def sleep(seconds):
+            delays.append(seconds)
+            clock[0] += seconds
+
+        def request_json(*args, **kwargs):
+            kwargs["before_attempt"]()
+            kwargs["before_attempt"]()
+            return {"results": {"bindings": []}}
+
+        adapter = WikidataProviderAdapter(
+            timeout=3,
+            request_delay=6,
+            request_json=request_json,
+            sleep_fn=sleep,
+            monotonic_fn=lambda: clock[0],
+        )
+        adapter.search([("Example", ["Example"])])
+        self.assertEqual(delays, [6])
+
+    def test_wikidata_title_search_has_a_page_limit(self):
+        builder = WikidataTitleKnowledge(timeout=3, request_delay=0)
+        with patch.object(
+            builder.adapter,
+            "search",
+            return_value=ProviderPage(entities=(), next_cursor="1"),
+        ) as search:
+            with self.assertRaises(ProviderError) as raised:
+                builder._query_batch([("Example", ["Example"])])
+        self.assertEqual(raised.exception.category, "pagination_limit")
+        self.assertEqual(search.call_count, 100)
+
     def test_title_knowledge_build_records_candidates_and_no_matches(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -483,11 +610,15 @@ class WikidataTitleKnowledgeTests(unittest.TestCase):
                 "wikidata_url": "https://www.wikidata.org/wiki/Q123",
                 "confidence": "exact-label-candidate-unverified",
             }
+            catalogue_db = root / "manga_catalogue.sqlite3"
             with patch.object(
                 builder, "_query_batch",
                 return_value={"Example Manga": {"Q123": candidate}},
             ) as query_batch:
-                state_path = builder.build(title_list, root / "out", batch_size=1)
+                state_path = builder.build(
+                    title_list, root / "out", batch_size=1,
+                    catalogue_db_path=catalogue_db,
+                )
 
             state = json.loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual(state["status"], "complete")
@@ -506,6 +637,21 @@ class WikidataTitleKnowledgeTests(unittest.TestCase):
             )
             self.assertEqual(unmatched["candidate_count"], 0)
             self.assertEqual(unmatched["query_status"], "complete")
+            with sqlite3.connect(catalogue_db) as con:
+                claims = con.execute(
+                    "SELECT claim_type,evidence_state FROM knowledge_claims ORDER BY claim_type"
+                ).fetchall()
+                outcomes = con.execute(
+                    "SELECT outcome FROM provider_fetches"
+                ).fetchall()
+            self.assertEqual(
+                claims,
+                [
+                    ("external_id_candidate", "UNVERIFIED"),
+                    ("property:P179", "UNVERIFIED"),
+                ],
+            )
+            self.assertCountEqual(outcomes, [("ok",), ("no_match",)])
 
     def test_title_knowledge_keeps_duplicate_title_records_separate(self):
         with tempfile.TemporaryDirectory() as td:

@@ -11,11 +11,27 @@
   not encode language/script, medium, edition, or alias provenance beyond its
   row and column order.
 - The six shared normalized-label collisions remain review candidates, not
-  resolved identities. No provider claims, relationship graph, or human
-  adjudication workflow has been added yet.
+  resolved identities. Stage 2 stores Wikidata claims but does not resolve
+  these identities. No relationship graph or human adjudication workflow has
+  been added yet.
 - Existing Discovery matching and acquisition decisions are not yet integrated
   with this identity catalogue. Stage 1 changes record/state keys only; they
   do not make current release matching reliable or authorize TorBox actions.
+
+## Stage 2 provider evidence follow-up (2026-12-23)
+
+- Only Wikidata currently implements the shared provider adapter. AniList
+  remains in its existing per-title Discovery path and is not copied into the
+  evidence store; other providers need separate terms, licensing, rate-limit,
+  cache, and retention review before implementation.
+- No complete Wikidata reference has been fetched. The last recorded direct
+  endpoint probe failed DNS, and this Stage 2 validation used mocked responses.
+  Keep provider availability and live data completeness unknown.
+- Wikidata title matches and structured facts are stored as `UNVERIFIED`.
+  This stage adds no human identity adjudication, canonical work merge,
+  relation graph, conflict-review queue, or automatic Discovery integration.
+- SQLite migration tests use temporary databases; no ignored runtime database
+  was migrated or inspected for this work.
 
 ## Stage 0 knowledge-intelligence audit (2026-12-23)
 

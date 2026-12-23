@@ -2,6 +2,27 @@
 
 Last updated: 2026-12-23
 
+## 2026-12-23 Stage 2 provider evidence
+
+- Added shared provider policy, entity, claim, observation, page, error, and
+  adapter contracts in `modules/providers.py`; implemented Wikidata search
+  pagination and QID lookup with bounded requests, retry behavior, response
+  validation, and source provenance.
+- Added schema-version-5 `knowledge_sources`, `provider_fetches`, and
+  `knowledge_claims` tables to the existing SQLite catalogue. The
+  `title-knowledge` workflow now syncs record identities before storing
+  `UNVERIFIED` candidate/fact claims and `ok`, `no_match`, or sanitized `error`
+  observations. Repeated claims are idempotent and failures do not remove old
+  evidence.
+- The CLI writes provider evidence to `database/manga/manga_catalogue.sqlite3`;
+  full responses are not retained. AniList remains per-title only and is not
+  bulk-harvested. This is the first adapter, not all external provider work.
+- Full offline suite: 148 passed. Compilation and `git diff --check` passed.
+  Tests use mocked provider responses and temporary SQLite databases. No live
+  provider request, runtime DB migration, Discovery scan, or TorBox action ran.
+- Next exact action: Stage 3, add sourced directed work relationships and
+  bounded cycle-safe traversal without merging ambiguous catalogue records.
+
 ## 2026-12-23 Stage 1 canonical identity and aliases
 
 - Reconciled the old parser discrepancy: it returned 779 entries after

@@ -19,8 +19,9 @@ from typing import Any, Iterable
 
 from .core import extract_hash_from_magnet, make_entry_key, normalize_info_hash
 from .identity import parse_identity_list
+from .providers import ProviderObservation, ProviderPolicy
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def _now() -> int:
@@ -312,6 +313,52 @@ def init_db(db_path: Path) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_identity_aliases_normalized
             ON identity_aliases(normalized_key);
+        CREATE TABLE IF NOT EXISTS knowledge_sources (
+            provider_id TEXT PRIMARY KEY,
+            display_name TEXT NOT NULL,
+            terms_url TEXT NOT NULL,
+            license_name TEXT NOT NULL,
+            retention_policy TEXT NOT NULL,
+            request_interval_seconds REAL NOT NULL,
+            cache_ttl_seconds INTEGER,
+            schema_version INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS provider_fetches (
+            fetch_id TEXT PRIMARY KEY,
+            record_id TEXT NOT NULL REFERENCES identity_records(record_id),
+            provider_id TEXT NOT NULL REFERENCES knowledge_sources(provider_id),
+            query_fingerprint TEXT NOT NULL,
+            outcome TEXT NOT NULL CHECK(outcome IN ('ok','no_match','error')),
+            retrieved_at INTEGER NOT NULL,
+            error_kind TEXT NOT NULL DEFAULT '',
+            provider_schema_version INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_provider_fetches_record
+            ON provider_fetches(record_id, provider_id, retrieved_at);
+        CREATE TABLE IF NOT EXISTS knowledge_claims (
+            claim_id TEXT PRIMARY KEY,
+            record_id TEXT NOT NULL REFERENCES identity_records(record_id),
+            provider_id TEXT NOT NULL REFERENCES knowledge_sources(provider_id),
+            provider_entity_id TEXT NOT NULL,
+            claim_type TEXT NOT NULL,
+            value_json TEXT NOT NULL,
+            source_url TEXT NOT NULL,
+            retrieved_at INTEGER NOT NULL,
+            source_updated_at TEXT,
+            verification_method TEXT NOT NULL,
+            confidence REAL,
+            evidence_state TEXT NOT NULL CHECK(
+                evidence_state IN ('VERIFIED','CORROBORATED','UNVERIFIED','CONFLICTED','UNKNOWN')
+            ),
+            provider_schema_version INTEGER NOT NULL,
+            first_seen_at INTEGER NOT NULL,
+            last_seen_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_knowledge_claims_record
+            ON knowledge_claims(record_id, claim_type);
+        CREATE INDEX IF NOT EXISTS idx_knowledge_claims_provider_id
+            ON knowledge_claims(provider_id, provider_entity_id);
         """)
         # Additive migration guard for catalogues created by an earlier development build.
         release_columns = {row[1] for row in con.execute("PRAGMA table_info(releases)").fetchall()}
@@ -413,6 +460,111 @@ def sync_identity_catalogue(db_path: Path, source_path: Path) -> dict[str, Any]:
         "ambiguous_alias_keys": [str(row["normalized_key"]) for row in collision_rows],
         "source_sha256": source_sha256,
     }
+
+
+def store_provider_observations(
+    db_path: Path,
+    policy: ProviderPolicy,
+    observations: Iterable[ProviderObservation],
+) -> dict[str, int]:
+    """Append provider outcomes and idempotent claims without deleting prior evidence."""
+    items = list(observations)
+    if not items:
+        return {"observations": 0, "claims": 0}
+    if not policy.provider_id or policy.schema_version < 1:
+        raise ValueError("provider policy requires an ID and positive schema version")
+    now = _now()
+    init_db(db_path)
+    claims_processed = 0
+    with _connect(db_path) as con:
+        con.execute(
+            """
+            INSERT INTO knowledge_sources(
+                provider_id,display_name,terms_url,license_name,retention_policy,
+                request_interval_seconds,cache_ttl_seconds,schema_version,updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(provider_id) DO UPDATE SET
+                display_name=excluded.display_name,
+                terms_url=excluded.terms_url,
+                license_name=excluded.license_name,
+                retention_policy=excluded.retention_policy,
+                request_interval_seconds=excluded.request_interval_seconds,
+                cache_ttl_seconds=excluded.cache_ttl_seconds,
+                schema_version=excluded.schema_version,
+                updated_at=excluded.updated_at
+            """,
+            (
+                policy.provider_id, policy.display_name, policy.terms_url,
+                policy.license_name, policy.retention_policy,
+                policy.request_interval_seconds, policy.cache_ttl_seconds,
+                policy.schema_version, now,
+            ),
+        )
+        for observation in items:
+            fetch_material = "\0".join((
+                observation.record_id, policy.provider_id,
+                observation.query_fingerprint, observation.outcome,
+                str(observation.retrieved_at), observation.error_kind,
+            ))
+            fetch_id = hashlib.sha256(fetch_material.encode("utf-8")).hexdigest()
+            con.execute(
+                """
+                INSERT OR IGNORE INTO provider_fetches(
+                    fetch_id,record_id,provider_id,query_fingerprint,outcome,
+                    retrieved_at,error_kind,provider_schema_version
+                ) VALUES(?,?,?,?,?,?,?,?)
+                """,
+                (
+                    fetch_id, observation.record_id, policy.provider_id,
+                    observation.query_fingerprint, observation.outcome,
+                    observation.retrieved_at, observation.error_kind,
+                    policy.schema_version,
+                ),
+            )
+            for claim in observation.claims:
+                if claim.schema_version != policy.schema_version:
+                    raise ValueError(
+                        f"claim schema version does not match provider {policy.provider_id}"
+                    )
+                if claim.confidence is not None and not 0 <= claim.confidence <= 1:
+                    raise ValueError("provider claim confidence must be between 0 and 1")
+                value_json = json.dumps(
+                    dict(claim.value), ensure_ascii=False,
+                    sort_keys=True, separators=(",", ":"),
+                )
+                claim_material = "\0".join((
+                    observation.record_id, policy.provider_id,
+                    claim.provider_entity_id, claim.claim_type, value_json,
+                    claim.source_url,
+                ))
+                claim_id = hashlib.sha256(claim_material.encode("utf-8")).hexdigest()
+                con.execute(
+                    """
+                    INSERT INTO knowledge_claims(
+                        claim_id,record_id,provider_id,provider_entity_id,claim_type,
+                        value_json,source_url,retrieved_at,source_updated_at,
+                        verification_method,confidence,evidence_state,
+                        provider_schema_version,first_seen_at,last_seen_at
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(claim_id) DO UPDATE SET
+                        retrieved_at=excluded.retrieved_at,
+                        source_updated_at=excluded.source_updated_at,
+                        verification_method=excluded.verification_method,
+                        confidence=excluded.confidence,
+                        evidence_state=excluded.evidence_state,
+                        last_seen_at=excluded.last_seen_at
+                    """,
+                    (
+                        claim_id, observation.record_id, policy.provider_id,
+                        claim.provider_entity_id, claim.claim_type, value_json,
+                        claim.source_url, claim.retrieved_at,
+                        claim.source_updated_at, claim.verification_method,
+                        claim.confidence, claim.evidence_state,
+                        claim.schema_version, now, now,
+                    ),
+                )
+                claims_processed += 1
+    return {"observations": len(items), "claims": claims_processed}
 
 
 def _event(con: sqlite3.Connection, series_id: str | None, info_hash: str | None,

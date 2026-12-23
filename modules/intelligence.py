@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .core import (
     USER_AGENT,
@@ -38,9 +38,18 @@ from .core import (
     format_size_bytes,
     read_bounded,
 )
-from .catalogue import sync_identity_catalogue
+from .catalogue import store_provider_observations, sync_identity_catalogue
 from .identity import IdentityEntry, parse_identity_list
 from .manga import parse_nyaa_rss_xml
+from .providers import (
+    ProviderAdapter,
+    ProviderClaim,
+    ProviderEntity,
+    ProviderError,
+    ProviderObservation,
+    ProviderPage,
+    ProviderPolicy,
+)
 from .bencode import (
     load_cached_torrent_files,
     parse_bencode_torrent_files,
@@ -76,7 +85,14 @@ def _sparql_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=True)
 
 
-def build_wikidata_title_query(entries: list[tuple[str, list[str]]]) -> str:
+def build_wikidata_title_query(
+    entries: Sequence[tuple[str, Sequence[str]]],
+    *,
+    limit: int = 1000,
+    offset: int = 0,
+) -> str:
+    if not 1 <= limit <= 5000 or offset < 0:
+        raise ValueError("Wikidata page limit must be 1-5000 and offset non-negative")
     values = []
     for title, aliases in entries:
         for alias in aliases:
@@ -84,7 +100,8 @@ def build_wikidata_title_query(entries: list[tuple[str, list[str]]]) -> str:
     if not values:
         raise ValueError("at least one title is required")
     properties = " ".join(f"wdt:{prop}" for prop in WIKIDATA_FACT_PROPERTIES)
-    return f"""PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+    return f"""PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
 PREFIX schema: <http://schema.org/>
 PREFIX wikibase: <http://wikiba.se/ontology#>
@@ -105,7 +122,374 @@ SELECT ?listTitle ?queryAlias ?matchedAlias ?item ?itemLabel ?itemDescription
   }}
   SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en,ja,ko,zh". }}
 }}
-LIMIT 5001"""
+ORDER BY ?listTitle ?queryAlias ?matchedAlias ?item ?property ?object
+LIMIT {limit}
+OFFSET {offset}"""
+
+
+def build_wikidata_entity_query(
+    external_id: str,
+    *,
+    limit: int = 1000,
+    offset: int = 0,
+) -> str:
+    if not re.fullmatch(r"Q\d+", external_id):
+        raise ValueError("Wikidata external ID must be a QID")
+    if not 1 <= limit <= 5000 or offset < 0:
+        raise ValueError("Wikidata page limit must be 1-5000 and offset non-negative")
+    properties = " ".join(f"wdt:{prop}" for prop in WIKIDATA_FACT_PROPERTIES)
+    return f"""PREFIX wd: <http://www.wikidata.org/entity/>
+PREFIX schema: <http://schema.org/>
+PREFIX wikibase: <http://wikiba.se/ontology#>
+PREFIX bd: <http://www.bigdata.com/rdf#>
+PREFIX wdt: <http://www.wikidata.org/prop/direct/>
+SELECT ?item ?itemLabel ?itemDescription ?property ?propertyLabel
+?object ?objectLabel WHERE {{
+  VALUES ?item {{ wd:{external_id} }}
+  OPTIONAL {{
+    ?item schema:description ?itemDescription .
+    FILTER(LANG(?itemDescription) = "en")
+  }}
+  OPTIONAL {{
+    ?item ?property ?object .
+    VALUES ?property {{ {properties} }}
+  }}
+  SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en,ja,ko,zh". }}
+}}
+ORDER BY ?property ?object ?itemDescription ?itemLabel
+LIMIT {limit}
+OFFSET {offset}"""
+
+
+class WikidataProviderAdapter:
+    """Paginated WDQS search and entity lookup with normalized claim provenance."""
+
+    policy = ProviderPolicy(
+        provider_id="wikidata",
+        display_name="Wikidata Query Service",
+        terms_url="https://wikitech.wikimedia.org/wiki/Wikidata_Query_Service/Technical_interactions",
+        license_name="CC0-1.0",
+        retention_policy=(
+            "Persist only selected structured claims and source identifiers; "
+            "do not retain full SPARQL response payloads."
+        ),
+        request_interval_seconds=6.0,
+        cache_ttl_seconds=None,
+        schema_version=1,
+    )
+
+    def __init__(
+        self,
+        *,
+        timeout: int = 45,
+        request_delay: float = 6.0,
+        page_size: int = 1000,
+        request_json: Any = None,
+        sleep_fn: Any = time.sleep,
+        monotonic_fn: Any = time.monotonic,
+    ) -> None:
+        if timeout < 1:
+            raise ValueError("provider timeout must be positive")
+        if not 1 <= page_size <= 5000:
+            raise ValueError("Wikidata page size must be between 1 and 5000")
+        if request_delay < 0:
+            raise ValueError("Wikidata request delay cannot be negative")
+        self.timeout = timeout
+        self.request_delay = float(request_delay)
+        self.page_size = page_size
+        self._request_json = request_json
+        self._sleep = sleep_fn
+        self._monotonic = monotonic_fn
+        self._last_request_at: float | None = None
+
+    def _binding_value(
+        self,
+        payload: Mapping[str, Any],
+        key: str,
+        *,
+        required: bool = False,
+    ) -> str:
+        binding = payload.get(key)
+        if binding is None:
+            if required:
+                raise ProviderError(
+                    self.policy.provider_id, "invalid_response",
+                    f"Wikidata result is missing the {key} binding",
+                )
+            return ""
+        if not isinstance(binding, Mapping):
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                f"Wikidata result has an invalid {key} binding",
+            )
+        value = binding.get("value", "")
+        if not isinstance(value, str):
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                f"Wikidata result has an invalid {key} value",
+            )
+        return value
+
+    def _wait_for_request(self) -> None:
+        if self._last_request_at is not None:
+            elapsed = self._monotonic() - self._last_request_at
+            wait = self.request_delay - elapsed
+            if wait > 0:
+                self._sleep(wait)
+        self._last_request_at = self._monotonic()
+
+    def _query(self, query: str) -> Mapping[str, Any]:
+        payload = urllib.parse.urlencode(
+            {"query": query, "format": "json"}
+        ).encode()
+        request_json = self._request_json or _json_request
+        try:
+            response = request_json(
+                WIKIDATA_SPARQL_ENDPOINT,
+                method="POST",
+                payload=payload,
+                headers={
+                    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                    "Accept": "application/sparql-results+json",
+                    "User-Agent": WIKIDATA_QUERY_USER_AGENT,
+                },
+                timeout=self.timeout,
+                max_bytes=MAX_RESPONSE_BYTES,
+                before_attempt=self._wait_for_request,
+            )
+        except ProviderError:
+            raise
+        except (urllib.error.URLError, TimeoutError, socket.timeout, OSError) as exc:
+            raise ProviderError(
+                self.policy.provider_id, "timeout",
+                f"Wikidata request failed ({type(exc).__name__})",
+                retryable=True,
+            ) from exc
+        except RuntimeError as exc:
+            match = re.search(r"\bHTTP (\d{3})\b", str(exc))
+            status = int(match.group(1)) if match else None
+            category = "rate_limited" if status == 429 else "http_error"
+            raise ProviderError(
+                self.policy.provider_id, category,
+                f"Wikidata request failed{f' with HTTP {status}' if status else ''}",
+                retryable=status == 429 or (status is not None and status >= 500),
+                status_code=status,
+            ) from exc
+        except ValueError as exc:
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                "Wikidata returned invalid JSON",
+            ) from exc
+        except Exception as exc:
+            raise ProviderError(
+                self.policy.provider_id, "provider_error",
+                f"Wikidata request failed ({type(exc).__name__})",
+            ) from exc
+        if not isinstance(response, Mapping):
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                "Wikidata returned a non-object response",
+            )
+        results = response.get("results")
+        bindings = results.get("bindings") if isinstance(results, Mapping) else None
+        if not isinstance(bindings, list):
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                "Wikidata returned an invalid SPARQL results document",
+            )
+        if len(bindings) > self.page_size:
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                "Wikidata exceeded the requested page size",
+            )
+        return response
+
+    def normalize(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        retrieved_at: int,
+    ) -> ProviderEntity | None:
+        item_url = self._binding_value(payload, "item", required=True)
+        item_match = re.fullmatch(
+            r"https?://www\.wikidata\.org/entity/(Q\d+)", item_url
+        )
+        if not item_match:
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                "Wikidata result contains an invalid entity identifier",
+            )
+        external_id = item_match.group(1)
+        query_title = self._binding_value(payload, "listTitle")
+        matched_alias = self._binding_value(payload, "matchedAlias")
+        property_url = self._binding_value(payload, "property")
+        property_match = (
+            re.fullmatch(
+                r"https?://www\.wikidata\.org/prop/direct/(P\d+)",
+                property_url,
+            )
+            if property_url else None
+        )
+        if property_url and not property_match:
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                "Wikidata result contains an invalid property identifier",
+            )
+        property_id = property_match.group(1) if property_match else ""
+        claims: tuple[ProviderClaim, ...] = ()
+        object_binding = payload.get("object")
+        if (property_url == "") != (object_binding is None):
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                "Wikidata result has an incomplete property/object statement",
+            )
+        if object_binding is not None and not isinstance(object_binding, Mapping):
+            raise ProviderError(
+                self.policy.provider_id, "invalid_response",
+                "Wikidata result has an invalid object binding",
+            )
+        object_binding = object_binding or {}
+        object_value = self._binding_value(
+            payload, "object", required=bool(property_url)
+        )
+        if re.fullmatch(r"P\d+", property_id) and object_value:
+            object_id = object_value.rsplit("/", 1)[-1] if object_value.startswith("http") else ""
+            fact = {
+                "value": object_value,
+                "label": self._binding_value(payload, "objectLabel"),
+                "entity_id": object_id if re.fullmatch(r"Q\d+", object_id) else "",
+                "datatype": str(object_binding.get("datatype", "")),
+                "language": str(object_binding.get("xml:lang", "")),
+                "property_label": self._binding_value(payload, "propertyLabel"),
+            }
+            claims = (ProviderClaim(
+                provider_entity_id=external_id,
+                claim_type=f"property:{property_id}",
+                value=fact,
+                source_url=f"https://www.wikidata.org/wiki/{external_id}",
+                retrieved_at=retrieved_at,
+                verification_method="wikidata_direct_statement",
+                evidence_state="UNVERIFIED",
+                schema_version=self.policy.schema_version,
+            ),)
+        return ProviderEntity(
+            query_title=query_title,
+            external_id=external_id,
+            label=self._binding_value(payload, "itemLabel"),
+            description=self._binding_value(payload, "itemDescription"),
+            matched_aliases=(matched_alias,) if matched_alias else (),
+            source_url=f"https://www.wikidata.org/wiki/{external_id}",
+            claims=claims,
+            retrieved_at=retrieved_at,
+        )
+
+    @staticmethod
+    def _merge_entities(
+        existing: ProviderEntity | None,
+        incoming: ProviderEntity,
+    ) -> ProviderEntity:
+        if existing is None:
+            return incoming
+        claims = {
+            (
+                claim.claim_type,
+                json.dumps(dict(claim.value), ensure_ascii=False, sort_keys=True),
+            ): claim
+            for claim in existing.claims
+        }
+        claims.update({
+            (
+                claim.claim_type,
+                json.dumps(dict(claim.value), ensure_ascii=False, sort_keys=True),
+            ): claim
+            for claim in incoming.claims
+        })
+        return ProviderEntity(
+            query_title=incoming.query_title or existing.query_title,
+            external_id=incoming.external_id,
+            label=incoming.label or existing.label,
+            description=incoming.description or existing.description,
+            matched_aliases=tuple(sorted(
+                set(existing.matched_aliases).union(incoming.matched_aliases),
+                key=str.casefold,
+            )),
+            source_url=incoming.source_url,
+            claims=tuple(claims[key] for key in sorted(claims)),
+            retrieved_at=max(existing.retrieved_at, incoming.retrieved_at),
+            source_updated_at=incoming.source_updated_at or existing.source_updated_at,
+            schema_version=incoming.schema_version,
+        )
+
+    @staticmethod
+    def _cursor_offset(cursor: str | None) -> int:
+        if cursor is None:
+            return 0
+        if not re.fullmatch(r"\d+", cursor):
+            raise ValueError("Wikidata pagination cursor must be a non-negative offset")
+        return int(cursor)
+
+    def search(
+        self,
+        entries: Sequence[tuple[str, Sequence[str]]],
+        *,
+        cursor: str | None = None,
+    ) -> ProviderPage:
+        offset = self._cursor_offset(cursor)
+        query = build_wikidata_title_query(
+            entries, limit=self.page_size, offset=offset
+        )
+        response = self._query(query)
+        bindings = response["results"]["bindings"]
+        retrieved_at = int(time.time())
+        entities: dict[tuple[str, str], ProviderEntity] = {}
+        for row in bindings:
+            if not isinstance(row, Mapping):
+                raise ProviderError(
+                    self.policy.provider_id, "invalid_response",
+                    "Wikidata result contains a non-object binding",
+                )
+            if not self._binding_value(row, "listTitle", required=True):
+                raise ProviderError(
+                    self.policy.provider_id, "invalid_response",
+                    "Wikidata result contains an empty title binding",
+                )
+            entity = self.normalize(row, retrieved_at=retrieved_at)
+            key = (entity.query_title, entity.external_id)
+            entities[key] = self._merge_entities(entities.get(key), entity)
+        next_cursor = (
+            str(offset + self.page_size)
+            if len(bindings) == self.page_size else None
+        )
+        ordered = tuple(entities[key] for key in sorted(entities))
+        return ProviderPage(entities=ordered, next_cursor=next_cursor)
+
+    def lookup_by_external_id(self, external_id: str) -> ProviderEntity | None:
+        if not re.fullmatch(r"Q\d+", external_id):
+            raise ValueError("Wikidata external ID must be a QID")
+        offset = 0
+        merged: ProviderEntity | None = None
+        for _ in range(100):
+            query = build_wikidata_entity_query(
+                external_id, limit=self.page_size, offset=offset
+            )
+            response = self._query(query)
+            bindings = response["results"]["bindings"]
+            retrieved_at = int(time.time())
+            for row in bindings:
+                if not isinstance(row, Mapping):
+                    raise ProviderError(
+                        self.policy.provider_id, "invalid_response",
+                        "Wikidata result contains a non-object binding",
+                    )
+                entity = self.normalize(row, retrieved_at=retrieved_at)
+                merged = self._merge_entities(merged, entity)
+            if len(bindings) < self.page_size:
+                return merged
+            offset += self.page_size
+        raise ProviderError(
+            self.policy.provider_id, "pagination_limit",
+            "Wikidata entity lookup exceeded the safe pagination limit",
+        )
 
 
 class WikidataTitleKnowledge:
@@ -114,78 +498,156 @@ class WikidataTitleKnowledge:
     def __init__(self, *, timeout: int = 45, request_delay: float = 6.0):
         self.timeout = timeout
         self.request_delay = request_delay
+        self.adapter: ProviderAdapter = WikidataProviderAdapter(
+            timeout=timeout, request_delay=request_delay
+        )
 
     def _query_batch(
         self, entries: list[tuple[str, list[str]]]
     ) -> dict[str, dict[str, dict[str, Any]]]:
-        query = build_wikidata_title_query(entries)
-        payload = urllib.parse.urlencode({"query": query, "format": "json"}).encode()
-        response = _json_request(
-            WIKIDATA_SPARQL_ENDPOINT,
-            method="POST",
-            payload=payload,
-            headers={
-                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-                "Accept": "application/sparql-results+json",
-                "User-Agent": WIKIDATA_QUERY_USER_AGENT,
-            },
-            timeout=self.timeout,
-            max_bytes=MAX_RESPONSE_BYTES,
-        )
-        bindings = ((response or {}).get("results") or {}).get("bindings")
-        if not isinstance(bindings, list):
-            raise ValueError("Wikidata returned an invalid SPARQL results document")
-        if len(bindings) > 5000:
-            raise ValueError("Wikidata batch exceeded 5,000 rows; reduce --batch-size")
-
         by_title: dict[str, dict[str, dict[str, Any]]] = {}
-        for row in bindings:
-            if not isinstance(row, dict):
-                continue
-            title = str((row.get("listTitle") or {}).get("value", ""))
-            item_url = str((row.get("item") or {}).get("value", ""))
-            qid = item_url.rsplit("/", 1)[-1]
-            if not title or not re.fullmatch(r"Q\d+", qid):
-                continue
-            candidate = by_title.setdefault(title, {}).setdefault(qid, {
-                "qid": qid,
-                "label": str((row.get("itemLabel") or {}).get("value", "")),
-                "description": str((row.get("itemDescription") or {}).get("value", "")),
-                "matched_aliases": [],
-                "facts": {},
-                "wikidata_url": f"https://www.wikidata.org/wiki/{qid}",
-                "confidence": "exact-label-candidate-unverified",
-            })
-            matched_alias = str((row.get("matchedAlias") or {}).get("value", ""))
-            if matched_alias and matched_alias not in candidate["matched_aliases"]:
-                candidate["matched_aliases"].append(matched_alias)
-            property_url = str((row.get("property") or {}).get("value", ""))
-            property_id = property_url.rsplit("/", 1)[-1]
-            if not re.fullmatch(r"P\d+", property_id):
-                continue
-            object_binding = row.get("object") or {}
-            object_value = str(object_binding.get("value", ""))
-            if not object_value:
-                continue
-            object_id = object_value.rsplit("/", 1)[-1] if object_value.startswith("http") else ""
-            fact = {
-                "value": object_value,
-                "label": str((row.get("objectLabel") or {}).get("value", "")),
-                "entity_id": object_id if re.fullmatch(r"Q\d+", object_id) else "",
-                "datatype": str(object_binding.get("datatype", "")),
-                "language": str(object_binding.get("xml:lang", "")),
-                "property_label": str((row.get("propertyLabel") or {}).get("value", "")),
-            }
-            facts = candidate["facts"].setdefault(property_id, [])
-            if fact not in facts:
-                facts.append(fact)
-
+        cursor: str | None = None
+        pages = 0
+        while True:
+            if pages >= 100:
+                raise ProviderError(
+                    self.adapter.policy.provider_id, "pagination_limit",
+                    "Wikidata title search exceeded the safe pagination limit",
+                )
+            page = self.adapter.search(entries, cursor=cursor)
+            pages += 1
+            for entity in page.entities:
+                if not entity.query_title:
+                    continue
+                candidate = by_title.setdefault(entity.query_title, {}).setdefault(
+                    entity.external_id,
+                    {
+                        "qid": entity.external_id,
+                        "label": entity.label,
+                        "description": entity.description,
+                        "matched_aliases": [],
+                        "facts": {},
+                        "wikidata_url": entity.source_url,
+                        "confidence": "exact-label-candidate-unverified",
+                    },
+                )
+                for alias in entity.matched_aliases:
+                    if alias not in candidate["matched_aliases"]:
+                        candidate["matched_aliases"].append(alias)
+                for claim in entity.claims:
+                    property_id = claim.claim_type.split(":", 1)[-1]
+                    fact = dict(claim.value)
+                    facts = candidate["facts"].setdefault(property_id, [])
+                    if fact not in facts:
+                        facts.append(fact)
+            cursor = page.next_cursor
+            if cursor is None:
+                break
         for candidate_map in by_title.values():
             for candidate in candidate_map.values():
                 candidate["matched_aliases"].sort(key=str.casefold)
                 for facts in candidate["facts"].values():
                     facts.sort(key=lambda fact: (fact["label"].casefold(), fact["value"]))
         return by_title
+
+    @staticmethod
+    def _query_fingerprint(entry: IdentityEntry) -> str:
+        payload = json.dumps(
+            {"canonical": entry.canonical, "aliases": entry.aliases},
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _claims_for_record(
+        self,
+        record: Mapping[str, Any],
+        *,
+        retrieved_at: int,
+    ) -> tuple[ProviderClaim, ...]:
+        claims: list[ProviderClaim] = []
+        candidates = record.get("candidates", [])
+        if not isinstance(candidates, list):
+            raise ValueError("Wikidata checkpoint candidates must be a list")
+        for candidate in candidates:
+            if not isinstance(candidate, Mapping):
+                raise ValueError("Wikidata checkpoint candidate must be an object")
+            qid = str(candidate.get("qid", ""))
+            if not re.fullmatch(r"Q\d+", qid):
+                raise ValueError("Wikidata checkpoint contains an invalid QID")
+            source_url = str(
+                candidate.get("wikidata_url")
+                or f"https://www.wikidata.org/wiki/{qid}"
+            )
+            matched_aliases = candidate.get("matched_aliases") or []
+            if not isinstance(matched_aliases, list):
+                raise ValueError("Wikidata candidate matched aliases must be a list")
+            claims.append(ProviderClaim(
+                provider_entity_id=qid,
+                claim_type="external_id_candidate",
+                value={
+                    "label": str(candidate.get("label", "")),
+                    "description": str(candidate.get("description", "")),
+                    "matched_aliases": [str(alias) for alias in matched_aliases],
+                },
+                source_url=source_url,
+                retrieved_at=retrieved_at,
+                verification_method="exact_label_or_alias_match",
+                evidence_state="UNVERIFIED",
+                schema_version=self.adapter.policy.schema_version,
+            ))
+            facts = candidate.get("facts", {})
+            if not isinstance(facts, Mapping):
+                raise ValueError("Wikidata checkpoint facts must be an object")
+            for property_id, values in facts.items():
+                if not re.fullmatch(r"P\d+", str(property_id)) or not isinstance(values, list):
+                    raise ValueError("Wikidata checkpoint contains an invalid property claim")
+                for fact in values:
+                    if not isinstance(fact, Mapping):
+                        raise ValueError("Wikidata fact must be an object")
+                    claims.append(ProviderClaim(
+                        provider_entity_id=qid,
+                        claim_type=f"property:{property_id}",
+                        value=dict(fact),
+                        source_url=source_url,
+                        retrieved_at=retrieved_at,
+                        verification_method="wikidata_direct_statement",
+                        evidence_state="UNVERIFIED",
+                        schema_version=self.adapter.policy.schema_version,
+                    ))
+        return tuple(claims)
+
+    def _observations_for_records(
+        self,
+        entries: Sequence[IdentityEntry],
+        records: Sequence[Mapping[str, Any]],
+        *,
+        retrieved_at: int,
+        error_kind: str = "",
+    ) -> list[ProviderObservation]:
+        observations = []
+        for identity_entry, record in zip(entries, records):
+            record_retrieved_at = int(record.get("queried_epoch") or retrieved_at)
+            if error_kind:
+                outcome = "error"
+                claims: tuple[ProviderClaim, ...] = ()
+                record_retrieved_at = retrieved_at
+            else:
+                candidates = record.get("candidates", [])
+                if not isinstance(candidates, list):
+                    raise ValueError("Wikidata checkpoint candidates must be a list")
+                outcome = "ok" if candidates else "no_match"
+                claims = self._claims_for_record(
+                    record, retrieved_at=record_retrieved_at
+                )
+            observations.append(ProviderObservation(
+                record_id=identity_entry.record_id,
+                query_fingerprint=self._query_fingerprint(identity_entry),
+                outcome=outcome,
+                retrieved_at=record_retrieved_at,
+                claims=claims,
+                error_kind=error_kind,
+            ))
+        return observations
 
     def build(
         self,
@@ -195,6 +657,7 @@ class WikidataTitleKnowledge:
         batch_size: int = 10,
         max_titles: int | None = None,
         refresh: bool = False,
+        catalogue_db_path: Path | None = None,
     ) -> Path:
         if batch_size < 1 or batch_size > 20:
             raise ValueError("batch_size must be between 1 and 20")
@@ -203,6 +666,8 @@ class WikidataTitleKnowledge:
         identity_entries = parse_identity_list(list_path)
         if not identity_entries:
             raise ValueError("title list has no entries")
+        if catalogue_db_path is not None:
+            sync_identity_catalogue(catalogue_db_path, list_path)
         query_entries = [(entry.canonical, entry.aliases) for entry in identity_entries]
         list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -256,9 +721,26 @@ class WikidataTitleKnowledge:
                 record["source_lines"] = identity_entry.source_lines
                 record["identity_conflict_keys"] = identity_entry.ambiguous_alias_keys
             records.append(record)
+        if catalogue_db_path is not None:
+            completed = [
+                (entry, record)
+                for entry, record in zip(identity_entries, records)
+                if record.get("query_status") == "complete"
+            ]
+            if completed:
+                store_provider_observations(
+                    catalogue_db_path,
+                    self.adapter.policy,
+                    self._observations_for_records(
+                        [item[0] for item in completed],
+                        [item[1] for item in completed],
+                        retrieved_at=int(time.time()),
+                    ),
+                )
         state = {
             "schema_version": 2,
             "identity_parser_version": 1,
+            "provider_schema_version": self.adapter.policy.schema_version,
             "source": "Wikidata Query Service",
             "source_url": WIKIDATA_SPARQL_ENDPOINT,
             "license": "CC0-1.0",
@@ -288,8 +770,26 @@ class WikidataTitleKnowledge:
             try:
                 matches = self._query_batch(batch)
             except Exception as exc:
+                if catalogue_db_path is not None:
+                    error_kind = (
+                        exc.category if isinstance(exc, ProviderError)
+                        else type(exc).__name__.casefold()
+                    )
+                    store_provider_observations(
+                        catalogue_db_path,
+                        self.adapter.policy,
+                        self._observations_for_records(
+                            [identity_entries[index] for index in indices],
+                            [records[index] for index in indices],
+                            retrieved_at=int(time.time()),
+                            error_kind=error_kind,
+                        ),
+                    )
                 state["status"] = "partial_error"
-                state["last_error"] = f"{type(exc).__name__}: {exc}"
+                state["last_error"] = (
+                    f"{exc.category}: {exc}" if isinstance(exc, ProviderError)
+                    else f"{type(exc).__name__}: {exc}"
+                )
                 state["generated_epoch"] = int(time.time())
                 atomic_write_text(state_path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
                 atomic_write_text(progress_path, json.dumps({
@@ -320,6 +820,16 @@ class WikidataTitleKnowledge:
                     "candidate_count": len(candidates),
                     "candidates": candidates,
                 }
+            if catalogue_db_path is not None:
+                store_provider_observations(
+                    catalogue_db_path,
+                    self.adapter.policy,
+                    self._observations_for_records(
+                        [identity_entries[index] for index in indices],
+                        [records[index] for index in indices],
+                        retrieved_at=fetched,
+                    ),
+                )
             state["records"] = records
             state["completed_titles"] = sum(r["query_status"] == "complete" for r in records)
             state["generated_epoch"] = fetched
@@ -333,9 +843,6 @@ class WikidataTitleKnowledge:
                 "current_title": batch[-1][0],
                 "updated_epoch": fetched,
             }, ensure_ascii=False, indent=2) + "\n")
-            if offset + batch_size < len(pending) and self.request_delay > 0:
-                time.sleep(self.request_delay)
-
         state["records"] = records
         state["completed_titles"] = sum(r["query_status"] == "complete" for r in records)
         state["status"] = (
@@ -579,6 +1086,7 @@ def _http_bytes(url: str, *, method: str = "GET", payload: bytes | None = None,
                 headers: dict[str, str] | None = None, timeout: int = DEFAULT_TIMEOUT,
                 max_bytes: int = MAX_RESPONSE_BYTES, retries: int = 2,
                 allowed_http_errors: frozenset[int] = frozenset(),
+                before_attempt: Callable[[], None] | None = None,
                 opener: urllib.request.OpenerDirector | None = None) -> bytes:
     hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json, application/rss+xml, application/xml, text/xml, text/html, */*"}
     if headers:
@@ -587,6 +1095,8 @@ def _http_bytes(url: str, *, method: str = "GET", payload: bytes | None = None,
     attempt = 0
     while True:
         attempt += 1
+        if before_attempt is not None:
+            before_attempt()
         try:
             response = opener.open(req, timeout=timeout) if opener else urllib.request.urlopen(req, timeout=timeout)
             with response as resp:
