@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from modules.identity import find_alias_collisions, identity_fingerprint, parse_identity_list
-from modules.manga import load_manga_list, sanitize_alias
+from modules.identity import (\n    find_alias_collisions, identity_fingerprint, parse_identity_list,\n    safe_search_aliases,\n)
+from modules.manga import load_manga_list, sanitize_alias\nfrom modules.core import make_entry_key
 
 
 class IdentityTests(unittest.TestCase):
@@ -76,6 +76,24 @@ class IdentityTests(unittest.TestCase):
             and "21st century boys" in entry.ambiguous_alias_keys
             for entry in entries
         ))
+
+    def test_ambiguous_aliases_are_blocked_from_automated_search(self):
+        path = Path(__file__).resolve().parents[1] / "lists" / "manga" / "list.md"
+        entries = parse_identity_list(path)
+        collisions = find_alias_collisions(entries)
+        self.assertEqual(len(collisions), 6)
+        for key, affected in collisions.items():
+            for entry in affected:
+                self.assertFalse(
+                    any(make_entry_key(alias) == key for alias in safe_search_aliases(entry)),
+                    msg=f"ambiguous key {key!r} leaked from {entry.canonical!r}",
+                )
+
+        twentieth = next(e for e in entries if e.canonical == "20th Century Boys")
+        twenty_first = next(e for e in entries if e.canonical == "21st Century Boys")
+        self.assertIn("20th Century Boys", safe_search_aliases(twentieth))
+        self.assertNotIn("21st Century Boys", safe_search_aliases(twentieth))
+        self.assertEqual(safe_search_aliases(twenty_first), [])
 
     def test_fingerprint_is_stable(self):
         with tempfile.TemporaryDirectory() as td:

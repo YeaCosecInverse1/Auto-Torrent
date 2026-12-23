@@ -39,7 +39,7 @@ from .core import (
     read_bounded,
 )
 from .catalogue import store_provider_observations, sync_identity_catalogue
-from .identity import IdentityEntry, parse_identity_list
+from .identity import IdentityEntry, parse_identity_list, safe_search_aliases, blocked_search_aliases
 from .manga import parse_nyaa_rss_xml
 from .providers import (
     ProviderAdapter,
@@ -558,7 +558,7 @@ class WikidataTitleKnowledge:
     @staticmethod
     def _query_fingerprint(entry: IdentityEntry) -> str:
         payload = json.dumps(
-            {"canonical": entry.canonical, "aliases": entry.aliases},
+            {"canonical": entry.canonical, "aliases": safe_search_aliases(entry)},
             ensure_ascii=False, sort_keys=True, separators=(",", ":"),
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
@@ -673,7 +673,7 @@ class WikidataTitleKnowledge:
             raise ValueError("title list has no entries")
         if catalogue_db_path is not None:
             sync_identity_catalogue(catalogue_db_path, list_path)
-        query_entries = [(entry.canonical, entry.aliases) for entry in identity_entries]
+        query_entries = [(entry.canonical, safe_search_aliases(entry)) for entry in identity_entries]
         list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
         output_dir.mkdir(parents=True, exist_ok=True)
         state_path = output_dir / "title_knowledge.json"
@@ -688,7 +688,7 @@ class WikidataTitleKnowledge:
                 )
             if (
                 state.get("schema_version") == 2
-                and state.get("identity_parser_version") == 1
+                and state.get("identity_parser_version") == 2
             ):
                 prior = state.get("records")
             else:
@@ -708,16 +708,33 @@ class WikidataTitleKnowledge:
             if isinstance(record, dict) and record.get("record_id")
         }
         records: list[dict[str, Any]] = []
-        for identity_entry, (title, aliases) in zip(identity_entries, query_entries):
+        for identity_entry, (title, query_aliases) in zip(identity_entries, query_entries):
             record = previous.get(identity_entry.record_id)
-            if (
+            raw_aliases = identity_entry.aliases
+            blocked_aliases = blocked_search_aliases(identity_entry)
+            if not query_aliases:
+                record = {
+                    "record_id": identity_entry.record_id,
+                    "title": title, "aliases": raw_aliases,
+                    "search_aliases": [],
+                    "blocked_aliases": blocked_aliases,
+                    "source_lines": identity_entry.source_lines,
+                    "identity_conflict_keys": identity_entry.ambiguous_alias_keys,
+                    "query_status": "blocked_identity_conflict",
+                    "query_note": "No unambiguous alias is available; no Wikidata query was sent.",
+                    "candidates": [],
+                }
+            elif (
                 not isinstance(record, dict)
-                or record.get("aliases") != aliases
+                or record.get("aliases") != raw_aliases
+                or record.get("search_aliases") != query_aliases
                 or record.get("query_status") != "complete"
             ):
                 record = {
                     "record_id": identity_entry.record_id,
-                    "title": title, "aliases": aliases,
+                    "title": title, "aliases": raw_aliases,
+                    "search_aliases": query_aliases,
+                    "blocked_aliases": blocked_aliases,
                     "source_lines": identity_entry.source_lines,
                     "identity_conflict_keys": identity_entry.ambiguous_alias_keys,
                     "query_status": "pending", "candidates": [],
@@ -725,6 +742,8 @@ class WikidataTitleKnowledge:
             else:
                 record["source_lines"] = identity_entry.source_lines
                 record["identity_conflict_keys"] = identity_entry.ambiguous_alias_keys
+                record["blocked_aliases"] = blocked_aliases
+                record["search_aliases"] = query_aliases
             records.append(record)
         if catalogue_db_path is not None:
             completed = [
@@ -744,7 +763,7 @@ class WikidataTitleKnowledge:
                 )
         state = {
             "schema_version": 2,
-            "identity_parser_version": 1,
+            "identity_parser_version": 2,
             "provider_schema_version": self.adapter.policy.schema_version,
             "source": "Wikidata Query Service",
             "source_url": WIKIDATA_SPARQL_ENDPOINT,
@@ -754,7 +773,7 @@ class WikidataTitleKnowledge:
             "generated_epoch": int(time.time()),
             "status": "running",
             "total_titles": len(records),
-            "completed_titles": sum(r["query_status"] == "complete" for r in records),
+            "completed_titles": sum(r["query_status"] in ("complete", "blocked_identity_conflict") for r in records),
             "records": records,
         }
         atomic_write_text(state_path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
@@ -766,7 +785,10 @@ class WikidataTitleKnowledge:
             "updated_epoch": int(time.time()),
         }, ensure_ascii=False, indent=2) + "\n")
 
-        pending = [i for i, record in enumerate(records) if record["query_status"] != "complete"]
+        pending = [
+            i for i, record in enumerate(records)
+            if record["query_status"] not in ("complete", "blocked_identity_conflict")
+        ]
         if max_titles is not None:
             pending = pending[:max_titles]
         for offset in range(0, len(pending), batch_size):
@@ -817,7 +839,9 @@ class WikidataTitleKnowledge:
                 ))
                 records[index] = {
                     "record_id": identity_entry.record_id,
-                    "title": title, "aliases": aliases,
+                    "title": title, "aliases": identity_entry.aliases,
+                    "search_aliases": aliases,
+                    "blocked_aliases": blocked_search_aliases(identity_entry),
                     "source_lines": identity_entry.source_lines,
                     "identity_conflict_keys": identity_entry.ambiguous_alias_keys,
                     "query_status": "complete",
@@ -836,7 +860,7 @@ class WikidataTitleKnowledge:
                     ),
                 )
             state["records"] = records
-            state["completed_titles"] = sum(r["query_status"] == "complete" for r in records)
+            state["completed_titles"] = sum(r["query_status"] in ("complete", "blocked_identity_conflict") for r in records)
             state["generated_epoch"] = fetched
             state.pop("last_error", None)
             state["status"] = "running"
@@ -849,7 +873,7 @@ class WikidataTitleKnowledge:
                 "updated_epoch": fetched,
             }, ensure_ascii=False, indent=2) + "\n")
         state["records"] = records
-        state["completed_titles"] = sum(r["query_status"] == "complete" for r in records)
+        state["completed_titles"] = sum(r["query_status"] in ("complete", "blocked_identity_conflict") for r in records)
         state["status"] = (
             "complete" if state["completed_titles"] == state["total_titles"]
             else "partial"
@@ -2131,7 +2155,7 @@ class DiscoveryEngine:
 
         list_hash = hashlib.sha256(list_path.read_bytes()).hexdigest()
         scan_options = {
-            "identity_parser_version": 1,
+            "identity_parser_version": 2,
             "media_filter_version": 2,
             "title_filter_version": 3,
             "ranking_version": 4,
@@ -2195,6 +2219,8 @@ class DiscoveryEngine:
         scan_started = time.monotonic()
         for n, identity_entry in enumerate(identity_entries, 1):
             display, aliases = identity_entry.canonical, identity_entry.aliases
+            search_aliases = safe_search_aliases(identity_entry)
+            blocked_aliases = blocked_search_aliases(identity_entry)
             entry_key = identity_entry.record_id
             if entry_key in completed_map:
                 self._log(f"[RESUME] {n}/{len(entries)} — {display}: already complete; reusing saved result")
@@ -2210,9 +2236,23 @@ class DiscoveryEngine:
                                    total=len(entries), completed=len(completed_map),
                                    current=display, stage="metadata_matching", detail="Resolving AniList/title metadata")
             source_status: dict[str, Any] = {}
-            metadata = self._resolve_metadata(aliases, media, source_status)
+            if search_aliases:
+                metadata = self._resolve_metadata(search_aliases, media, source_status)
+            else:
+                metadata = {
+                    "matched": False,
+                    "similarity": 0.0,
+                    "warning": "All aliases are ambiguous across source records; automated metadata lookup and candidate matching were skipped.",
+                }
+                source_status["identity_review"] = {
+                    "status": "blocked_ambiguous_aliases",
+                    "blocked_aliases": blocked_aliases,
+                    "results": 0,
+                    "queries": 0,
+                }
+                self._log("    [IDENTITY] No safe aliases remain; skipping automated lookup for manual review.")
             all_releases: dict[str, Release] = {}
-            query_terms = list(dict.fromkeys(aliases[:max(1, max_queries_per_entry)]))
+            query_terms = list(dict.fromkeys(search_aliases[:max(1, max_queries_per_entry)]))
             for qidx, query in enumerate(query_terms, 1):
                 self._log(f"    query {qidx}/{len(query_terms)}: {query}")
                 for source in source_list:
@@ -2281,7 +2321,7 @@ class DiscoveryEngine:
                 source_status["seadex"] = {"status": "skipped_no_confident_anilist_match", "results": 0}
 
             releases = list(all_releases.values())
-            input_titles = [display, *aliases]
+            input_titles = list(search_aliases)
             allow_single_token = not any(
                 len(_title_match_tokens(title)) > 1 for title in input_titles
             )
@@ -2292,9 +2332,12 @@ class DiscoveryEngine:
                     for key in ("title_english", "title_romaji", "title_native")
                 )
                 reference_titles.extend(metadata.get("synonyms") or [])
-            releases, title_filtered = _filter_title_releases(
-                releases, reference_titles, allow_single_token=allow_single_token
-            )
+            if reference_titles:
+                releases, title_filtered = _filter_title_releases(
+                    releases, reference_titles, allow_single_token=allow_single_token
+                )
+            else:
+                releases, title_filtered = [], 0
             if title_filtered:
                 for rel in all_releases.values():
                     if not rel.raw.get("title_filter_rejection"):
@@ -2331,7 +2374,7 @@ class DiscoveryEngine:
                     continue
                 inspected += 1
                 self._log(f"    inspect {inspected}/{min(inspect_count, len(inspect_pool))}: {rel.title[:72]}")
-                self._inspect_release_files(rel, media, aliases)
+                self._inspect_release_files(rel, media, search_aliases)
             # If the catalogue uses ep:N units, map file-list E##/S##E## units into the same scheme.
             if media == "anime" and neko_expected:
                 available_ep_numbers = {int(x.split(":", 1)[1]) for x in neko_expected if x.startswith("ep:") and x.split(":", 1)[1].isdigit()}
@@ -2370,6 +2413,8 @@ class DiscoveryEngine:
                 "record_id": identity_entry.record_id,
                 "source_lines": identity_entry.source_lines,
                 "identity_conflict_keys": identity_entry.ambiguous_alias_keys,
+                "blocked_aliases": blocked_aliases,
+                "search_aliases": search_aliases,
                 "display_name": display, "aliases": aliases, "metadata": metadata,
                 "expected_units": sorted(expected), "source_status": source_status,
                 "candidate_count": len(releases), "candidates": [r.to_dict() for r in sorted(releases, key=lambda x: score_release(x, min_seeders=min_seeders), reverse=True)],

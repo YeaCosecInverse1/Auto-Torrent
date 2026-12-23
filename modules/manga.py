@@ -49,7 +49,7 @@ from .core import (
     resolve_secret,
 )
 from .catalogue import sync_identity_catalogue
-from .identity import IdentityEntry, parse_identity_list
+from .identity import IdentityEntry, parse_identity_list, safe_search_aliases, filter_unambiguous_aliases
 from .paths import AutoTorrentPaths
 from .registry import MediaPlugin
 from .settings import Settings
@@ -1395,7 +1395,7 @@ def load_manga_list(path: Path) -> list[tuple[str, list[str]]]:
 def _scan_fingerprint(list_path: Path, options: dict[str, Any]) -> str:
     payload = {
         "input_sha256": hashlib.sha256(list_path.read_bytes()).hexdigest(),
-        "parser_version": 3,
+        "parser_version": 4,
         "options": options,
     }
     return hashlib.sha256(
@@ -1673,7 +1673,8 @@ class MangaPlugin(MediaPlugin):
         try:
             for idx, identity_entry in enumerate(entries, 1):
                 display_name = identity_entry.canonical
-                aliases = identity_entry.aliases
+                raw_aliases = identity_entry.aliases
+                aliases = safe_search_aliases(identity_entry)
                 key = identity_entry.record_id
                 existing = state["entries"].get(key)
                 entry_fingerprint = _entry_fingerprint(
@@ -1690,6 +1691,15 @@ class MangaPlugin(MediaPlugin):
                 merged: dict[str, Candidate] = {}
                 entry_errors: list[str] = []
                 queries_run: list[str] = []
+                if identity_entry.ambiguous_alias_keys:
+                    print(
+                        f"  [identity review] blocked {len(identity_entry.ambiguous_alias_keys)} "
+                        "ambiguous alias key(s) from automated search"
+                    )
+                if not aliases:
+                    entry_errors.append(
+                        "identity_review_required: every alias is ambiguous across source records; no search was performed"
+                    )
 
                 if refresh_coverage and existing:
                     for raw_c in existing.get("candidates", []):
@@ -1809,7 +1819,12 @@ class MangaPlugin(MediaPlugin):
                 state["entries"][key] = {
                     "record_id": identity_entry.record_id,
                     "display_name": display_name,
-                    "aliases": aliases,
+                    "aliases": raw_aliases,
+                    "search_aliases": aliases,
+                    "blocked_aliases": [
+                        alias for alias in raw_aliases
+                        if alias not in aliases
+                    ],
                     "source_lines": identity_entry.source_lines,
                     "identity_conflict_keys": identity_entry.ambiguous_alias_keys,
                     "entry_fingerprint": entry_fingerprint,
@@ -1910,7 +1925,10 @@ class MangaPlugin(MediaPlugin):
             counts["total"] += 1
             display_name = str(entry.get("display_name", ""))
             raw_aliases = list(entry.get("aliases", [display_name]))
-            aliases = list(dict.fromkeys(sanitize_alias(a) for a in raw_aliases if sanitize_alias(a))) or [display_name]
+            aliases = filter_unambiguous_aliases(
+                raw_aliases, list(entry.get("identity_conflict_keys") or [])
+            )
+            aliases = list(dict.fromkeys(sanitize_alias(a) for a in aliases if sanitize_alias(a)))
             if entry.get("error"):
                 fetch_errors.append(f"{display_name}: {entry['error']}")
 
@@ -1958,7 +1976,7 @@ class MangaPlugin(MediaPlugin):
                     rank_mode=rank_mode,
                     max_addons=max_addons,
                     drop_single_partials=drop_single_partials,
-                    aliases=raw_aliases,
+                    aliases=aliases,
                 )
                 for role, cand, vr, cov in wf:
                     if role == "primary":

@@ -143,6 +143,37 @@ def find_alias_collisions(entries: list[IdentityEntry]) -> dict[str, list[Identi
     }
 
 
+def blocked_search_aliases(entry: IdentityEntry) -> list[str]:
+    """Return source aliases whose normalized keys collide across records."""
+    blocked = set(entry.ambiguous_alias_keys)
+    return [
+        alias for alias in entry.aliases
+        if make_entry_key(alias) in blocked
+    ]
+
+
+def safe_search_aliases(entry: IdentityEntry) -> list[str]:
+    """Return aliases safe for automated search/matching.
+
+    A colliding key is suppressed on every record that contains it, including
+    when it is the canonical title on one of those records. The source records
+    and their raw aliases remain untouched for human reconciliation.
+    """
+    blocked = set(entry.ambiguous_alias_keys)
+    return [
+        alias for alias in entry.aliases
+        if make_entry_key(alias) not in blocked
+    ]
+
+
+def filter_unambiguous_aliases(
+    aliases: list[str], ambiguous_alias_keys: list[str] | tuple[str, ...]
+) -> list[str]:
+    """Filter a stored alias list using its persisted normalized conflict keys."""
+    blocked = set(ambiguous_alias_keys)
+    return [alias for alias in aliases if make_entry_key(alias) not in blocked]
+
+
 def identity_fingerprint(entries: list[IdentityEntry]) -> str:
     """Return a stable fingerprint for record identities and provenance."""
     payload = [

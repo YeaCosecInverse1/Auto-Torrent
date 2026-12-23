@@ -1223,7 +1223,45 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                 ],
             )
             self.assertIn("ohayou ibarahime", entries[0]["identity_conflict_keys"])
-            self.assertEqual(state["scan_options"]["identity_parser_version"], 1)
+            self.assertEqual(state["scan_options"]["identity_parser_version"], 2)
+
+    def test_discovery_skips_record_with_only_ambiguous_aliases(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media_list = root / "manga.txt"
+            media_list.write_text(
+                "First Work | Shared Alias\\n"
+                "Shared Alias\\n",
+                encoding="utf-8",
+            )
+            engine = DiscoveryEngine(root)
+            searched = []
+
+            def fake_search(source, query, media, report):
+                searched.append(query)
+                report[source.name] = {
+                    "status": "ok", "applicability": "applicable",
+                    "results": 0, "queries": 1, "cache_hits": 0,
+                }
+                return []
+
+            with patch.object(engine, "_resolve_metadata", return_value={"matched": False}) as metadata, \\
+                 patch.object(engine, "_search_one", side_effect=fake_search):
+                out = engine.scan(
+                    media_list, "manga", include_sukebei=False, use_prowlarr=False,
+                    output_dir=root / "isolated",
+                )
+
+            state = json.loads((out / "scan_state.json").read_text(encoding="utf-8"))
+            rows = state["entries"]
+            self.assertEqual(len(rows), 2)
+            self.assertIn("First Work", searched)
+            self.assertNotIn("Shared Alias", searched)
+            self.assertEqual(metadata.call_count, 1)
+            blocked = next(row for row in rows if row["display_name"] == "Shared Alias")
+            self.assertEqual(blocked["search_aliases"], [])
+            self.assertEqual(blocked["source_status"]["identity_review"]["status"], "blocked_ambiguous_aliases")
+            self.assertEqual(blocked["candidate_count"], 0)
 
     def test_prowlarr_error_then_success_is_partial_error_without_cache_hits_keyerror(self):
         with tempfile.TemporaryDirectory() as td:
