@@ -379,3 +379,19 @@ requested, use isolated 25–50-title batches and review each before continuing.
 The 97-test suite passes, but that does not resolve the live relevance and
 Prowlarr validation gaps. Review `AI_HANDOFF.md` and `KNOWN_ISSUES.md` before
 further work.
+
+## 2026-12-23 Stage 6 first slice: fail-closed torrent file trees
+
+- `parse_bencode_torrent_files()` now rejects file lists larger than the
+  configured inspection cap instead of silently truncating them.
+- Multi-file entries must have valid path-segment lists. Empty, dot, dot-dot,
+  slash-containing, backslash-containing, NUL-containing, and non-bytes
+  segments are rejected. Invalid entries fail the entire inspection rather
+  than being skipped.
+- The file-count limit must be a positive integer; single-file torrent names
+  are validated as one path segment too.
+- Added regression tests for a valid bounded tree, over-limit tree, unsafe
+  segments, and invalid limits.
+- Validation: GitHub Actions result not yet checked after these commits. No
+  local suite result is claimed. No runtime or live provider operations ran.
+
