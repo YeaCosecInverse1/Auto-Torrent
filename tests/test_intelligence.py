@@ -1235,6 +1235,47 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                 }
                 return []
 
+            with patch.object(engine, "_resolve_metadata", return_value={"matched": False}), patch.object(engine, "_search_one", side_effect=no_source_results):
+                out = engine.scan(
+                    media_list, "manga", include_sukebei=False, use_prowlarr=False,
+                    output_dir=root / "isolated",
+                )
+
+            state = json.loads((out / "scan_state.json").read_text(encoding="utf-8"))
+            entries = state["entries"]
+            self.assertEqual(len(entries), 3)
+            self.assertEqual(len({entry["record_id"] for entry in entries}), 3)
+            self.assertEqual(
+                [entry["display_name"] for entry in entries],
+                [
+                    "Wake up, Sleeping Beauty",
+                    "Ohayou, Ibarahime",
+                    "Wake up, Sleeping Beauty",
+                ],
+            )
+            self.assertIn("ohayou ibarahime", entries[0]["identity_conflict_keys"])
+            self.assertEqual(state["scan_options"]["identity_parser_version"], 2)
+
+    def test_discovery_skips_record_with_only_ambiguous_aliases(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media_list = root / "manga.txt"
+            media_list.write_text(
+                "First Work | Shared Alias\n"
+                "Shared Alias\n",
+                encoding="utf-8",
+            )
+            engine = DiscoveryEngine(root)
+            searched = []
+
+            def fake_search(source, query, media, report):
+                searched.append(query)
+                report[source.name] = {
+                    "status": "ok", "applicability": "applicable",
+                    "results": 0, "queries": 1, "cache_hits": 0,
+                }
+                return []
+
             with patch.object(engine, "_resolve_metadata", return_value={"matched": False}) as metadata, patch.object(engine, "_search_one", side_effect=fake_search):
                 out = engine.scan(
                     media_list, "manga", include_sukebei=False, use_prowlarr=False,

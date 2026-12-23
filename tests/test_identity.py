@@ -96,7 +96,9 @@ class IdentityTests(unittest.TestCase):
         twenty_first = next(e for e in entries if e.canonical == "21st Century Boys")
         self.assertIn("20th Century Boys", safe_search_aliases(twentieth))
         self.assertNotIn("21st Century Boys", safe_search_aliases(twentieth))
-        self.assertEqual(safe_search_aliases(twenty_first), [])
+        safe_twenty_first = safe_search_aliases(twenty_first)
+        self.assertNotIn("21st Century Boys", safe_twenty_first)
+        self.assertEqual(safe_twenty_first, ["21 Seiki Shounen", "21世紀少年"])
 
     def test_fingerprint_is_stable(self):
         with tempfile.TemporaryDirectory() as td:
