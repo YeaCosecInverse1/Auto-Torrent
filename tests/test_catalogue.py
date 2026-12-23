@@ -323,6 +323,29 @@ class CatalogueTests(unittest.TestCase):
             )
             self.assertEqual(rc, 0)
 
+            reviewed_plan = base / "reviewed-selected-plan.csv"
+            with reviewed_plan.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "media_title", "language", "info_hash", "magnet", "title",
+                    "availability", "coverage_units", "manga_archive_verified",
+                    "manga_archive_formats",
+                ])
+                writer.writeheader()
+                writer.writerow({
+                    "media_title": "Test Series", "language": "unknown",
+                    "info_hash": H2, "magnet": f"magnet:?xt=urn:btih:{H2}",
+                    "title": "Test v02", "availability": "seeded",
+                    "coverage_units": "vol:2", "manga_archive_verified": "true",
+                    "manga_archive_formats": ".cbr",
+                })
+            reviewed_manifest, _, reviewed_count = materialize_discovery_submit_plan(
+                db_dir, allow_unknown_language=True, source_plan_path=reviewed_plan
+            )
+            self.assertEqual(reviewed_count, 1)
+            with reviewed_manifest.open(encoding="utf-8") as f:
+                reviewed_rows = list(csv.DictReader(f))
+            self.assertEqual([row["info_hash"] for row in reviewed_rows], [H2])
+
     def test_discovery_submit_plan_rejects_old_plan_without_archive_attestation(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

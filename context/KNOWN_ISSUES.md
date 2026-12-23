@@ -213,3 +213,22 @@ The title-prefix fix is covered by tests. A v3 full-list revalidation was
 stopped at 30/780 and produced no completed report; no scan output was copied
 to the shared plan and no TorBox action occurred. Full test suite after the
 code fixes: 97 passed.
+
+## 12. User-reported wrong-title selections and unknown live-run outcome
+
+The user supplied output from a later 780-title run showing multiple clearly
+unrelated or merely related-work selections, followed by a confirmed live
+Lazy Mode batch and a TorBox request timeout. The pasted output does not
+establish which final submissions or tag operations succeeded. The discovery
+reports, submit progress journal, and TorBox state for that run are not present
+in this checkout; inspect the original runtime and account before attempting
+resume, retry, or cleanup. Do not assume the previous commit's historical
+"no live TorBox action" statement applies to this separately reported run.
+
+This checkout's source previously changed every selected-plan row to
+`approved=yes` before showing one batch-level confirmation. Lazy Mode now asks
+for an individual requested-title/release-title decision (default no), writes
+only accepted rows to a separate fingerprinted plan, and keeps the original
+Discovery output unchanged. This mitigates unattended false positives but does
+not fix the heuristic title matcher; candidate selection still requires
+individual review and production acquisition is not safe to run unattended.

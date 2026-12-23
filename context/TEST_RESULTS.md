@@ -1,6 +1,28 @@
 # Test and Observation Results
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
+
+## 2026-12-23 Lazy Mode title-identity review gate
+
+Validation:
+
+```text
+python3 -m unittest discover -s tests
+Ran 126 tests ... OK
+python3 -m compileall -q modules tests auto_torrent.py
+git diff --check
+```
+
+Lazy Mode no longer converts every selected-plan row to approved automatically.
+It now asks for an individual title/release identity confirmation (default no),
+persists only confirmed rows to a separate fingerprinted plan, and submits that
+plan only after its existing dry-run and final live confirmation. The original
+Discovery selected plan is unchanged. The submission-plan materializer accepts
+an explicit source plan path. Regression tests cover rejecting an unrelated
+title, preserving the original plan, selecting a reviewed subset, stopping
+when no row is approved, and using the custom plan in manifest materialization.
+All TorBox interactions in the suite use fake clients; no live account action
+or Discovery scan was performed.
 
 ## 2026-12-22 title knowledge collection workflow
 

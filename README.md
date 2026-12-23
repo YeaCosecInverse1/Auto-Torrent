@@ -268,20 +268,24 @@ Choose **1. Lazy Mode** once. It asks for the manga list, then runs Discovery
 and ranking across the native sources and (enabled by default) supplementary
 Sukebei/Prowlarr sources; you can turn the optional sources off at their
 prompts. Unknown-language candidates are included in ranking for review.
-Lazy Mode then previews the eligible selected-plan rows as automatically
-approved. You do not need to run menu 10 first. A failed or cancelled Discovery
-run never falls through to a previously saved plan.
+Lazy Mode then asks you to verify each requested-title/release-title pair
+individually; each prompt defaults to **no**. Only approved pairs are written
+to a separate reviewed plan, leaving the original Discovery output unchanged.
+You do not need to run menu 10 first. A failed or cancelled Discovery run never
+falls through to a previously saved plan.
 
 Only ranked `selected_plan.csv` rows that pass hash-verified direct CBZ/CBR
-evidence checks are eligible; Lazy Mode does not approve every raw search
-result or bypass archive validation. English-likely and language-unknown rows
-can be included in this explicitly confirmed flow, remain labeled unverified,
-and are not independently language-verified. Known non-English candidates
-remain excluded by Discovery's planner.
+evidence checks are eligible; the per-release identity review is required
+because title matching can still include related works or false positives.
+Lazy Mode does not approve every raw search result or bypass archive validation.
+English-likely and language-unknown rows can be included in this explicitly
+confirmed flow, remain labeled unverified, and are not independently
+language-verified. Known non-English candidates remain excluded by Discovery's
+planner.
 
-After the dry-run preview, one explicit confirmation starts live TorBox
-actions. Cached items are handled first. Uncached submissions are sent
-sequentially up to the configured **X uncached submissions per Y minutes**
+After the reviewed-plan dry-run preview, a separate explicit confirmation
+starts live TorBox actions. Cached items are handled first. Uncached submissions
+are sent sequentially up to the configured **X uncached submissions per Y minutes**
 (`max_uncached` and `cooldown_minutes` in Settings); further waves wait for
 that cooldown. The configured queue supervisor/drain settings apply, and manga
 tagging runs concurrently with submissions with progress saved. If a run stops

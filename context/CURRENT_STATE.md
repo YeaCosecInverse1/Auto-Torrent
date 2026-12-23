@@ -1,6 +1,24 @@
 # Current State
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
+
+## 2026-12-23 Lazy Mode identity review gate
+
+- The user supplied a log excerpt from a full Discovery/Lazy Mode run showing
+  wrong-title selections and a TorBox timeout after live changes had begun.
+  The run's runtime files and account journal are not present in this checkout,
+  so the exact successful submissions/tag changes remain unknown. Do not retry
+  or resume the old batch without inspecting the original runtime and TorBox.
+- Source review found Lazy Mode automatically materialized every selected-plan
+  row as approved before a single batch-level live confirmation. It now asks
+  the operator to approve each requested-title/release-title pair individually,
+  defaults each decision to no, and submits from a separate fingerprinted
+  reviewed plan without modifying the Discovery plan.
+- The title matcher itself remains heuristic and can still include related
+  works. Per-release review is a safety gate, not proof the matcher is fixed.
+- Full offline suite: 126 tests passed. Python compilation and `git diff
+  --check` passed. Tests used fake TorBox clients; no live TorBox request or
+  external Discovery scan was run in this checkout.
 
 ## 2026-12-22 title knowledge collection workflow
 

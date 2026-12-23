@@ -785,6 +785,7 @@ def materialize_discovery_submit_plan(
     *,
     allow_english_likely: bool = False,
     allow_unknown_language: bool = False,
+    source_plan_path: Path | None = None,
 ) -> tuple[Path, Path, int]:
     """Create a versioned submission manifest from selected_plan.csv.
 
@@ -793,7 +794,9 @@ def materialize_discovery_submit_plan(
     Uses the Discovery Intelligence cache (intelligence-torrent-files) by default.
     """
     archive_cache_dir = db_dir.parent.parent / "cache" / "intelligence-torrent-files"
-    plan_path = db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
+    plan_path = source_plan_path or (
+        db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
+    )
     if not plan_path.is_file():
         raise FileNotFoundError(f"Discovery selected_plan.csv not found: {plan_path}; run `discover manga` first")
     plan_bytes = plan_path.read_bytes()

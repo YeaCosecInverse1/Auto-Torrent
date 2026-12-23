@@ -1,5 +1,25 @@
 # Chronological History
 
+## 2026-12-23 — Require per-release identity review in Lazy Mode
+
+- The user-provided full-run excerpt showed wrong-title selections and a
+  partially completed live TorBox run ending in a request timeout; exact
+  account effects could not be established from the excerpt.
+- Fixed the Lazy Mode approval boundary: every selected requested-title/release
+  pair now requires a separate affirmative decision, defaulting to no. Only
+  approved rows are written to a fingerprinted reviewed plan; the Discovery
+  selected plan is preserved and the existing dry-run/final-confirmation steps
+  remain.
+- Added support for materializing submissions from that reviewed plan and
+  regression coverage for accepted/rejected identities and the no-approval
+  stop path. Updated README and continuity notes.
+- Full offline suite: 126 passed; Python compilation and diff checks passed.
+  Test TorBox calls used fake clients. No live TorBox action or Discovery scan
+  was performed in this checkout.
+- The pasted run's runtime files are unavailable here. Do not retry/resume or
+  claim reconciliation until its progress journal and TorBox account state are
+  inspected.
+
 ## 2026-12-22 — Add resumable CC0 title knowledge builder
 
 - Added `title-knowledge` to create a sourced title/alias and related-work

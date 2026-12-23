@@ -1,12 +1,15 @@
 """Interactive terminal dashboard, fresh-batch wizard, settings editor, and workflow guide."""
 from __future__ import annotations
 
-import subprocess
-import sys
-import time
+import csv
+import hashlib
+import io
 import os
 import shutil
+import subprocess
+import sys
 import textwrap
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -484,19 +487,79 @@ def _run_discovery(
     return _run_cli(paths, *discovery_args, str(list_path)) == 0
 
 
+def _review_lazy_selected_plan(
+    source_path: Path,
+    db_dir: Path,
+    input_fn: Callable[[str], str],
+) -> Path | None:
+    """Persist only individually identity-approved rows for Lazy Mode submission."""
+    if not source_path.is_file():
+        print(f"[Lazy Mode] Selected plan is missing: {source_path}")
+        return None
+
+    with source_path.open("r", newline="", encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        fields = reader.fieldnames or []
+        if not {"media_title", "title", "info_hash"}.issubset(fields):
+            print(f"[Lazy Mode] Selected plan is missing required identity columns: {source_path}")
+            return None
+        rows = list(reader)
+
+    if not rows:
+        print("[Lazy Mode] Discovery produced no selected releases.")
+        return None
+
+    approved_rows: list[dict[str, str]] = []
+    for index, row in enumerate(rows, start=1):
+        requested = (row.get("media_title") or "").strip()
+        release = (row.get("title") or "").strip()
+        info_hash = (row.get("info_hash") or "").strip()
+        if not requested or not release or not info_hash:
+            print(f"[Lazy Mode] Skipping row {index}: missing title or info-hash identity fields.")
+            continue
+        print(f"\n[Lazy Mode] Identity review {index}/{len(rows)}")
+        print(f"  Requested title: {requested!r}")
+        print(f"  Release title:   {release!r}")
+        print(f"  Info-hash:       {info_hash[:12]}")
+        if _confirm("Is this release definitely for the requested title?", False, input_fn=input_fn):
+            approved_rows.append(row)
+
+    if not approved_rows:
+        print("[Lazy Mode] No releases were individually approved; nothing will be submitted.")
+        return None
+
+    output_dir = db_dir / "discovery_submit"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    review_buffer = io.StringIO(newline="")
+    writer = csv.DictWriter(review_buffer, fieldnames=fields)
+    writer.writeheader()
+    writer.writerows(approved_rows)
+    review_bytes = review_buffer.getvalue().encode("utf-8")
+    fingerprint = hashlib.sha256(
+        source_path.read_bytes() + b"\0" + review_bytes
+    ).hexdigest()[:16]
+    reviewed_path = output_dir / f"reviewed-selected-plan-{fingerprint}.csv"
+    temporary_path = reviewed_path.with_suffix(".csv.tmp")
+    temporary_path.write_bytes(review_bytes)
+    temporary_path.replace(reviewed_path)
+    print(f"\n[Lazy Mode] Individually approved {len(approved_rows)} of {len(rows)} release(s).")
+    print(f"[Lazy Mode] Preserved reviewed selection: {reviewed_path}")
+    return reviewed_path
+
+
 def _run_lazy_mode(
     paths: AutoTorrentPaths,
     cfg: Settings,
     active_media: str,
     input_fn: Callable[[str], str],
 ) -> None:
-    """Run manga Discovery, approve its selected plan, then submit it in rate-limited waves."""
+    """Run Discovery, review each selected identity, then submit approved rows."""
     if active_media != "manga":
         print("Lazy Mode currently supports manga Discovery plans only.")
         return
     print("\n=== Lazy Mode: Discovery through TorBox ===")
-    print("This runs Discovery and ranking, auto-approves eligible selected-plan rows,")
-    print("then submits and tags them. Raw search results are not all auto-approved.")
+    print("This runs Discovery and ranking, then asks you to verify each selected title/release pair.")
+    print("Only individually approved rows can proceed to the submission preview.")
     if not _run_discovery(
         paths,
         cfg,
@@ -511,10 +574,19 @@ def _run_lazy_mode(
     try:
         from .torbox import materialize_discovery_submit_plan
 
+        selected_plan_path = (
+            paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
+        )
+        reviewed_plan_path = _review_lazy_selected_plan(
+            selected_plan_path, paths.media_db_dir("manga"), input_fn
+        )
+        if reviewed_plan_path is None:
+            return
         manifest_path, progress_path, plan_count = materialize_discovery_submit_plan(
             paths.media_db_dir("manga"),
             allow_english_likely=True,
             allow_unknown_language=True,
+            source_plan_path=reviewed_plan_path,
         )
     except Exception as exc:
         print(f"[Lazy Mode] Could not prepare the Discovery selection: {type(exc).__name__}: {exc}")

@@ -1,6 +1,6 @@
 # AI Handoff Memory — Auto-Torrent
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
 ## Mission
 
@@ -14,8 +14,8 @@ submit approved torrents to TorBox under explicit operator control.
 - Branch: `main`
 - Remote: `origin`
 - Latest code commit: `95bb51e` (title knowledge defaults to `list.md`).
-- Latest full automated test result for current worktree: 124 passed
-  (2026-12-22).
+- Latest full automated test result: 126 passed
+  (2026-12-23; Lazy Mode identity-review gate).
 - A resumable `title-knowledge` command now builds exact title/alias candidate
   matches plus related structured facts from Wikidata CC0. It defaults directly
   to `lists/manga/list.md` (780 unique entries). It has not populated the list
@@ -33,11 +33,14 @@ submit approved torrents to TorBox under explicit operator control.
   update.
 - Lazy Mode is the full Discovery-to-TorBox entry point at menu 1: it prompts
   for a manga list and source options (supplemental sources are on by default),
-  runs Discovery/ranking including unknown-language suggestions, approves
-  eligible selected-plan rows, previews, then requires explicit confirmation
-  before live submission. It applies the configured X-per-Y uncached rate and
-  queue settings, with concurrent manga tagging and unknown-language review
-  suggestions included. The legacy
+  runs Discovery/ranking including unknown-language suggestions, then requires
+  an individual affirmative identity review for each requested-title/release
+  pair (default no). It writes only approved rows to a separate fingerprinted
+  plan, previews, then requires a final explicit confirmation before live
+  submission. It applies the configured X-per-Y uncached rate and queue
+  settings, with concurrent manga tagging and unknown-language review
+  suggestions included. The title matcher remains heuristic; do not treat its
+  plan as correct without review. The legacy
   Fresh Batch Wizard is menu 14. No live TorBox operation was performed.
 - The 2026-12-22 review fixes and residual DNS-rebinding limitation are in
   `SECURITY-REVIEW.md`; no live TorBox action or production scan was run.
@@ -67,8 +70,10 @@ requested, use a Git bundle outside the repository rather than nesting `.git`.
 2. Production manga default list is:
    `lists/manga/list.md`.
 3. To run the complete manga flow, choose menu 1 (Lazy Mode), select a list and
-   source options, then review its preview before explicit live confirmation.
-   This runs Discovery/ranking and approves only eligible selected-plan rows.
+   source options, then individually confirm each requested-title/release-title
+   pair (default no), review the resulting preview, and make the final explicit
+   live confirmation. This runs Discovery/ranking and never auto-approves the
+   full selected plan.
 4. Otherwise, use Discovery Intelligence (menu 10) for a read-only plan,
    preview Tag Sync, or run standard submission.
 5. Perform live TorBox actions only after explicit confirmation.
@@ -188,6 +193,21 @@ current production plan.
 - The old completed report and the partial v3 checkpoint/log are preserved; do
   not overwrite them. The partial checkpoint is not a report or production
   plan. See the stopped-run details below.
+
+### User-reported later live run — reconcile before any retry
+
+The user supplied output from another 780-title Discovery/Lazy Mode run with
+obvious wrong-title selections. The user confirmed the live batch, which then
+began TorBox changes and ended at a request read timeout. The full runtime
+artifacts and account journal are not available in this checkout. The exact
+number of submissions or tag changes is unknown. Do not rerun or resume that
+batch until the original submit progress journal, manifest, and TorBox account
+state are inspected and reconciled. The current source now enforces a
+per-release identity review before new Lazy Mode actions, but this does not
+reconcile earlier account effects or eliminate false positives from Discovery.
+
+No live TorBox operation or Discovery scan was performed in the current
+checkout while addressing this report.
 
 The legacy manifest attestation is local ignored runtime state. Preserve it and
 `database/manga/manifest.csv.pre-archive-attestation.bak`.
