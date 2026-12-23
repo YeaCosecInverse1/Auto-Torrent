@@ -2,8 +2,8 @@
 
 ## 2026-12-23 — Audit source-list media-kind gaps (Stage 16)
 
-- Audited explicit media hints across 782 source records. 376 rows
-  contain a hint, 406 have no recognized hint, and 47
+- Audited explicit media hints across 782 source records. 372 rows
+  contain a hint, 410 have no recognized hint, and 47
   contain multiple hint categories.
 - Documented the current gap between mixed-media source aliases and
   run-level Discovery media filters in `context/MEDIA_KIND_AUDIT.md`.

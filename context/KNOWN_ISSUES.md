@@ -3,8 +3,8 @@
 ## Stage 16 source media-kind follow-up (2026-12-23)
 
 - `lists/manga/list.md` contains mixed-media records and aliases. The audit
-  found 376 rows with explicit media hints, 406 with
-  no recognized hint, and 47 with multiple hint categories.
+  found 372 rows with explicit media hints, 410 with
+  no recognized hint, and 46 with multiple hint categories.
 - `IdentityEntry` has no authoritative media-kind field. Discovery's
   `anime`/`manga` run parameter controls AniList query type and source
   category filters, but does not prove the intended medium of each input row.

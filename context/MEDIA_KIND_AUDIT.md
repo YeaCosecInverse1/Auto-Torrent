@@ -3,7 +3,7 @@
 **Audit date:** 2026-12-23  
 **Source:** `lists/manga/list.md`  
 **Source blob:** `12bb793754ad0effc7a2d165a37bbdc563b07d86`  
-**Audited branch head:** `5748fa28eb9e42424d7d4a26b5a90244442af662`  
+**Audited branch head:** `491fee11d555e313a3248eaa0fcf848b26efd66d`  
 **Scope:** static inspection of explicit media words in source aliases and the existing matching pipeline. No classifications or source rows were changed.
 
 ## Executive result
@@ -11,12 +11,12 @@
 | Measure | Rows |
 |---|---:|
 | Total source records | 782 |
-| At least one explicit media hint | 376 |
-| No explicit media hint | 406 |
-| More than one media hint category | 47 |
+| At least one explicit media hint | 372 |
+| No explicit media hint | 410 |
+| More than one fine-grained media-hint category | 46 |
 | Anime marker, with no manga or film marker | 103 |
 
-The media-hint counts below overlap. They are textual clues, not verified classifications.
+The media-hint counts below overlap. They are textual clues, not verified classifications. The video-game marker is restricted to the explicit phrase `video game`; generic title words such as “Mind Game” are not treated as media metadata.
 
 | Explicit hint found in aliases | Rows |
 | manga | 212 |
@@ -27,7 +27,7 @@ The media-hint counts below overlap. They are textual clues, not verified classi
 | film | 43 |
 | TV series | 5 |
 | OVA | 6 |
-| video game | 7 |
+| video game | 1 |
 | comic/graphic novel | 2 |
 | novel/light novel | 2 |
 | guide/artbook | 2 |
@@ -166,7 +166,6 @@ This is a review queue only. It does not prove that these rows are anime-only wo
 - Line 157: **Dead Leaves** (anime, film)
 - Line 199: **Feynman** (comic/graphic novel, novel/light novel)
 - Line 204: **FLCL** (anime, OVA)
-- Line 224: **Game: Between the Suits** (manga, video game)
 - Line 228: **Ghost in the Shell** (anime, film)
 - Line 236: **Golden Boy** (anime, OVA)
 - Line 242: **Grave of the Fireflies** (anime, film)
@@ -180,7 +179,7 @@ This is a review queue only. It does not prove that these rows are anime-only wo
 - Line 380: **Memories** (anime, film)
 - Line 384: **Metropolis** (anime, film)
 - Line 387: **Millennium Actress** (anime, film)
-- Line 389: **Mind Game** (anime, film, video game)
+- Line 389: **Mind Game** (anime, film)
 - Line 392: **Mobile Suit Gundam: War in the Pocket** (anime, OVA)
 - Line 425: **Neo Tokyo** (anime, film)
 - Line 430: **Night on the Galactic Railroad** (anime, film)
@@ -208,11 +207,11 @@ This is a review queue only. It does not prove that these rows are anime-only wo
 - Line 763: **Wicked City** (anime, film)
 - Line 783: **Your Name** (anime, film)
 
-Many of these are anime films, where `anime` and `film` are complementary rather than contradictory. Others, such as a game title with a manga marker or a graphic novel with a novel marker, need more context.
+Many are anime films, where `anime` and `film` are complementary rather than contradictory. Other combinations need more context.
 
 ### No explicit media hint
 
-406 rows have no recognized media marker in any alias. Do not infer their type from title shape, language, or popularity.
+410 rows have no recognized media marker in any alias. Do not infer their type from title shape, language, or popularity.
 
 ## Safe next design
 

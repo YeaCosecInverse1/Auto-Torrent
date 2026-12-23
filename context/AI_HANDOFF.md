@@ -4,8 +4,8 @@
 
 - Audited explicit media hints in all 782 source records. Report:
   `context/MEDIA_KIND_AUDIT.md`.
-- 376 rows contain at least one recognized media hint; 406
-  have none; 47 contain multiple hint categories. There are
+- 372 rows contain at least one recognized media hint; 406
+  have none; 46 contain multiple hint categories. There are
   103 rows with an anime marker and no manga/film marker.
 - Confirmed the source identity schema has no authoritative media kind,
   alias provenance/type, or edition relation. Discovery's run-level media
