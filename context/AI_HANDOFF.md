@@ -1,5 +1,42 @@
 # AI Handoff Memory — Auto-Torrent
 
+## Latest verified engineering work — Stage 12 identity and duplicate-hash quarantine (2026-12-23)
+
+- Stage 12 is implemented on main. GitHub Actions run #52 passed all four
+  Python versions (3.10–3.13): 188 offline tests passed on each version, and
+  compileall passed. Run:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51271728796
+- Added shared alias filtering based on normalized collision keys. Every
+  colliding key is excluded from automated search and title matching on every
+  affected record. Original source records and raw aliases remain preserved.
+- Discovery uses only safe aliases for AniList lookup, indexer search,
+  candidate title filtering, and file-summary matching. Records with no safe
+  alias are retained with an identity-review status and are not searched.
+- Wikidata title knowledge uses the same safe aliases, records blocked aliases,
+  skips provider requests for records with no safe alias, and uses identity
+  parser version 2 so old query checkpoints are not reused.
+- The legacy MangaPlugin fetch/export path also uses safe aliases. Its scan
+  fingerprint parser version is 4, invalidating cached match decisions made
+  before collision filtering.
+- Discovery detects a normalized torrent info-hash appearing under multiple
+  source identity records. It preserves the candidate for inspection, but
+  excludes that hash from every affected automatic coverage plan pending
+  manual identity/file-tree review.
+- When one info-hash appears under multiple release-title variants, Discovery
+  preserves the observed titles. Conflicting title-only coverage claims are
+  suppressed rather than unioned; hash-bound file-tree or structured evidence
+  can still provide coverage.
+- Regression tests cover all six known catalogue collision keys, the
+  20th/21st Century Boys collision, records with zero safe aliases, repeated
+  torrent hashes across different source records, and the Chainsaw Man
+  unmarked numeric range/title-variant cases.
+- No source-list aliases were edited. No live provider requests, production
+  scans, archive extraction, runtime DB migrations, TorBox submissions, tag
+  mutations, queue actions, or deletions were performed.
+- Next exact action: audit malformed, duplicate, and edition-style aliases
+  across the 782 source records, then improve candidate-to-series matching
+  using offline fixtures. Do not start a production scan.
+
 ## Latest engineering work — Stage 12 identity and duplicate-hash quarantine (2026-12-23)
 
 - Stage 12 code is committed on main. CI run #49 is currently validating it;

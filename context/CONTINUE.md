@@ -1,11 +1,12 @@
 # Continuation Checklist for the Next AI Agent
 
-Stage 12 is implemented on main but not yet verified. Alias collisions are
-blocked from automated matching across Discovery, AniList, Wikidata, and the
-legacy MangaPlugin. Discovery also excludes a torrent info-hash from automatic
-selection when it matches multiple source identity records. CI run #49 is the
-current validation; inspect it before doing more code work. No production scan
-or live TorBox action is authorized by this implementation task.
+Stage 12 is implemented and verified. CI run #52 passed 188 offline tests on
+Python 3.10–3.13 and compileall on all four versions. Ambiguous aliases are
+blocked across Discovery, AniList, Wikidata, and the legacy MangaPlugin.
+Discovery quarantines cross-record info-hashes and suppresses conflicting
+title-only coverage claims for same-hash title variants. Next task: audit
+malformed, duplicate, and edition-style aliases across the 782 source records
+using offline fixtures. No production scan or live TorBox action.
 
 ## Before doing anything
 

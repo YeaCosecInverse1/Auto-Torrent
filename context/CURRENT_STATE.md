@@ -1,5 +1,26 @@
 # Current State
 
+## Stage 12 identity and duplicate-hash safeguards (2026-12-23; verified)
+
+- GitHub Actions run #52 passed: 188 offline tests on Python 3.10, 3.11, 3.12,
+  and 3.13; compileall passed on all four versions.
+- Automated matching excludes every normalized alias key shared by multiple
+  source records. The filter is applied to Discovery, AniList metadata lookup,
+  Wikidata title queries, and the legacy MangaPlugin.
+- Original catalogue rows and aliases are retained. Blocked aliases are
+  visible in Discovery/Wikidata state; a record with no safe alias is marked
+  for manual identity review and receives no automated provider/indexer query.
+- Discovery identity parser version is 2; Wikidata checkpoint identity
+  parser version is 2; MangaPlugin scan parser version is 4. Old checkpoints
+  are not reused under the changed identity rules.
+- Discovery quarantines info-hashes that match multiple source identity
+  records: candidates remain visible but are excluded from all affected
+  automatic coverage plans pending manual review.
+- Same-hash release-title variants are retained as observations. Conflicting
+  title-only coverage claims are suppressed; they are not unioned. Stronger
+  structured/file-list evidence remains eligible under its existing rules.
+- No source-list edits or live operations were performed.
+
 ## Stage 12 identity and duplicate-hash safeguards (2026-12-23; CI pending)
 
 - Automated matching excludes every normalized alias key shared by multiple

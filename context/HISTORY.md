@@ -1,5 +1,26 @@
 # Chronological History
 
+## 2026-12-23 — Quarantine ambiguous aliases and duplicate torrent claims (Stage 12)
+
+- Added a shared normalized-key filter that blocks ambiguous aliases from
+  Discovery, AniList, Wikidata title knowledge, and the legacy MangaPlugin
+  without deleting or merging source records.
+- Records with no unambiguous alias are retained for manual review and do not
+  trigger automated search. Alternate aliases that do not collide remain
+  usable.
+- Bumped Discovery and Wikidata identity parser versions to 2 and the
+  MangaPlugin scan parser version to 4 to invalidate old matching checkpoints.
+- Discovery quarantines info-hashes associated with multiple source records
+  from all affected automatic coverage plans, while retaining candidates and
+  report evidence for manual review.
+- Same-hash release-title variants are preserved. Conflicting title-only
+  coverage claims are suppressed rather than merged; stronger file-list or
+  structured metadata evidence is retained according to evidence priority.
+- Added collision, no-safe-alias, cross-record hash, duplicate-title coverage,
+  and unmarked chapter-range regression tests. CI run #52 passed 188 tests on
+  Python 3.10–3.13 and compileall on all four. No live provider or TorBox
+  operation was performed.
+
 ## 2026-12-23 — Quarantine ambiguous aliases and cross-title torrent hashes (Stage 12)
 
 - Added a shared normalized-key filter that blocks ambiguous aliases from

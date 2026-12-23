@@ -2,6 +2,22 @@
 
 ## 2026-12-23 Stage 12 identity and duplicate-hash safeguards
 
+Validation: GitHub Actions run #52, commit
+3aceeb21ff933f6eb7acf1c599a5ce8dfc6eda8d.
+
+- Python 3.10, 3.11, 3.12, and 3.13 matrix: all passed.
+- Full offline suite: 188 tests passed on each matrix version.
+- python -m compileall -q auto_torrent.py modules tests: passed on each
+  matrix version.
+- Regression tests cover all six alias collision keys in the 782-record
+  source list; the 20th/21st Century Boys collision; zero-safe-alias Discovery
+  behavior; duplicate info-hashes across source records; conflicting coverage
+  claims for same-hash title variants; and the Chainsaw Man unmarked range.
+- No live provider request, production Discovery scan, runtime database
+  migration, archive extraction, or TorBox operation was performed.
+
+## 2026-12-23 Stage 12 identity and duplicate-hash safeguards
+
 Validation status: pending GitHub Actions run #49
 https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51271120749
 
