@@ -890,6 +890,47 @@ class WikidataTitleKnowledge:
         return state_path
 
 
+def _mark_cross_title_info_hash_conflicts(
+    entries: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """Flag one torrent hash associated with multiple source identity records."""
+    owners: dict[str, set[str]] = {}
+    for entry in entries:
+        record_id = str(entry.get("record_id") or entry.get("display_name") or "")
+        for candidate in entry.get("candidates", []):
+            info_hash = normalize_info_hash(str(candidate.get("info_hash") or ""))
+            if info_hash and record_id:
+                owners.setdefault(info_hash, set()).add(record_id)
+    conflicts = {
+        info_hash: sorted(record_ids)
+        for info_hash, record_ids in owners.items()
+        if len(record_ids) > 1
+    }
+    if not conflicts:
+        return {}
+    for entry in entries:
+        record_id = str(entry.get("record_id") or entry.get("display_name") or "")
+        affected = []
+        for candidate in entry.get("candidates", []):
+            info_hash = normalize_info_hash(str(candidate.get("info_hash") or ""))
+            if info_hash not in conflicts:
+                continue
+            affected.append(info_hash)
+            raw = candidate.setdefault("raw", {})
+            raw["cross_title_identity_conflict"] = True
+            raw["cross_title_conflict_record_ids"] = conflicts[info_hash]
+            notes = candidate.setdefault("notes", [])
+            note = (
+                "same info-hash matched multiple source identity records; "
+                "excluded from automatic selection pending identity/file-tree review"
+            )
+            if note not in notes:
+                notes.append(note)
+        if affected:
+            entry["cross_title_conflict_hashes"] = sorted(set(affected))
+    return conflicts
+
+
 def _media_filter_reason(release: "Release", media: str) -> str:
     """Return a reason when a candidate is clearly from another media class."""
     raw = release.raw or {}
@@ -2428,7 +2469,34 @@ class DiscoveryEngine:
                                    total=len(entries), completed=len(completed_map),
                                    current=display, stage="title_complete", detail=f"{len(releases)} candidates; {coverage.get('percent_label', 'unknown')} coverage")
 
+        cross_title_conflicts = _mark_cross_title_info_hash_conflicts(state["entries"])
+        if cross_title_conflicts:
+            for entry in state["entries"]:
+                blocked_hashes = set(entry.get("cross_title_conflict_hashes") or [])
+                if not blocked_hashes:
+                    continue
+                eligible = [
+                    Release.from_dict(item)
+                    for item in entry.get("candidates", [])
+                    if normalize_info_hash(str(item.get("info_hash") or "")) not in blocked_hashes
+                ]
+                selected, coverage = select_coverage_plan(
+                    eligible,
+                    set(entry.get("expected_units") or []),
+                    min_seeders=min_seeders,
+                    include_unknown_language=include_unknown_language,
+                    require_manga_archives=media == "manga",
+                )
+                coverage.setdefault("warnings", []).append(
+                    f"{len(blocked_hashes)} torrent hash(es) also matched other source records; "
+                    "excluded from automatic selection pending manual identity review"
+                )
+                coverage["cross_title_identity_conflict_count"] = len(blocked_hashes)
+                entry["selected_plan"] = [release.info_hash for release in selected]
+                entry["coverage"] = coverage
+
         state["global_sources"] = global_sources
+        state["cross_title_identity_conflict_count"] = len(cross_title_conflicts)
         state["elapsed_seconds"] = round(time.monotonic() - scan_started, 2)
         self._write_checkpoint(state_path, progress_path, state, status="finalizing",
                                total=len(entries), completed=len(completed_map),
@@ -2539,6 +2607,12 @@ class DiscoveryEngine:
                 row["other_file_count"] = file_summary.get("other_file_count", "")
                 row["mixed_content"] = str(file_summary.get("mixed_content", False)).lower()
                 row["manga_archive_policy_reason"] = archive_policy.get("reason", "")
+                row["cross_title_identity_conflict"] = str(
+                    rel.raw.get("cross_title_identity_conflict") is True
+                ).lower()
+                row["cross_title_conflict_record_ids"] = ", ".join(
+                    rel.raw.get("cross_title_conflict_record_ids", [])
+                )
                 row["selected"] = rel.info_hash in selected_hashes
                 row["selection_reason"] = entry.get("coverage", {}).get("selection_reasons", {}).get(rel.info_hash, "")
                 row["rejection_reason"] = entry.get("coverage", {}).get("rejection_reasons", {}).get(rel.info_hash, "")
@@ -2589,7 +2663,7 @@ class DiscoveryEngine:
                     })
 
         file_evidence_fields = ["file_tree_inspected", "file_tree_hash_verified", "file_count_total", "supported_manga_archive_count", "unsupported_manga_format_count", "non_manga_file_count", "sidecar_file_count", "other_file_count", "mixed_content", "manga_archive_policy_reason"]
-        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "score_evidence", "selected", "selection_reason", "rejection_reason", "manga_archive_verified", "manga_archive_formats", *file_evidence_fields]
+        all_fields = ["media_title", "title", "info_hash", "source", "found_in_sources", "page_url", "magnet", "size_bytes", "seeders", "leechers", "language", "language_note", "curated_tier", "quality_tags", "coverage_units", "coverage_kind", "coverage_basis", "availability", "score", "score_evidence", "selected", "selection_reason", "rejection_reason", "cross_title_identity_conflict", "cross_title_conflict_record_ids", "manga_archive_verified", "manga_archive_formats", *file_evidence_fields]
         with (out_dir / "candidates.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=all_fields, extrasaction="ignore"); w.writeheader()
             for row in all_candidates:
@@ -2640,7 +2714,7 @@ class DiscoveryEngine:
                          "other_file_count": file_summary.get("other_file_count", ""),
                          "mixed_content": str(file_summary.get("mixed_content", False)).lower(),
                          "manga_archive_policy_reason": archive_policy.get("reason", "")})
-        coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "series_status_note", "completion_status", "denominator_confidence", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "unverified_file_list_count", "duplicate_hash_records_collapsed", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
+        coverage_fields = ["media_title", "metadata_match", "metadata_similarity", "status", "series_status_note", "completion_status", "denominator_confidence", "expected_count", "covered_count", "observed_unit_count", "percent", "strong_covered_count", "strong_percent", "title_only_count", "unverified_file_list_count", "duplicate_hash_records_collapsed", "cross_title_identity_conflict_count", "coverage_basis", "expectation_basis", "candidate_count", "selected_count", "missing_units"]
         with (out_dir / "coverage.csv").open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=coverage_fields); w.writeheader()
             for entry in state["entries"]:
@@ -2659,6 +2733,7 @@ class DiscoveryEngine:
                     "strong_percent": cov.get("strong_percent", ""), "title_only_count": cov.get("title_only_count", 0),
                     "unverified_file_list_count": cov.get("unverified_file_list_count", 0),
                     "duplicate_hash_records_collapsed": cov.get("duplicate_hash_records_collapsed", 0),
+                    "cross_title_identity_conflict_count": cov.get("cross_title_identity_conflict_count", 0),
                     "coverage_basis": cov.get("basis", ""),
                     "expectation_basis": meta.get("coverage_expectation", ""), "candidate_count": entry.get("candidate_count", 0),
                     "selected_count": len(entry.get("selected_plan", [])), "missing_units": ",".join(cov.get("missing_units", []))})

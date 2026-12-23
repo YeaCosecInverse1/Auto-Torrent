@@ -32,6 +32,7 @@ from modules.intelligence import (
     _candidate_matches_titles,
     _http_bytes,
     _filter_title_releases,
+    _mark_cross_title_info_hash_conflicts,
     _media_filter_reason,
     _PublicRedirectHandler,
     _validate_public_http_url,
@@ -131,6 +132,12 @@ class ReleaseParserTests(unittest.TestCase):
         self.assertEqual(parsed.units, ())
         self.assertEqual(parsed.special_chapters, ("10x1", "11.5"))
         self.assertEqual(parsed.special_types, ("gaiden", "oneshot"))
+
+    def test_manga_unmarked_trailing_range_is_not_assumed_to_be_chapters(self):
+        parsed = parse_manga_release_name("Chainsaw Man v01-20 + 187-230")
+        self.assertEqual(parsed.volumes, tuple(range(1, 21)))
+        self.assertEqual(parsed.chapters, ())
+        self.assertEqual(parsed.ambiguous_numbers, ("187", "230"))
 
     def test_manga_bare_numbers_remain_ambiguous(self):
         parsed = parse_manga_release_name("Series 01-20 Deluxe Edition")
@@ -559,6 +566,31 @@ class CoverageParsingTests(unittest.TestCase):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_same_info_hash_matched_to_multiple_source_records_is_flagged(self):
+        shared_hash = "a" * 40
+        entries = [
+            {
+                "record_id": "record-one",
+                "candidates": [{
+                    "info_hash": shared_hash, "raw": {}, "notes": [],
+                }],
+            },
+            {
+                "record_id": "record-two",
+                "candidates": [{
+                    "info_hash": shared_hash, "raw": {}, "notes": [],
+                }],
+            },
+        ]
+        conflicts = _mark_cross_title_info_hash_conflicts(entries)
+        self.assertEqual(conflicts, {shared_hash: ["record-one", "record-two"]})
+        for entry in entries:
+            candidate = entry["candidates"][0]
+            self.assertTrue(candidate["raw"]["cross_title_identity_conflict"])
+            self.assertEqual(candidate["raw"]["cross_title_conflict_record_ids"], ["record-one", "record-two"])
+            self.assertIn("excluded from automatic selection", candidate["notes"][0])
+            self.assertEqual(entry["cross_title_conflict_hashes"], [shared_hash])
+
     def test_manga_plan_requires_inspected_direct_cbr_or_cbz_files(self):
         direct_cbz = Release(
             title="Example Volume 01", info_hash="a" * 40, source="nyaa",
