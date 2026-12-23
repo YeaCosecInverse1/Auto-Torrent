@@ -217,19 +217,43 @@ def parse_bencode_torrent_files(
     def _dec(b: Any) -> str:
         return b.decode("utf-8", errors="replace") if isinstance(b, bytes) else ""
 
+    if not isinstance(max_files, int) or isinstance(max_files, bool) or max_files < 1:
+        raise ValueError("Torrent file-count limit must be a positive integer")
+
+    def _safe_path_segment(value: Any) -> str:
+        if not isinstance(value, bytes):
+            raise ValueError("Torrent file path contains a non-bytes segment")
+        segment = _dec(value)
+        if (
+            not segment
+            or segment in {".", ".."}
+            or "/" in segment
+            or "\\" in segment
+            or "\x00" in segment
+        ):
+            raise ValueError("Torrent file path contains an unsafe segment")
+        return segment
+
     files = info.get(b"files")
-    if isinstance(files, list):
+    if b"files" in info:
+        if not isinstance(files, list):
+            raise ValueError("Torrent multi-file metadata has an invalid files list")
+        if len(files) > max_files:
+            raise ValueError(f"Torrent file count exceeds inspection limit ({max_files})")
         paths: list[str] = []
-        for entry in files[:max_files]:
+        for entry in files:
             if not isinstance(entry, dict):
-                continue
+                raise ValueError("Torrent file list contains an invalid entry")
             segs = entry.get(b"path.utf-8") or entry.get(b"path")
-            if isinstance(segs, list) and segs:
-                paths.append("/".join(_dec(s) for s in segs if isinstance(s, bytes)))
+            if not isinstance(segs, list) or not segs:
+                raise ValueError("Torrent file entry has no valid path segments")
+            paths.append("/".join(_safe_path_segment(segment) for segment in segs))
         return paths
 
-    single = _dec(info.get(b"name.utf-8") or info.get(b"name"))
-    return [single] if single else []
+    single_raw = info.get(b"name.utf-8") or info.get(b"name")
+    if single_raw is None:
+        return []
+    return [_safe_path_segment(single_raw)]
 
 
 def summarize_file_list(
