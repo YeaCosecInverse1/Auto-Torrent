@@ -1036,7 +1036,7 @@ def _candidate_matches_titles(
         if not reference:
             continue
         reference_normalized = unicodedata.normalize("NFKC", reference).casefold()
-        reference_matches = list(re.finditer(r"[^\\W_]+", reference_normalized))
+        reference_matches = list(re.finditer(r"[^\W_]+", reference_normalized))
         reference_tokens = [match.group() for match in reference_matches]
         if not reference_tokens or len(reference_tokens) == 1 and not allow_single_token:
             continue
