@@ -51,6 +51,7 @@ from .providers import (
     ProviderPolicy,
 )
 from .bencode import (
+    load_cached_torrent_file_record,
     load_cached_torrent_files,
     parse_bencode_torrent_files,
     save_cached_torrent_files,
@@ -1909,15 +1910,14 @@ class DiscoveryEngine:
         """Inspect at most a bounded torrent file tree; cache by info-hash, never extract content."""
         cache_dir = self.base_dir / "cache" / "intelligence-torrent-files"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        files = load_cached_torrent_files(
-            cache_dir,
-            rel.info_hash,
-            require_info_hash_verified=(media == "manga"),
-        )
-        # Manga cache reads require the hash-attested marker; direct torrent
-        # metadata is verified below, while provider detail trees need an
-        # explicit matching hash from the detail response.
-        info_hash_verified = bool(files) and media == "manga"
+        cached_record = load_cached_torrent_file_record(cache_dir, rel.info_hash)
+        files: list[str] | None = None
+        info_hash_verified = False
+        if cached_record is not None:
+            cached_files, cached_hash_verified = cached_record
+            if media != "manga" or cached_hash_verified:
+                files = cached_files
+                info_hash_verified = cached_hash_verified
         if files is None:
             try:
                 if rel.source == "nekobt" and rel.source_record_id:
@@ -1980,7 +1980,9 @@ class DiscoveryEngine:
             rel.coverage_kind = kind
             prior_basis = set(rel.coverage_basis.split("+")) if rel.coverage_basis else set()
             prior_basis.discard("none")
-            prior_basis.add("file_list")
+            prior_basis.add(
+                "file_list" if info_hash_verified else "unverified_file_list"
+            )
             rel.coverage_basis = "+".join(sorted(prior_basis))
         combined_tags = quality_tags(rel.title + " " + " ".join(Path(x).name for x in files[:200]))
         rel.quality_tags = list(dict.fromkeys(rel.quality_tags + combined_tags))
@@ -2893,12 +2895,19 @@ def select_coverage_plan(
     # Distinguish exact file-tree/structured catalogue evidence from release-title claims.
     strong_units = set()
     title_units = set()
+    unverified_file_units: set[str] = set()
     for rel in selected:
         evidence_kinds = set(rel.coverage_basis.split("+"))
-        target = strong_units if evidence_kinds & {"file_list", "structured_metadata"} else title_units
-        target.update(set(rel.coverage_units) & universe)
+        rel_units = set(rel.coverage_units) & universe
+        if evidence_kinds & {"file_list", "structured_metadata"}:
+            strong_units.update(rel_units)
+        elif "unverified_file_list" in evidence_kinds:
+            unverified_file_units.update(rel_units)
+        else:
+            title_units.update(rel_units)
     verified_covered = strong_units & covered
-    title_only_covered = (title_units & covered) - verified_covered
+    unverified_file_list_covered = (unverified_file_units & covered) - verified_covered
+    title_only_covered = (title_units & covered) - verified_covered - unverified_file_list_covered
     expected_known = bool(expected)
     expected_count = len(expected) if expected_known else 0
     percent = (len(covered & expected) / expected_count * 100) if expected_known else None
@@ -2908,7 +2917,12 @@ def select_coverage_plan(
     elif len(covered) == expected_count and len(verified_covered) == expected_count:
         completion_status = "catalogue-complete-strong-evidence"
     elif expected_known and len(covered & expected) == expected_count:
-        completion_status = "title-claimed-complete-needs-file-list-check"
+        if len(unverified_file_list_covered & expected) == expected_count:
+            completion_status = "unverified-file-list-complete-needs-hash-check"
+        elif len(title_only_covered & expected) == expected_count:
+            completion_status = "title-claimed-complete-needs-file-list-check"
+        else:
+            completion_status = "claimed-complete-needs-verification"
     elif covered:
         completion_status = "partially-covered"
     else:
@@ -2916,6 +2930,11 @@ def select_coverage_plan(
     warnings: list[str] = []
     if not expected:
         warnings.append("No reliable expected unit count was available; coverage is observed-only and no completion percentage is asserted.")
+    if unverified_file_list_covered:
+        warnings.append(
+            "One or more covered units come from a provider file list not verified "
+            "against the candidate info-hash; do not count them as verified completeness."
+        )
     if any(r.language == "unknown" for r in selected):
         warnings.append("One or more selected candidates have unverified language; review before approval.")
     if any(r.seeders is None and r.cached is not True for r in selected):
@@ -2933,6 +2952,7 @@ def select_coverage_plan(
         "strong_covered_count": len(verified_covered),
         "strong_percent": round(verified_percent, 1) if verified_percent is not None else None,
         "title_only_count": len(title_only_covered),
+        "unverified_file_list_count": len(unverified_file_list_covered),
         "completion_status": completion_status,
         "kind": selected[0].coverage_kind if selected else "unknown", "basis": basis,
         "denominator_confidence": "catalogue_metadata" if expected_known else "unknown",
