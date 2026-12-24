@@ -95,14 +95,12 @@ class _Ui:
         self.value(label, value, tone=tone)
 
     def menu_item(self, key: str, label: str, detail: str = "") -> None:
-        marker = self.paint(self.glyph["arrow"], self.ACCENT)
-        key_text = self.paint(f"{key:>2}", "1;38;5;117")
-        line = f"  {marker} {key_text}  {self.paint(label, '1;37')}"
+        line = f"  {self.glyph['arrow']} {key:>2}  {label}"
         if detail:
-            line += f"  {self.paint(detail, self.MUTED)}"
+            line += f"  {detail}"
         wrapped = textwrap.wrap(line, width=self.width, subsequent_indent="      ")
-        for item in wrapped:
-            print(item)
+        for index, item in enumerate(wrapped):
+            print(self.paint(item, "1;37" if index == 0 else self.MUTED))
 
     def progress(self, label: str, current: int, total: int, detail: str = "") -> None:
         total = max(1, total)
@@ -392,12 +390,44 @@ def _settings_menu(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[s
         ("queue_scope", "Supervisor scope (managed / all)", "str"),
     ]
 
+    groups = {
+        "Submission & pacing": {
+            "max_uncached", "cooldown_minutes", "max_batches", "include_addons",
+            "precheck_cache", "check_mylist", "uncached_delay", "torbox_seed_mode",
+        },
+        "Discovery & ranking": {
+            "rank_mode", "bucket_mode", "low_seeders", "approve_addons",
+            "drop_single_partials", "source", "delay",
+        },
+        "Queue supervision & safety": {
+            "manage_queue_during_cooldown", "drain_queue_after_waves",
+            "recover_slow_after_drain", "target_active_slots", "max_long_eta_slots",
+            "long_eta_minutes", "max_single_long_eta_minutes", "min_speed_kib",
+            "long_eta_exempt_speed_kib", "stalled_timeout_minutes",
+            "checking_unknown_size_timeout_minutes", "unmanaged_blocker_timeout_minutes",
+            "slow_timeout_minutes", "slow_warmup_minutes", "queue_poll_seconds",
+            "queue_scope",
+        },
+        "Paths & credentials": {"torbox_key_file", "default_manga_list"},
+    }
+    editable = [
+        item for members in groups.values()
+        for item in editable if item[0] in members
+    ]
+
     while True:
-        print("\n=== Settings Menu (stored in database/settings.json) ===")
+        ui = _Ui()
+        print("\n=== Settings / Runtime Configuration ===")
+        print("  Changes are validated and saved to database/settings.json.")
+        active_group = ""
         for idx, (attr, label, _kind) in enumerate(editable, 1):
-            print(f"  {idx:2d}. {label:48s} = {getattr(cfg, attr)!r}")
-        print("   r. Reset all settings to factory defaults (55 / 65m)")
-        print("   0. Back to main menu")
+            group = next((name for name, members in groups.items() if attr in members), "Other")
+            if group != active_group:
+                ui.section(group)
+                active_group = group
+            ui.menu_item(str(idx), label, f"{getattr(cfg, attr)!r}")
+        ui.menu_item("r", "Reset to factory defaults", "restore validated defaults (55 / 65m)")
+        ui.menu_item("0", "Back", "return to System & Configuration")
 
         choice = _prompt("Select setting number to edit", "0", input_fn=input_fn).lower()
         if choice == "0":

@@ -60,6 +60,22 @@ SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
 NYAA_DEFAULT_TRACKER = "http://nyaa.tracker.wf:7777/announce"
 NYAA_RSS_PAGE_LIMIT = 75
 
+
+def _terminal_progress(index: int, total: int, width: int = 18) -> str:
+    """Return a compact terminal-safe progress bar without affecting non-TTY logs."""
+    total = max(1, total)
+    ratio = min(1.0, max(0.0, index / total))
+    filled = int(width * ratio)
+    encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
+    if "utf" in encoding or encoding in ("", "unknown"):
+        full, empty = "━", "─"
+    else:
+        full, empty = "#", "-"
+    bar = full * filled + empty * (width - filled)
+    if sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb":
+        bar = f"\033[38;5;81m{bar}\033[0m"
+    return f"[{bar}]"
+
 # Publisher names containing words like "novel" that must not trigger non-manga rejection.
 SAFE_PUBLISHER_PHRASES_RE = re.compile(
     r"\b(?:j[\-\s]?novel\s*club|jnc|seven\s+seas|dark\s+horse|yen\s+press|"
@@ -1684,10 +1700,10 @@ class MangaPlugin(MediaPlugin):
                     resume and existing and not existing.get("error") and not refresh_coverage
                     and existing.get("entry_fingerprint") == entry_fingerprint
                 ):
-                    print(f"[{idx:03d}/{total:03d}] [skip-resumed] {display_name}")
+                    print(f"{_terminal_progress(idx, total)} [{idx:03d}/{total:03d}] [skip-resumed] {display_name}")
                     continue
 
-                print(f"[{idx:03d}/{total:03d}] Fetching: {display_name}")
+                print(f"{_terminal_progress(idx, total)} [{idx:03d}/{total:03d}] Fetching: {display_name}")
                 merged: dict[str, Candidate] = {}
                 entry_errors: list[str] = []
                 queries_run: list[str] = []

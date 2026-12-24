@@ -137,6 +137,37 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Open section", rendered)
             self.assertIn("Acquisition DB : not initialized", rendered)
 
+    def test_main_menu_submenu_routes_to_review(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            responses = iter(["1", "4", "0"])
+            output = io.StringIO()
+            with redirect_stdout(output):
+                run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
+            self.assertIn("No manifest.csv found", output.getvalue())
+            self.assertIn("Acquisition & Workflow", output.getvalue())
+
+    def test_title_knowledge_builder_is_reachable_from_discovery_submenu(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            responses = iter(["2", "2", "0"])
+            with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
+                run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
+            run_cli.assert_called_once_with(paths, "title-knowledge")
+
+    def test_settings_menu_is_grouped_by_operational_area(self):
+        from modules.dashboard import _settings_menu
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                _settings_menu(paths, Settings(), lambda _prompt: "0")
+            rendered = output.getvalue()
+            self.assertIn("SUBMISSION & PACING", rendered)
+            self.assertIn("DISCOVERY & RANKING", rendered)
+            self.assertIn("QUEUE SUPERVISION & SAFETY", rendered)
+            self.assertIn("PATHS & CREDENTIALS", rendered)
+
     def test_lazy_mode_previews_then_requires_live_confirmation(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)

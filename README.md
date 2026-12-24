@@ -89,12 +89,21 @@ To see launcher commands:
 
 ### The dashboard
 
-The dashboard is grouped into:
+The dashboard uses a two-level navigation model:
 
-- **Workflow** — fetch, export, review, and submit;
-- **System** — doctor checks, settings, and operating guidance;
-- **Intelligence & Catalogue** — manga/anime discovery, acquisition state,
-  tag reconciliation, and selected-plan submission.
+| Main section | Submenu contents |
+| --- | --- |
+| **1. Acquisition & Workflow** | Lazy Mode, fetch/update, offline export, review queue, Fresh Batch Wizard |
+| **2. Discovery & Intelligence** | Discovery Intelligence and the sourced Title Knowledge Builder |
+| **3. Library & Catalogue** | Acquisition Catalogue and non-destructive legacy import |
+| **4. TorBox Operations** | Smart submitter/queue supervisor, selected-plan submission, tag reconciliation |
+| **5. System & Configuration** | Doctor/cache tools, grouped settings, workflow guide |
+| **6. Documentation & Help** | Operating guide and safety rules |
+
+Choose a main section, then choose an action inside it. Every submenu has a
+**0. Back** entry. Prompts use a consistent arrow cue, and long identity-review
+lists show a compact progress bar. ANSI colour is disabled automatically for
+non-interactive output and when `NO_COLOR` is set.
 
 The banner shows useful status before every menu:
 
@@ -113,8 +122,8 @@ This is the normal beginner-friendly sequence.
 
 ### Step 1 — Choose your manga list
 
-Select **Fresh Batch Wizard** (menu option **14**) in the dashboard. It shows
-every list under `lists/manga/` and marks the configured default.
+Open **1. Acquisition & Workflow → 5. Fresh Batch Wizard** in the dashboard.
+It shows every list under `lists/manga/` and marks the configured default.
 
 Your complete list can be `lists/manga/list.md`; a smaller curated list can be
 used instead. Auto-Torrent does not silently replace your list.
@@ -138,8 +147,9 @@ Export creates:
 
 ### Step 4 — Review
 
-Open **Review & Triage Queue**. Check the title, language, edition, coverage,
-seeders, and review reason. Approve only releases you really want.
+Open **1. Acquisition & Workflow → 4. Review & Triage Queue**. Check the
+title, language, edition, coverage, seeders, and review reason. Approve only
+releases you really want.
 
 ### Step 5 — Preview submission
 
@@ -157,7 +167,8 @@ confirmation again before changing TorBox.
 
 Discovery is useful when you want a more detailed cross-source plan.
 
-From the dashboard choose **Discovery Intelligence**. It asks:
+From the dashboard choose **2. Discovery & Intelligence → 1. Discovery
+Intelligence**. It asks:
 
 1. `manga` or `anime`;
 2. which list file to scan;
@@ -296,15 +307,16 @@ review/submission workflows.
 
 ### Lazy Mode: complete Discovery-to-TorBox workflow
 
-Choose **1. Lazy Mode** once. It asks for the manga list, then runs Discovery
+Choose **1. Acquisition & Workflow → 1. Lazy Mode**. It asks for the manga
+list, then runs Discovery
 and ranking across the native sources and (enabled by default) supplementary
 Sukebei/Prowlarr sources; you can turn the optional sources off at their
 prompts. Unknown-language candidates are included in ranking for review.
 Lazy Mode then asks you to verify each requested-title/release-title pair
 with Enter defaulting to **yes**, `n` keeping the row unapproved, `a` approving all remaining eligible rows, `<` undoing the most recent approval, and `q` stopping review. Only approved pairs are written
 to a separate reviewed plan, leaving the original Discovery output unchanged.
-You do not need to run menu 10 first. A failed or cancelled Discovery run never
-falls through to a previously saved plan.
+You do not need to run Discovery separately first. A failed or cancelled
+Discovery run never falls through to a previously saved plan.
 
 Only ranked `selected_plan.csv` rows that pass hash-verified direct CBZ/CBR
 evidence checks are eligible; the per-release identity review is required
@@ -324,7 +336,8 @@ tagging runs concurrently with submissions with progress saved. If a run stops
 early, run Lazy Mode again to resume unfinished rows. A successful submission
 pass means TorBox accepted the requests; queued downloads may still be running.
 
-The previous **Fresh Batch Wizard** remains available at menu option **14**.
+The **Fresh Batch Wizard** remains available at **1. Acquisition & Workflow
+→ 5. Fresh Batch Wizard**.
 
 ### Discovery output
 
