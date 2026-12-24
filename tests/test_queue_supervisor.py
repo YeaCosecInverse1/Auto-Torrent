@@ -164,7 +164,7 @@ class StrictQueueSafetyTests(unittest.TestCase):
                 "size": -1,
                 "progress": 0.0,
                 "download_speed": 0,
-                "download_state": "checkingDL",
+                "download_state": "Checking DL",
                 "active": True,
                 "download_finished": False,
             }])
@@ -334,6 +334,100 @@ class StrictQueueSafetyTests(unittest.TestCase):
                 exit_code = supervisor.run_loop(execute=True, drain_after_submitter=True)
             self.assertEqual(exit_code, 4)
             self.assertEqual(client.control_calls, [])
+
+
+    def test_positive_speed_long_eta_is_retained_not_deleted(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            self._write_managed_manifest(db_dir)
+            clock = _FakeClock()
+            client = _FakeTorBoxClient(active=[{
+                "id": 401,
+                "hash": self.HASH,
+                "name": "slow but progressing torrent",
+                "magnet": f"magnet:?xt=urn:btih:{self.HASH}",
+                "size": 2 * 1024**3,
+                "progress": 0.01,
+                "download_speed": 32 * 1024,
+                "download_state": "downloading",
+                "active": True,
+                "download_finished": False,
+            }])
+            supervisor, _runtime = self._make_supervisor(
+                db_dir,
+                client,
+                clock=clock,
+                cfg=QueueConfig(
+                    target_active_slots=1,
+                    max_long_eta_slots=0,
+                    long_eta_minutes=1.0,
+                    max_single_long_eta_minutes=1.0,
+                    slow_timeout_minutes=1.0,
+                    slow_warmup_minutes=0.0,
+                    recover_slow_after_drain=False,
+                ),
+            )
+            with patch("modules.torbox.load_eligible_rows", return_value=([], {})):
+                supervisor.step(execute=True, allow_phase3=False)
+                clock.now += 61.0
+                summary = supervisor.step(execute=True, allow_phase3=False)
+
+            self.assertNotIn((401, "delete"), client.control_calls)
+            self.assertIn((401, "reannounce"), client.control_calls)
+            self.assertEqual(summary["evicted_slow"], 0)
+            self.assertEqual(summary["occupied_slots"], 1)
+            self.assertNotIn(self.HASH, supervisor._state["evicted"])
+
+    def test_protected_active_torrent_prevents_phase3_and_false_drained_result(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            (db_dir / "manifest.csv").write_text(
+                f"info_hash,approved\n{self.HASH},yes\n{self.OTHER_HASH},yes\n",
+                encoding="utf-8",
+            )
+            (db_dir / "progress.json").write_text('{"submitted": []}\n', encoding="utf-8")
+            clock = _FakeClock()
+            client = _FakeTorBoxClient(
+                active=[{
+                    "id": 402,
+                    "hash": self.HASH,
+                    "name": "known-size Checking torrent",
+                    "size": 2 * 1024**3,
+                    "progress": 0.0,
+                    "download_speed": 0,
+                    "download_state": "checkingResumeData",
+                    "active": True,
+                    "download_finished": False,
+                }],
+                create_result={"outcome": "submitted", "torrent_id": 999},
+            )
+            supervisor, _runtime = self._make_supervisor(
+                db_dir,
+                client,
+                clock=clock,
+                cfg=QueueConfig(
+                    target_active_slots=3,
+                    recover_slow_after_drain=True,
+                ),
+            )
+            supervisor._state["evicted"][self.OTHER_HASH] = {
+                "category": "slow",
+                "status": "pending",
+                "info_hash": self.OTHER_HASH,
+                "name": "previously slow torrent",
+                "base_magnet": f"magnet:?xt=urn:btih:{self.OTHER_HASH}",
+                "magnet": f"magnet:?xt=urn:btih:{self.OTHER_HASH}",
+                "size_bytes": 1024**3,
+                "full_eta_seconds": 3600,
+            }
+
+            with patch("modules.torbox.load_eligible_rows", return_value=([], {})):
+                summary = supervisor.step(execute=True, allow_phase3=True)
+
+            self.assertEqual(client.create_calls, [])
+            self.assertEqual(summary["phase3_started"], 0)
+            self.assertEqual(summary["scoped_active"], 1)
+            self.assertFalse(summary["all_drained"])
 
 if __name__ == "__main__":
     unittest.main()
