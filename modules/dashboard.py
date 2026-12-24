@@ -320,14 +320,19 @@ def _show_workflow_guide(paths: AutoTorrentPaths, cfg: Settings) -> None:
 2. Confirm your TorBox API key is saved at:
      {paths.auth_dir}/torbox.key   (chmod 600, auto-enforced by start.sh)
 
-3. Run Option [1] Fresh Batch Wizard (or CLI):
+3. In the dashboard, open:
+      Acquisition & Workflow → 5. Fresh Batch Wizard
+   Or use the CLI:
       ./start.sh manga fetch lists/manga/my-new-list.txt --resume
       ./start.sh manga export
 
-4. Triage any `review` items with Option [4] Review & Triage Queue
+4. Triage any `review` items through:
+      Acquisition & Workflow → 4. Review & Triage Queue
    (e.g., approve cached trailing updates like Chainsaw Man v21-22).
 
-5. Launch Smart Wave Submit + Parallel Queue Supervisor (Option [5] or tmux):
+5. Launch Smart Wave Submit + Parallel Queue Supervisor through:
+      TorBox Operations → 1. Smart Submitter & Queue Supervisor
+   Or use tmux and the CLI:
      tmux new -s autotorrent
      cd "{paths.base_dir}"
      ./start.sh manga submit --repeat

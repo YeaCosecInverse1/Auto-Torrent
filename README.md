@@ -555,7 +555,8 @@ carried into its response cache or generated plans.
 
 ## 10. Settings
 
-Open the dashboard and choose **Settings**. Important settings include:
+Open **5. System & Configuration → 2. Settings** in the dashboard.
+Important settings include:
 
 - default manga list;
 - Nyaa or Prowlarr source;
@@ -706,7 +707,9 @@ manually.
 ## 13. Importing older Manga Finder data
 
 The current project preserves existing local state. Legacy imports should be
-performed through the dashboard's **Import Legacy Data** option when available.
+performed through **3. Library & Catalogue → 2. Import Legacy Data** in the
+dashboard. The import workflow is designed to copy recognised data without
+deleting the source directory.
 The import workflow is designed to copy recognised data without deleting the
 source directory.
 
