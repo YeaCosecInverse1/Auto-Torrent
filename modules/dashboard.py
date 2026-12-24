@@ -31,43 +31,96 @@ from .torbox import run_submit_waves
 
 
 class _Ui:
-    """Small, terminal-safe presentation layer for the dashboard."""
+    """Consistent, adaptive terminal design system for Auto-Torrent."""
+
+    ACCENT = "38;5;81"
+    MUTED = "2;37"
+    SUCCESS = "1;32"
+    WARNING = "1;33"
+    DANGER = "1;31"
 
     def __init__(self) -> None:
-        self.width = max(64, min(shutil.get_terminal_size((88, 24)).columns, 120))
-        self.color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+        detected = shutil.get_terminal_size((88, 24)).columns
+        self.width = max(64, min(detected, 112))
+        self.color = (
+            sys.stdout.isatty()
+            and not os.environ.get("NO_COLOR")
+            and os.environ.get("TERM", "") != "dumb"
+        )
+        encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
+        self.unicode = "utf" in encoding or encoding in ("", "unknown")
+        self.glyph = {
+            "tl": "┏" if self.unicode else "+",
+            "tr": "┓" if self.unicode else "+",
+            "bl": "┗" if self.unicode else "+",
+            "br": "┛" if self.unicode else "+",
+            "h": "━" if self.unicode else "=",
+            "v": "┃" if self.unicode else "|",
+            "bullet": "●" if self.unicode else "*",
+            "arrow": "›" if self.unicode else ">",
+            "bar": "━" if self.unicode else "=",
+            "empty": "─" if self.unicode else "-",
+        }
 
     def paint(self, text: str, code: str) -> str:
         if not self.color:
             return text
         return f"\033[{code}m{text}\033[0m"
 
-    def rule(self, char: str = "-") -> str:
-        return self.paint(char * self.width, "2;36")
+    def rule(self, char: str | None = None) -> str:
+        char = char or self.glyph["h"]
+        return self.paint(char * self.width, self.ACCENT)
 
     def title(self, text: str) -> None:
-        print(self.paint(f"  {text}", "1;36"))
+        print(self.paint(f"  {text}", "1;38;5;81"))
 
     def section(self, text: str) -> None:
-        print(f"\n{self.paint(f'  {text.upper()} ', '1;30')} {self.paint('-' * max(1, self.width - len(text) - 5), '2;36')}")
+        label = f" {text.upper()} "
+        remaining = max(2, self.width - len(label) - 4)
+        print(
+            f"  {self.paint(label, '1;38;5;81')} "
+            f"{self.paint(self.glyph['empty'] * remaining, self.MUTED)}"
+        )
 
     def value(self, label: str, value: str, *, tone: str = "") -> None:
-        prefix = f"  {label:<20}: "
-        available = max(20, self.width - len(prefix))
+        prefix = f"  {label:<20} {self.paint(self.glyph['v'], self.MUTED)} "
+        available = max(20, self.width - len(label) - 26)
         lines = textwrap.wrap(str(value), width=available) or [""]
-        print(prefix + (self.paint(lines[0], tone) if tone else lines[0]))
+        first = self.paint(lines[0], tone) if tone else lines[0]
+        print(prefix + first)
         for line in lines[1:]:
-            print(" " * len(prefix) + line)
+            print(" " * (len(label) + 4) + self.paint(self.glyph["v"], self.MUTED) + " " + line)
 
     def status(self, label: str, value: str, *, tone: str = "") -> None:
         self.value(label, value, tone=tone)
 
     def menu_item(self, key: str, label: str, detail: str = "") -> None:
-        prefix = f"  {key:>3} {label}"
+        marker = self.paint(self.glyph["arrow"], self.ACCENT)
+        key_text = self.paint(f"{key:>2}", "1;38;5;117")
+        line = f"  {marker} {key_text}  {self.paint(label, '1;37')}"
         if detail:
-            prefix += f"  -  {detail}"
-        for index, line in enumerate(textwrap.wrap(prefix, width=self.width, subsequent_indent=" " * 7)):
-            print(self.paint(line, "1;37" if index == 0 else "0;37"))
+            line += f"  {self.paint(detail, self.MUTED)}"
+        wrapped = textwrap.wrap(line, width=self.width, subsequent_indent="      ")
+        for item in wrapped:
+            print(item)
+
+    def progress(self, label: str, current: int, total: int, detail: str = "") -> None:
+        total = max(1, total)
+        ratio = min(1.0, max(0.0, current / total))
+        slots = max(10, min(28, self.width - 46))
+        filled = int(slots * ratio)
+        bar = self.glyph["bar"] * filled + self.glyph["empty"] * (slots - filled)
+        suffix = f"  {current}/{total}"
+        if detail:
+            suffix += f"  {detail}"
+        print(
+            f"  {label:<20} {self.paint(bar, self.ACCENT)}"
+            f"{self.paint(suffix, self.MUTED)}"
+        )
+
+    def prompt(self, prompt_text: str, default: str = "") -> str:
+        suffix = f" [{default}]" if default else ""
+        return f"{self.paint('  ' + self.glyph['arrow'] + ' ', self.ACCENT)}{prompt_text}{suffix}: "
 
 
 def _queue_cfg_from_settings(cfg: Settings) -> QueueConfig:
@@ -106,9 +159,8 @@ def _greeting() -> str:
 
 
 def _prompt(prompt_text: str, default: str = "", input_fn: Callable[[str], str] = input) -> str:
-    suffix = f" [{default}]" if default else ""
     try:
-        val = input_fn(f"{prompt_text}{suffix}: ").strip()
+        val = input_fn(_Ui().prompt(prompt_text, default)).strip()
     except EOFError:
         return default
     return val if val else default
@@ -533,6 +585,7 @@ def _review_lazy_selected_plan(
         requested = (row.get("media_title") or "").strip()
         release = (row.get("title") or "").strip()
         info_hash = (row.get("info_hash") or "").strip()
+        _Ui().progress("Identity review", position + 1, len(eligible_indices), f"{len(approved_indices)} approved")
         print(f"\n[Lazy Mode] Identity review {row_index + 1}/{len(rows)}")
         print(f"  Requested title: {requested!r}")
         print(f"  Release title:   {release!r}")
@@ -725,26 +778,87 @@ def run_dashboard(
     while True:
         ui = _Ui()
         _print_banner(paths, reg, active_media, cfg)
-        ui.section("Workflow")
-        ui.menu_item("1", "Lazy Mode", "run Discovery, rank/approve eligible rows, submit + tag with X/Y rate limits")
-        ui.menu_item("2", "Fetch / Update Metadata", "search sources and inspect cached file trees")
-        ui.menu_item("3", "Export & Rank Offline", "build magnets, manifest, audit and batches")
-        ui.menu_item("4", "Review & Triage Queue", "approve or reject candidates safely")
-        ui.menu_item("5", "TorBox Submitter", f"dry-run, waves and queue supervision ({cfg.max_uncached}/{cfg.cooldown_minutes}m)")
-        ui.menu_item("6", "Import Legacy Data", "preserve old Manga Finder output")
-        ui.section("System")
-        ui.menu_item("7", "Doctor & Cache Tools", "connectivity, health and cache maintenance")
-        ui.menu_item("8", "Settings", "waves, ETA pool, timers and key paths")
-        ui.menu_item("9", "Workflow Guide", "guided operating instructions")
-        ui.section("Discovery & Catalogue")
-        ui.menu_item("10.", "Discovery Intelligence", "choose manga/anime; build a reviewable plan")
-        ui.menu_item("11.", "Acquisition Catalogue", "counts, lineage and JSON/Markdown snapshots")
-        ui.menu_item("12.", "TorBox Manga Tag Sync", "preview first; tag-only reconciliation")
-        ui.menu_item("13.", "Submit Current Selection", "preview first; explicit live confirmation")
-        ui.menu_item("14.", "Fresh Batch Wizard", "legacy list -> fetch -> export -> review -> submit")
-        ui.menu_item("0", "Exit")
+        ui.section("Main menu")
+        ui.menu_item("1", "Acquisition & Workflow", "Lazy Mode, fetch, export, review, fresh batch")
+        ui.menu_item("2", "Discovery & Intelligence", "cross-source discovery and title knowledge")
+        ui.menu_item("3", "Library & Catalogue", "acquisition database, lineage, legacy import")
+        ui.menu_item("4", "TorBox Operations", f"submit, tag reconciliation, queue supervisor  |  {cfg.max_uncached}/{cfg.cooldown_minutes}m")
+        ui.menu_item("5", "System & Configuration", "health checks, cache tools, settings")
+        ui.menu_item("6", "Documentation & Help", "workflow guide and operating safeguards")
+        ui.menu_item("0", "Exit", "close the control center")
 
-        choice = _prompt("\nSelect action", "0", input_fn=input_fn)
+        category = _prompt("\nOpen section", "0", input_fn=input_fn)
+        if category == "0":
+            print("\n  Session closed. Local state remains preserved.")
+            return 0
+        sections = {
+            "1": (
+                "Acquisition & Workflow",
+                [
+                    ("1", "Lazy Mode", "Discovery → identity review → dry-run → explicit live approval"),
+                    ("2", "Fetch / Update Metadata", "search sources and inspect cached file trees"),
+                    ("3", "Export & Rank Offline", "build magnets, manifest, audit and batches"),
+                    ("4", "Review & Triage Queue", "inspect and approve candidate rows"),
+                    ("5", "Fresh Batch Wizard", "guided list → fetch → export → review → submit"),
+                ],
+                {"1": "1", "2": "2", "3": "3", "4": "4", "5": "14"},
+            ),
+            "2": (
+                "Discovery & Intelligence",
+                [
+                    ("1", "Discovery Intelligence", "read-only source search and reviewable plans"),
+                    ("2", "Title Knowledge Builder", "sourced Wikidata reference; no TorBox actions"),
+                ],
+                {"1": "10", "2": "15"},
+            ),
+            "3": (
+                "Library & Catalogue",
+                [
+                    ("1", "Acquisition Catalogue", "counts, lineage and JSON/Markdown snapshots"),
+                    ("2", "Import Legacy Data", "non-destructive Manga Finder import"),
+                ],
+                {"1": "11", "2": "6"},
+            ),
+            "4": (
+                "TorBox Operations",
+                [
+                    ("1", "Smart Submitter & Queue Supervisor", "dry-run first; waves, drain and queue controls"),
+                    ("2", "Submit Current Selection", "preview first; explicit live confirmation"),
+                    ("3", "Manga Tag Reconciliation", "exact-hash tag preview; apply only after review"),
+                ],
+                {"1": "5", "2": "13", "3": "12"},
+            ),
+            "5": (
+                "System & Configuration",
+                [
+                    ("1", "Doctor & Cache Tools", "connectivity, health and cache maintenance"),
+                    ("2", "Settings", "submission limits, queue policy, timers and paths"),
+                    ("3", "Workflow Guide", "operating sequence and safety rules"),
+                ],
+                {"1": "7", "2": "8", "3": "9"},
+            ),
+            "6": (
+                "Documentation & Help",
+                [("1", "Workflow Guide", "how the acquisition pipeline fits together")],
+                {"1": "9"},
+            ),
+        }
+        section = sections.get(category)
+        if section is None:
+            print("\n  Invalid section. Choose a number from 0 to 6.")
+            continue
+        section_title, items, actions = section
+        ui.section(section_title)
+        for key, label, detail in items:
+            ui.menu_item(key, label, detail)
+        ui.menu_item("0", "Back", "return to main menu")
+        subchoice = _prompt("\nSelect action", "0", input_fn=input_fn)
+        if subchoice == "0":
+            continue
+        choice = actions.get(subchoice, "")
+        if not choice:
+            print("\n  Invalid action. No workflow was started.")
+            continue
         plugin = reg.get(active_media)
 
         if choice == "0":
@@ -753,6 +867,11 @@ def run_dashboard(
 
         elif choice == "1":
             _run_lazy_mode(paths, cfg, active_media, input_fn)
+
+        elif choice == "15":
+            print("\n=== Title Knowledge Builder ===")
+            print("Sourced Wikidata facts and reviewable claims. No torrent or TorBox calls.")
+            _run_cli(paths, "title-knowledge")
 
         elif choice == "14":
             print("\n=== Fresh Batch Wizard ===")
