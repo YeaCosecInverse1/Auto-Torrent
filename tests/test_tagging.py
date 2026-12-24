@@ -514,7 +514,7 @@ class SubmitAutoTagTests(unittest.TestCase):
             self.assertEqual(entry["torbox_tag"], "manga")
 
 
-    def test_current_discovery_plan_gates_auto_tagging(self):
+    def test_standard_manifest_tags_are_not_gated_by_stale_discovery_plan(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             db = root / "database" / "manga"
@@ -577,9 +577,9 @@ class SubmitAutoTagTests(unittest.TestCase):
                 client=client,
             )
             self.assertEqual(rc, 0)
-            self.assertEqual(client.tagged_ids, [])
+            self.assertEqual(client.tagged_ids, [(778, "manga")])
             progress = json.loads((db / "progress.json").read_text(encoding="utf-8"))
-            self.assertEqual(progress["submitted"][0]["tag_status"], "not_in_current_selection")
+            self.assertEqual(progress["submitted"][0]["tag_status"], "tagged")
 
 if __name__ == "__main__":
     unittest.main()
