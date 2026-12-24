@@ -44,6 +44,8 @@ def build_queue_config(cfg: Settings, **overrides: object) -> QueueConfig:
         long_eta_exempt_speed_kib=int(pick("long_eta_exempt_speed_kib", cfg.long_eta_exempt_speed_kib)),
         slow_ignore_above_progress=float(pick("slow_ignore_above_progress", cfg.slow_ignore_above_progress)),
         slow_recovery_stalled_minutes=float(pick("slow_recovery_stalled_minutes", cfg.slow_recovery_stalled_minutes)),
+        checking_unknown_size_timeout_minutes=float(pick("checking_unknown_size_timeout_minutes", cfg.checking_unknown_size_timeout_minutes)),
+        unmanaged_blocker_timeout_minutes=float(pick("unmanaged_blocker_timeout_minutes", cfg.unmanaged_blocker_timeout_minutes)),
         scope=str(pick("scope", cfg.queue_scope)),
         recover_slow_after_drain=bool(pick("recover_slow_after_drain", cfg.recover_slow_after_drain)),
         slow_filename=str(pick("slow_filename", cfg.slow_filename)),
