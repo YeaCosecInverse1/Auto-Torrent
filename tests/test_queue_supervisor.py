@@ -95,10 +95,11 @@ class _FakeClock:
 
 
 class _FakeTorBoxClient:
-    def __init__(self, *, active=None, queued=None, create_result=None):
+    def __init__(self, *, active=None, queued=None, create_result=None, control_result=None):
         self.active = list(active or [])
         self.queued = list(queued or [])
         self.create_result = dict(create_result or {"outcome": "not_cached"})
+        self.control_result = dict(control_result or {"outcome": "ok"})
         self.control_calls = []
         self.create_calls = []
 
@@ -112,7 +113,7 @@ class _FakeTorBoxClient:
 
     def control_torrent(self, torrent_id, operation):
         self.control_calls.append((torrent_id, operation))
-        return {"outcome": "ok"}
+        return dict(self.control_result)
 
     def create_torrent(self, magnet, name="", **kwargs):
         self.create_calls.append((magnet, name, kwargs))
@@ -428,6 +429,93 @@ class StrictQueueSafetyTests(unittest.TestCase):
             self.assertEqual(summary["phase3_started"], 0)
             self.assertEqual(summary["in_scope_active_slots"], 1)
             self.assertFalse(summary["all_drained"])
+
+
+    def test_stalled_item_requires_successful_reannounce_before_delete(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            self._write_managed_manifest(db_dir)
+            clock = _FakeClock()
+            client = _FakeTorBoxClient(
+                active=[{
+                    "id": 501,
+                    "hash": self.HASH,
+                    "name": "stalled without confirmed reannounce",
+                    "magnet": f"magnet:?xt=urn:btih:{self.HASH}",
+                    "size": 1024**3,
+                    "progress": 0.0,
+                    "download_speed": 0,
+                    "download_state": "downloading",
+                    "active": True,
+                    "download_finished": False,
+                }],
+                control_result={"outcome": "error", "error": "temporary API failure"},
+            )
+            supervisor, _runtime = self._make_supervisor(
+                db_dir,
+                client,
+                clock=clock,
+                cfg=QueueConfig(
+                    target_active_slots=1,
+                    stalled_timeout_minutes=1.0,
+                    recover_slow_after_drain=False,
+                ),
+            )
+            with patch("modules.torbox.load_eligible_rows", return_value=([], {})):
+                supervisor.step(execute=True, allow_phase3=False)
+                clock.now += 31.0
+                supervisor.step(execute=True, allow_phase3=False)
+                clock.now += 90.0
+                summary = supervisor.step(execute=True, allow_phase3=False)
+
+            self.assertGreaterEqual(
+                sum(1 for _tid, op in client.control_calls if op == "reannounce"),
+                2,
+            )
+            self.assertNotIn((501, "delete"), client.control_calls)
+            self.assertEqual(summary["evicted_stalled"], 0)
+
+    def test_stalled_item_deletes_only_after_successful_reannounce_and_followup_poll(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            self._write_managed_manifest(db_dir)
+            clock = _FakeClock()
+            client = _FakeTorBoxClient(active=[{
+                "id": 502,
+                "hash": self.HASH,
+                "name": "stalled after confirmed reannounce",
+                "magnet": f"magnet:?xt=urn:btih:{self.HASH}",
+                "size": 1024**3,
+                "progress": 0.0,
+                "download_speed": 0,
+                "download_state": "downloading",
+                "active": True,
+                "download_finished": False,
+            }])
+            supervisor, _runtime = self._make_supervisor(
+                db_dir,
+                client,
+                clock=clock,
+                cfg=QueueConfig(
+                    target_active_slots=1,
+                    stalled_timeout_minutes=1.0,
+                    poll_seconds=60.0,
+                    recover_slow_after_drain=False,
+                ),
+            )
+            with patch("modules.torbox.load_eligible_rows", return_value=([], {})):
+                supervisor.step(execute=True, allow_phase3=False)
+                clock.now += 31.0
+                second = supervisor.step(execute=True, allow_phase3=False)
+                self.assertNotIn((502, "delete"), client.control_calls)
+                self.assertEqual(second["evicted_stalled"], 0)
+
+                clock.now += 61.0
+                third = supervisor.step(execute=True, allow_phase3=False)
+
+            self.assertIn((502, "reannounce"), client.control_calls)
+            self.assertIn((502, "delete"), client.control_calls)
+            self.assertEqual(third["evicted_stalled"], 1)
 
 if __name__ == "__main__":
     unittest.main()
