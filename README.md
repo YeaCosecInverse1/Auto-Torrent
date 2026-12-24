@@ -136,8 +136,7 @@ torrent file trees. It saves progress while it works.
 If you press `Ctrl+C`, the current progress is saved. Run the same Batch Runner
 again and select the same list. It automatically skips entries whose saved
 checkpoint still matches the list and scan settings, then continues unfinished
-or changed entries. You do not need a separate Lazy Mode or a separate resume
-command.
+or changed entries. There is no second automated mode or separate resume command.
 
 ### Step 3 — Export and rank
 

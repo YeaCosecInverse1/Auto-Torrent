@@ -142,7 +142,7 @@ class DashboardTests(unittest.TestCase):
     def test_main_menu_submenu_routes_to_review(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
-            responses = iter(["1", "4", "0"])
+            responses = iter(["1", "2", "0"])
             output = io.StringIO()
             with redirect_stdout(output):
                 run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
