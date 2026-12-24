@@ -1,3 +1,26 @@
+## Queue supervisor operational boundaries (2026-12-24)
+
+- The dashboard screenshot reported three active torrents in Checking at
+  0 B/s with -1 B total size. This UI observation has not been reconciled
+  against a fresh TorBox API response or the local submission journal; do not
+  assume all three are in Auto-Torrent managed scope.
+- The new unknown-size Checking watchdog only applies to managed torrents
+  whose state matches a known Checking state, reported size is non-positive,
+  speed is zero, and progress remains below 99.9%. It defaults to 15 minutes
+  from first observation by this supervisor, not from TorBox's Created time.
+  Known-size Checking and other protected states remain protected.
+- In managed queue scope, out-of-scope active downloads consume account slots
+  but are never paused or deleted by the supervisor. If they occupy every
+  slot while managed work is queued, the run exits after the configured
+  blocker grace (default five minutes); the queued items remain on TorBox.
+- Phase 3 no longer retries uncached slow torrents. It checks for cached hits
+  only; uncached items and repeated cache-check errors are deferred in
+  slow.md. This intentionally favors a finite supervised run over automatic
+  attempts that may take days.
+- The implementation is code-reviewed and covered by offline regression tests,
+  but the new CI matrix is pending. No live TorBox behavior has been validated
+  for these changes yet.
+
 # Known Issues and Risks
 
 ## Release limitations retained for supervised use (2026-12-23)
