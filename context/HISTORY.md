@@ -707,3 +707,22 @@
 - No archive contents were extracted and no live provider/runtime operations
   were performed.
 
+## 2026-12-24 — Bound Queue Supervisor drain and Phase 3 recovery
+
+- Diagnosed the supplied log: all submit waves completed; the process remained
+  in the parallel Queue Supervisor draining active/queued torrents and then
+  Phase 3 recovery. Very slow releases were evicted into slow.md, then the
+  old Phase 3 implementation could re-add them uncached.
+- Phase 3 now checks TorBox cache only. Uncached and repeated-error cases are
+  deferred in slow.md instead of being re-submitted without speed controls.
+- Added a 15-minute default watchdog for managed unknown-size Checking items
+  at 0 B/s with no progress. The magnet/state are saved to stalled.md before
+  deletion is attempted. Known-size Checking remains protected.
+- Added a five-minute default exit when all TorBox active slots are occupied
+  only by out-of-scope downloads while managed work remains queued. Out-of-
+  scope torrents are never changed in managed scope.
+- Added dashboard/CLI/settings wiring and offline regression cases using a
+  fake clock and mocked TorBox client.
+- GitHub Actions validation is pending at the time of this entry. No local
+  test execution, live TorBox calls, queue control, deletion, reannounce,
+  submission, or tag mutation was performed.
