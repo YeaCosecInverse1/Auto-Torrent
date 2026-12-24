@@ -414,6 +414,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print("No downloads are submitted and no torrent content is downloaded by this command.", flush=True)
         print(f"Output: {discovery_output_dir}", flush=True)
+        engine = None
         try:
             engine = DiscoveryEngine(paths.base_dir, timeout=args.timeout)
             if args.refresh:
@@ -433,7 +434,10 @@ def main(argv: list[str] | None = None) -> int:
                 output_dir=discovery_output_dir,
             )
         except KeyboardInterrupt:
-            progress_path = discovery_output_dir / "scan_progress.json"
+            progress_path = (
+                getattr(engine, "_active_scan_progress_path", None)
+                or (discovery_output_dir / "scan_progress.json")
+            )
             if progress_path.is_file():
                 try:
                     progress = json.loads(progress_path.read_text(encoding="utf-8"))

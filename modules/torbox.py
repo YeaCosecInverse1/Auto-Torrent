@@ -763,6 +763,7 @@ def load_eligible_rows(
     archive_cache_dir: Path | None = None,
     include_addons: bool = True,
     include_backups: bool = False,
+    diagnostics: dict[str, int] | None = None,
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
     with manifest_path.open("r", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
@@ -788,25 +789,57 @@ def load_eligible_rows(
     if include_addons:
         allowed_roles.update({"addon_range", "addon_single"})
 
+    counts = {
+        "manifest_rows": len(rows),
+        "not_approved_rows": 0,
+        "approved_rows": 0,
+        "role_filtered_rows": 0,
+        "role_allowed_rows": 0,
+        "archive_rejected_rows": 0,
+        "archive_verified_rows": 0,
+        "already_completed_rows": 0,
+        "invalid_hash_rows": 0,
+        "duplicate_hash_rows": 0,
+        "invalid_magnet_rows": 0,
+        "eligible_rows": 0,
+    }
     eligible: list[dict[str, str]] = []
     seen_req: set[str] = set()
     for r in rows:
         if (r.get("approved") or "").strip().lower() != "yes":
+            counts["not_approved_rows"] += 1
             continue
+        counts["approved_rows"] += 1
         role_val = (r.get("role") or "primary").strip()
         if role_val not in allowed_roles:
+            counts["role_filtered_rows"] += 1
+            continue
+        counts["role_allowed_rows"] += 1
+        h = normalize_info_hash(r.get("info_hash", ""))
+        if not h:
+            counts["invalid_hash_rows"] += 1
+            continue
+        if h in already_done:
+            counts["already_completed_rows"] += 1
+            continue
+        if h in seen_req:
+            counts["duplicate_hash_rows"] += 1
             continue
         if not manga_archive_row_is_verified(r, cache_dir=archive_cache_dir):
+            counts["archive_rejected_rows"] += 1
             continue
-        h = normalize_info_hash(r.get("info_hash", ""))
-        if not h or h in already_done or h in seen_req:
-            continue
+        counts["archive_verified_rows"] += 1
         magnet = (r.get("magnet") or "").strip() or f"magnet:?xt=urn:btih:{h}"
         if extract_hash_from_magnet(magnet) != h:
+            counts["invalid_magnet_rows"] += 1
             continue
         r["magnet"] = magnet
         seen_req.add(h)
         eligible.append(r)
+    counts["eligible_rows"] = len(eligible)
+    if diagnostics is not None:
+        diagnostics.clear()
+        diagnostics.update(counts)
     return eligible, prog
 
 
@@ -1006,14 +1039,39 @@ def run_submit_waves(
         print(f"Error: manifest.csv not found in {db_dir} (run `export` first)", file=sys.stderr)
         return 2
 
+    eligibility_counts: dict[str, int] = {}
     try:
         eligible, _prog = load_eligible_rows(
             manifest_path, prog_path, archive_cache_dir=archive_cache_dir,
             include_addons=include_addons, include_backups=include_backups,
+            diagnostics=eligibility_counts,
         )
     except (ProgressJournalError, SubmissionOutcomeUnknownError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 5
+
+    if lazy_mode:
+        print(
+            "[Lazy Mode] Eligibility audit: "
+            f"manifest={eligibility_counts['manifest_rows']}, "
+            f"approved={eligibility_counts['approved_rows']}, "
+            f"role_allowed={eligibility_counts['role_allowed_rows']}, "
+            f"archive_verified={eligibility_counts['archive_verified_rows']}, "
+            f"already_completed_in_journal={eligibility_counts['already_completed_rows']}, "
+            f"archive_rejected={eligibility_counts['archive_rejected_rows']}, "
+            f"invalid_hash={eligibility_counts['invalid_hash_rows']}, "
+            f"duplicate_hash={eligibility_counts['duplicate_hash_rows']}, "
+            f"invalid_magnet={eligibility_counts['invalid_magnet_rows']}, "
+            f"pending={eligibility_counts['eligible_rows']}"
+        )
+        if not eligible:
+            print(
+                "[Lazy Mode] No pending eligible releases. Refusing to show a "
+                "successful empty preview or start a live submission. "
+                "Use the audit above to distinguish previously completed rows "
+                "from packaging/cache or data-validation rejections."
+            )
+            return 4
 
     # The current intelligence selection controls the keep-tag. The legacy
     # approved manifest still controls submissions, but cannot broaden the

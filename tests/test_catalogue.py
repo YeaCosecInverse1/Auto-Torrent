@@ -105,6 +105,44 @@ class CatalogueTests(unittest.TestCase):
             self.assertIn("magnet:?xt=urn:btih:", rel["torrent"]["magnet"])
             self.assertIn("# Test Series", md.read_text(encoding="utf-8"))
 
+    def test_incomplete_discovery_generation_is_refused_before_catalogue_sync(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            self._state(
+                base,
+                candidates=[self._release(H1, "Test Series v01", ["vol:1"])],
+                selected=[H1],
+            )
+            state_path = base / "database" / "discovery" / "manga" / "scan_state.json"
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            state["scan_complete"] = False
+            state_path.write_text(json.dumps(state), encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "incomplete Discovery generation"):
+                sync_from_discovery(base)
+
+            self.assertFalse(
+                (base / "database" / "manga" / "manga_catalogue.sqlite3").exists()
+            )
+
+    def test_legacy_discovery_state_with_running_progress_is_not_synced(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            self._state(base, candidates=[], selected=[])
+            progress_path = (
+                base / "database" / "discovery" / "manga" / "scan_progress.json"
+            )
+            progress_path.write_text(
+                json.dumps({"status": "running"}), encoding="utf-8"
+            )
+
+            with self.assertRaisesRegex(ValueError, "progress status 'running'"):
+                sync_from_discovery(base)
+
+            self.assertFalse(
+                (base / "database" / "manga" / "manga_catalogue.sqlite3").exists()
+            )
+
     def test_same_hash_preserves_many_to_many_series_associations(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td)

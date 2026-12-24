@@ -1485,6 +1485,7 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             self.assertIn("does not prove all chapters", row["series_status_note"])
             self.assertEqual(inspected, [release.info_hash])
             state = __import__("json").loads((out / "scan_state.json").read_text(encoding="utf-8"))
+            self.assertTrue(state["scan_complete"])
             entry = state["entries"][0]
             self.assertEqual(entry["candidate_count"], 1)
             self.assertEqual(entry["source_status"]["nyaa"]["title_filtered"], 1)
@@ -1501,6 +1502,10 @@ class DiscoveryWorkflowTests(unittest.TestCase):
             self.assertEqual(nyaa_health["title_filtered"], "1")
             report = (out / "REPORT.md").read_text(encoding="utf-8")
             self.assertIn("title-filtered=1", report)
+            self.assertIn("List entries: **1**", report)
+            self.assertIn("Entries with candidates: **1**", report)
+            self.assertIn("Candidate release rows: **1**", report)
+            self.assertIn("Selected release rows for review:", report)
             with (out / "manifest.csv").open(encoding="utf-8", newline="") as f:
                 manifest = list(csv.DictReader(f))
             self.assertEqual(len(manifest), 1)
@@ -1642,11 +1647,72 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                 )
 
             search.assert_called()
-            backups = list(out.glob("scan_state.backup-*.json"))
+            previous_root = out.parent / f".{out.name}-previous"
+            backups = list(previous_root.glob("*")) if previous_root.is_dir() else []
             self.assertEqual(len(backups), 1)
+            preserved = __import__("json").loads(
+                (backups[0] / "scan_state.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(preserved["scan_options"]["manga_archive_filter_version"], 1)
             refreshed = __import__("json").loads(state_path.read_text(encoding="utf-8"))
             self.assertEqual(refreshed["scan_options"]["manga_archive_filter_version"], 2)
             self.assertEqual(refreshed["scan_options"]["coverage_evidence_version"], 2)
+
+    def test_interrupted_scan_keeps_last_published_generation_intact(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            media_list = root / "manga.txt"
+            media_list.write_text("Protected Series\n", encoding="utf-8")
+            published = root / "database" / "discovery" / "manga"
+            engine = DiscoveryEngine(root)
+
+            def no_source_results(source, _query, _media, report):
+                report[source.name] = {
+                    "status": "ok", "applicability": "applicable",
+                    "results": 0, "queries": 1, "cache_hits": 0,
+                }
+                return []
+
+            with patch.object(engine, "_resolve_metadata", return_value={"matched": False}), \\
+                 patch.object(engine, "_search_one", side_effect=no_source_results):
+                out = engine.scan(
+                    media_list, "manga", include_sukebei=False,
+                    use_prowlarr=False, max_queries_per_entry=1,
+                    min_seeders=2, max_inspect=0,
+                )
+
+            protected_names = (
+                "scan_state.json", "scan_progress.json", "REPORT.md",
+                "selected_plan.csv", "candidates.csv", "manifest.csv",
+            )
+            before = {name: (out / name).read_bytes() for name in protected_names}
+            published_state = json.loads((out / "scan_state.json").read_text(encoding="utf-8"))
+            self.assertTrue(published_state["scan_complete"])
+
+            interrupted_engine = DiscoveryEngine(root)
+            with patch.object(
+                interrupted_engine, "_resolve_metadata",
+                side_effect=KeyboardInterrupt,
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    interrupted_engine.scan(
+                        media_list, "manga", include_sukebei=False,
+                        use_prowlarr=False, max_queries_per_entry=2,
+                        min_seeders=2, max_inspect=0,
+                    )
+
+            for name, contents in before.items():
+                self.assertEqual((out / name).read_bytes(), contents, name)
+
+            active_progress = interrupted_engine._active_scan_progress_path
+            self.assertNotEqual(active_progress, out / "scan_progress.json")
+            self.assertTrue(active_progress.is_file())
+            progress = json.loads(active_progress.read_text(encoding="utf-8"))
+            self.assertEqual(progress["status"], "running")
+            staged_state = json.loads(
+                (active_progress.parent / "scan_state.json").read_text(encoding="utf-8")
+            )
+            self.assertFalse(staged_state["scan_complete"])
 
     def test_completed_titles_resume_without_requerying_sources(self):
         with tempfile.TemporaryDirectory() as td:

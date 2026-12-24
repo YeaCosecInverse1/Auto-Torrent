@@ -218,6 +218,115 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(eligible, [])
 
 
+    def test_eligibility_audit_explains_every_manifest_exclusion(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest = root / "manifest.csv"
+            progress = root / "progress.json"
+            archive_cache = root / "cache" / "intelligence-torrent-files"
+            archive_cache.mkdir(parents=True)
+            for info_hash, filename in (
+                (H1, "Series/Volume 01.cbz"),
+                (H3, "Series/Volume 03.cbz"),
+            ):
+                (archive_cache / f"{info_hash}.json").write_text(
+                    json.dumps({
+                        "info_hash": info_hash,
+                        "info_hash_verified": True,
+                        "files": [filename],
+                    }),
+                    encoding="utf-8",
+                )
+
+            fields = [
+                "approved", "role", "info_hash", "magnet",
+                "manga_archive_verified", "manga_archive_formats",
+            ]
+            rows = [
+                {"approved": "yes", "role": "primary", "info_hash": H1},
+                {"approved": "yes", "role": "primary", "info_hash": H1},
+                {"approved": "yes", "role": "primary", "info_hash": H2},
+                {"approved": "review", "role": "primary", "info_hash": H1},
+                {"approved": "yes", "role": "primary", "info_hash": H3},
+                {"approved": "yes", "role": "addon_single", "info_hash": H3},
+            ]
+            for row in rows:
+                row["magnet"] = f"magnet:?xt=urn:btih:{row['info_hash']}"
+                row["manga_archive_verified"] = "true"
+                row["manga_archive_formats"] = "cbz"
+            with manifest.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=fields)
+                writer.writeheader()
+                writer.writerows(rows)
+            progress.write_text(
+                json.dumps({
+                    "submitted": [{"info_hash": H3, "status": "submitted"}]
+                }),
+                encoding="utf-8",
+            )
+
+            diagnostics = {}
+            eligible, _ = load_eligible_rows(
+                manifest,
+                progress,
+                archive_cache_dir=archive_cache,
+                include_addons=False,
+                diagnostics=diagnostics,
+            )
+
+            self.assertEqual([row["info_hash"] for row in eligible], [H1])
+            self.assertEqual(diagnostics, {
+                "manifest_rows": 6,
+                "not_approved_rows": 1,
+                "approved_rows": 5,
+                "role_filtered_rows": 1,
+                "role_allowed_rows": 4,
+                "archive_rejected_rows": 1,
+                "archive_verified_rows": 1,
+                "already_completed_rows": 1,
+                "invalid_hash_rows": 0,
+                "duplicate_hash_rows": 1,
+                "invalid_magnet_rows": 0,
+                "eligible_rows": 1,
+            })
+
+    def test_lazy_mode_refuses_zero_pending_rows_before_live_submission(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db_dir = root / "database" / "manga"
+            manifest_dir = db_dir / "discovery_submit"
+            manifest_dir.mkdir(parents=True)
+            manifest = manifest_dir / "manifest-empty-pending.csv"
+            progress = manifest_dir / "progress-empty-pending.json"
+            with manifest.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "approved", "role", "info_hash", "magnet",
+                    "manga_archive_verified", "manga_archive_formats",
+                ])
+                writer.writeheader()
+                writer.writerow({
+                    "approved": "yes", "role": "primary", "info_hash": H1,
+                    "magnet": f"magnet:?xt=urn:btih:{H1}",
+                    "manga_archive_verified": "true", "manga_archive_formats": "cbz",
+                })
+
+            rc = run_submit_waves(
+                db_dir,
+                lock_path=root / "locks" / "submit.lock",
+                log_dir=root / "logs",
+                torbox_key="must-not-be-used",
+                execute=True,
+                client=FakeClient([]),
+                manifest_path_override=manifest,
+                progress_path_override=progress,
+                allow_english_likely=True,
+                allow_unknown_language=True,
+                lazy_mode=True,
+            )
+
+            self.assertEqual(rc, 4)
+            self.assertFalse(progress.exists())
+
 class TorBoxSafeEditTests(unittest.TestCase):
     def test_add_tag_preserves_name_existing_tags_alt_hashes_and_airlock(self):
         client = TorBoxClient("dummy")

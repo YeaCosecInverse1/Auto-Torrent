@@ -1234,6 +1234,23 @@ def sync_from_discovery(base_dir: Path, media: str = "manga") -> dict[str, int]:
     state = json.loads(state_path.read_text(encoding="utf-8"))
     if state.get("media") != media or not isinstance(state.get("entries"), list):
         raise ValueError(f"Invalid discovery state: {state_path}")
+    if state.get("scan_complete") is False:
+        raise ValueError(
+            f"Refusing to sync an incomplete Discovery generation into the catalogue: {state_path}"
+        )
+    progress_path = state_path.with_name("scan_progress.json")
+    if progress_path.is_file():
+        try:
+            progress = json.loads(progress_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(
+                f"Refusing to sync because Discovery progress is unreadable: {progress_path}"
+            ) from exc
+        if progress.get("status") != "completed":
+            raise ValueError(
+                f"Refusing to sync Discovery progress status "
+                f"{progress.get('status')!r}: {progress_path}"
+            )
     db_path = base_dir / "database" / media / f"{media}_catalogue.sqlite3"
     init_db(db_path)
     now = _now()

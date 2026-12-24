@@ -2182,25 +2182,34 @@ class DiscoveryEngine:
         if not identity_entries:
             raise ValueError("input list has no media entries")
         entries = [(entry.canonical, entry.aliases) for entry in identity_entries]
-        out_dir = (
+        published_out_dir = (
             Path(output_dir).expanduser().resolve()
             if output_dir is not None
             else self.base_dir / "database" / "discovery" / media
         )
-        out_dir.mkdir(parents=True, exist_ok=True)
-        if output_dir is None:
-            identity_result = sync_identity_catalogue(
-                self.base_dir / "database" / "manga" / "manga_catalogue.sqlite3",
-                list_path,
+        published_out_dir.parent.mkdir(parents=True, exist_ok=True)
+        sync_identity_after_success = (
+            published_out_dir.resolve()
+            == (self.base_dir / "database" / "discovery" / media).resolve()
+        )
+
+        # A scan never writes into the currently published generation. If the
+        # process was killed between the two directory renames during publish,
+        # restore the previous complete generation before doing anything else.
+        previous_root = published_out_dir.parent / f".{published_out_dir.name}-previous"
+        if not published_out_dir.exists() and previous_root.is_dir():
+            previous_generations = sorted(
+                (item for item in previous_root.iterdir() if item.is_dir()),
+                key=lambda item: item.name,
+                reverse=True,
             )
-            if identity_result["collision_count"]:
+            if previous_generations:
+                previous_generations[0].replace(published_out_dir)
                 self._log(
-                    "Identity review required: "
-                    f"{identity_result['collision_count']} normalized alias keys "
-                    "are shared across records; no records were merged."
+                    f"[RECOVERY] Restored previous published Discovery generation: "
+                    f"{published_out_dir}"
                 )
-        state_path = out_dir / "scan_state.json"
-        progress_path = out_dir / "scan_progress.json"
+
         global_sources: dict[str, Any] = {}
         prowlarr_source: ProwlarrSource | None = None
         prowlarr_names: list[dict[str, Any]] = []
@@ -2259,6 +2268,53 @@ class DiscoveryEngine:
         if media == "manga":
             # Invalidate old checkpoints that may contain unbound provider file trees.
             scan_options["manga_archive_filter_version"] = 2
+
+        run_fingerprint = json.dumps(
+            {
+                "media": media,
+                "list_sha256": list_hash,
+                "scan_options": scan_options,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        run_key = hashlib.sha256(run_fingerprint).hexdigest()[:20]
+        runs_root = published_out_dir.parent / f".{published_out_dir.name}-runs"
+        staging_dir = runs_root / run_key
+        staging_dir.mkdir(parents=True, exist_ok=True)
+        out_dir = staging_dir
+        state_path = out_dir / "scan_state.json"
+        progress_path = out_dir / "scan_progress.json"
+        self._active_scan_progress_path = progress_path
+
+        # One-time compatibility bridge: seed this isolated workspace from the
+        # legacy published checkpoint only when its list and options match.
+        # The published generation itself is never edited in place.
+        legacy_state_path = published_out_dir / "scan_state.json"
+        if resume and not state_path.is_file() and legacy_state_path.is_file():
+            try:
+                legacy_state = json.loads(legacy_state_path.read_text(encoding="utf-8"))
+                if (
+                    legacy_state.get("schema_version") == 2
+                    and legacy_state.get("media") == media
+                    and legacy_state.get("list_sha256") == list_hash
+                    and legacy_state.get("scan_options") == scan_options
+                    and isinstance(legacy_state.get("entries"), list)
+                ):
+                    shutil.copy2(legacy_state_path, state_path)
+                    legacy_progress = published_out_dir / "scan_progress.json"
+                    if legacy_progress.is_file():
+                        shutil.copy2(legacy_progress, progress_path)
+                    self._log(
+                        f"[RESUME] Imported {len(legacy_state['entries'])}/{len(entries)} "
+                        "matching checkpoint title(s) into an isolated scan workspace."
+                    )
+            except Exception as exc:
+                self._log(
+                    f"[WARN] Legacy published checkpoint could not be imported "
+                    f"({type(exc).__name__}); the published generation remains untouched."
+                )
+
         state: dict[str, Any] | None = None
         if resume and state_path.is_file():
             try:
@@ -2288,6 +2344,8 @@ class DiscoveryEngine:
                 "created": int(time.time()), "entries": [], "global_sources": global_sources,
             }
         state["global_sources"] = global_sources
+        state["scan_generation_id"] = run_key
+        state["scan_complete"] = False
         if prowlarr_names:
             state["prowlarr_indexers"] = [
                 {"id": i.get("id"), "name": i.get("name"), "implementationName": i.get("implementationName")}
@@ -2563,11 +2621,95 @@ class DiscoveryEngine:
                                stage="outputs", detail="Writing final reports and CSV files")
         self._write_outputs(out_dir, state, media, min_seeders=min_seeders, include_unknown_language=include_unknown_language)
         self._write_report(out_dir, state, media)
-        self._write_checkpoint(state_path, progress_path, state, status="completed",
-                               total=len(entries), completed=len(completed_map),
-                               stage="complete", detail="All reports and acquisition-plan files written")
-        self._log(f"\n[DONE] {len(entries)} entries checked; {len(completed_map)} completed/reused in {state['elapsed_seconds']:.1f}s. Output: {out_dir}")
-        return out_dir
+
+        required_outputs = (
+            "scan_state.json",
+            "scan_progress.json",
+            "REPORT.md",
+            "coverage.csv",
+            "selected_plan.csv",
+            "candidates.csv",
+            "manifest.csv",
+            "source_health.csv",
+            "missing_units.csv",
+        )
+        missing_outputs = [
+            name for name in required_outputs if not (out_dir / name).is_file()
+        ]
+        if missing_outputs:
+            raise RuntimeError(
+                "Discovery generation was not published because required outputs "
+                f"are missing: {', '.join(missing_outputs)}"
+            )
+
+        state["scan_complete"] = True
+        self._write_checkpoint(
+            state_path, progress_path, state, status="completed",
+            total=len(entries), completed=len(completed_map),
+            stage="complete", detail="All reports and acquisition-plan files written",
+        )
+
+        # Keep the last good generation as a rollback copy. Rename the fully
+        # validated staging directory into place only after every output exists.
+        previous_root.mkdir(parents=True, exist_ok=True)
+        previous_generation = None
+        if published_out_dir.exists():
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            previous_generation = previous_root / f"{stamp}-{run_key}"
+            suffix = 1
+            while previous_generation.exists():
+                previous_generation = previous_root / f"{stamp}-{run_key}-{suffix}"
+                suffix += 1
+            published_out_dir.replace(previous_generation)
+        try:
+            staging_dir.replace(published_out_dir)
+        except BaseException:
+            if (
+                previous_generation is not None
+                and previous_generation.exists()
+                and not published_out_dir.exists()
+            ):
+                previous_generation.replace(published_out_dir)
+            raise
+
+        # The checkpoint's state_file field must point at the published location,
+        # not the temporary staging workspace.
+        self._active_scan_progress_path = published_out_dir / "scan_progress.json"
+        self._write_checkpoint(
+            published_out_dir / "scan_state.json",
+            published_out_dir / "scan_progress.json",
+            state,
+            status="completed",
+            total=len(entries),
+            completed=len(completed_map),
+            stage="complete",
+            detail="Published complete Discovery generation",
+        )
+
+        if sync_identity_after_success:
+            try:
+                identity_result = sync_identity_catalogue(
+                    self.base_dir / "database" / "manga" / "manga_catalogue.sqlite3",
+                    list_path,
+                )
+                if identity_result["collision_count"]:
+                    self._log(
+                        "Identity review required: "
+                        f"{identity_result['collision_count']} normalized alias keys "
+                        "are shared across records; no records were merged."
+                    )
+            except Exception as exc:
+                self._log(
+                    f"[WARN IDENTITY CATALOGUE] Published Discovery is safe, but "
+                    f"identity catalogue sync failed: {type(exc).__name__}: {exc}"
+                )
+
+        self._log(
+            f"\n[DONE] {len(entries)} entries checked; {len(completed_map)} "
+            f"completed/reused in {state['elapsed_seconds']:.1f}s. "
+            f"Published generation: {published_out_dir}"
+        )
+        return published_out_dir
 
     def _expected_units(self, metadata: dict[str, Any], media: str, releases: list[Release], neko_expected: set[str] | None = None) -> set[str]:
         if not metadata.get("matched"):
@@ -2871,13 +3013,30 @@ class DiscoveryEngine:
         for src, info in state.get("global_sources", {}).items():
             lines.append(f"- **{src}** — {info.get('status', 'unknown')}: {info.get('error', '')}")
         lines += ["", "## Series coverage and acquisition plan", ""]
-        totals = {"known": 0, "covered": 0, "candidates": 0, "selected": 0}
+        totals = {
+            "known": 0,
+            "covered": 0,
+            "candidates": 0,
+            "selected": 0,
+            "entries_with_candidates": 0,
+            "entries_without_candidates": 0,
+            "entries_with_selected": 0,
+            "entries_candidates_without_selection": 0,
+        }
         for entry in state["entries"]:
             cov = entry.get("coverage", {})
+            candidate_count = int(entry.get("candidate_count", 0) or 0)
+            selected_count = len(entry.get("selected_plan", []))
             totals["known"] += int(cov.get("expected_count", 0) or 0)
             totals["covered"] += int(cov.get("covered_count", 0) or 0)
-            totals["candidates"] += int(entry.get("candidate_count", 0) or 0)
-            totals["selected"] += len(entry.get("selected_plan", []))
+            totals["candidates"] += candidate_count
+            totals["selected"] += selected_count
+            totals["entries_with_candidates"] += int(candidate_count > 0)
+            totals["entries_without_candidates"] += int(candidate_count == 0)
+            totals["entries_with_selected"] += int(selected_count > 0)
+            totals["entries_candidates_without_selection"] += int(
+                candidate_count > 0 and selected_count == 0
+            )
             meta = entry.get("metadata", {})
             meta_label = "AniList match" if meta.get("matched") else "No confident metadata match"
             lines.append(f"### {entry['display_name']}")
@@ -2925,7 +3084,33 @@ class DiscoveryEngine:
                 for rel in seadex_refs[:5]:
                     lines.append(f"  - {rel.title[:120]} — {rel.page_url or 'SeaDex record'}")
             lines.append("")
-        lines += ["## Summary", "", f"- Entries: **{len(state['entries'])}**", f"- Unique candidates: **{totals['candidates']}**", f"- Selected releases for review: **{totals['selected']}**", f"- Known coverage units across entries: **{totals['covered']}/{totals['known']}**", f"- Scan elapsed: **{state.get('elapsed_seconds', 0)} seconds**", "", "## Important interpretation", "", "- `100%` means every unit in the selected metadata denominator is represented. It does not prove every special, OVA, recap, bonus, movie, or regional edition is included.", "- Evidence is separated: `structured_metadata` = tracker catalogue episode IDs; `file_list` = contents of the .torrent metadata; `title` = release-name claim only. A title-claimed 100% is not called verified complete.", "- Even strong coverage is a catalogue/file-list check, not a cryptographic verification of downloaded media contents.", "- Manga uses either chapter or volume denominators, never a mixed chapter+volume percentage.", "- Nyaa/Sukebei RSS search windows are bounded; not finding a result is not proof that no torrent exists.", "- AnimeTosho is supplementary: it skips most torrents above 16 GiB and some large remuxes, so it is not the definitive highest-quality catalogue.", "- SeaDex is a curated anime quality reference, not a torrent host or swarm-health source. A SeaDex-only hash is not put in the acquisition manifest until a tracker provides a downloadable, seeded match.", "- Seed counts are time-sensitive snapshots. Recheck the tracker and TorBox before relying on them.", "- Candidate rows default to `approved=review`. Nothing is submitted automatically.", ""]
+        lines += [
+            "## Summary",
+            "",
+            f"- List entries: **{len(state['entries'])}**",
+            f"- Entries with candidates: **{totals['entries_with_candidates']}**",
+            f"- Entries without candidates: **{totals['entries_without_candidates']}**",
+            f"- Entries with candidates but no selected release: **{totals['entries_candidates_without_selection']}**",
+            f"- Entries with at least one selected release: **{totals['entries_with_selected']}**",
+            f"- Candidate release rows: **{totals['candidates']}**",
+            f"- Selected release rows for review: **{totals['selected']}**",
+            f"- Known coverage units across entries: **{totals['covered']}/{totals['known']}**",
+            f"- Scan elapsed: **{state.get('elapsed_seconds', 0)} seconds**",
+            "",
+            "## Important interpretation",
+            "",
+            "- List entries are titles; candidate and selected counts are torrent-release rows. These totals are different units and must not be subtracted from each other.",
+            "- 100% means every unit in the selected metadata denominator is represented. It does not prove every special, OVA, recap, bonus, movie, or regional edition is included.",
+            "- Evidence is separated: structured_metadata = tracker catalogue episode IDs; file_list = contents of the .torrent metadata; title = release-name claim only. A title-claimed 100% is not called verified complete.",
+            "- Even strong coverage is a catalogue/file-list check, not a cryptographic verification of downloaded media contents.",
+            "- Manga uses either chapter or volume denominators, never a mixed chapter+volume percentage.",
+            "- Nyaa/Sukebei RSS search windows are bounded; not finding a result is not proof that no torrent exists.",
+            "- AnimeTosho is supplementary: it skips most torrents above 16 GiB and some large remuxes, so it is not the definitive highest-quality catalogue.",
+            "- SeaDex is a curated anime quality reference, not a torrent host or swarm-health source. A SeaDex-only hash is not put in the acquisition manifest until a tracker provides a downloadable, seeded match.",
+            "- Seed counts are time-sensitive snapshots. Recheck the tracker and TorBox before relying on them.",
+            "- Candidate rows default to approved=review. Nothing is submitted automatically.",
+            "",
+        ]
         if media == "manga":
             lines.insert(
                 len(lines) - 1,

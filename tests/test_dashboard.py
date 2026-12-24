@@ -195,6 +195,34 @@ class DashboardTests(unittest.TestCase):
             )
             resolve_secret.assert_called_once()
 
+    def test_lazy_mode_stops_when_preview_has_no_pending_eligible_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
+            selected_plan.parent.mkdir(parents=True)
+            selected_plan.write_text(
+                "media_title,title,info_hash\\n"
+                "Example Manga,Example Manga v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n",
+                encoding="utf-8",
+            )
+            with patch("modules.dashboard._run_discovery", return_value=True), patch(
+                "modules.torbox.materialize_discovery_submit_plan",
+                return_value=(
+                    Path(td) / "manifest.csv",
+                    Path(td) / "progress.json",
+                    1,
+                ),
+            ), patch(
+                "modules.dashboard.run_submit_waves", return_value=4
+            ) as submit, patch(
+                "modules.dashboard.resolve_secret"
+            ) as resolve_secret:
+                _run_lazy_mode(paths, Settings(), "manga", lambda _prompt: "y")
+
+            submit.assert_called_once()
+            self.assertFalse(submit.call_args.kwargs["execute"])
+            resolve_secret.assert_not_called()
+
     def test_lazy_mode_cancel_stops_after_dry_run(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
