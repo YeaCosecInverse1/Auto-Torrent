@@ -30,6 +30,7 @@ class _Plugin:
         return {
             "fetched_series": 0,
             "submitted_done": 0,
+            "unknown_submissions": [],
             "review_waiting": 0,
             "remaining_cached": 0,
             "remaining_uncached": 0,
@@ -142,6 +143,36 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Acquisition DB : not initialized", rendered)
             self.assertIn("Manga Fetch State", rendered)
 
+
+    def test_dashboard_marks_unknown_submission_outcome_as_blocked(self):
+        class _BlockedPlugin(_Plugin):
+            def status(self, paths, cfg):
+                state = super().status(paths, cfg)
+                state["remaining_cached"] = 555
+                state["remaining_uncached"] = 22
+                state["unknown_submissions"] = [{
+                    "title": "Akumetsu",
+                    "info_hash": "0123456789abcdef0123456789abcdef01234567",
+                    "error": "TimeoutError",
+                }]
+                return state
+
+        class _BlockedRegistry(_Registry):
+            def get(self, name):
+                return _BlockedPlugin()
+
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            output = io.StringIO()
+            with patch("modules.catalogue.status_summary", return_value={"exists": False}), \\
+                 redirect_stdout(output):
+                run_dashboard(paths, _BlockedRegistry(), input_fn=lambda _prompt: "0")
+            rendered = output.getvalue()
+            self.assertIn("BLOCKED: 1 submission outcome(s) unknown", rendered)
+            self.assertIn("Akumetsu", rendered)
+            self.assertIn("0123456789abcdef0123456789abcdef01234567", rendered)
+            self.assertIn("Do not retry or reset the journal", rendered)
+            self.assertNotIn("577 approved item(s) are ready for submission", rendered)
 
     def test_manga_workflow_submenu_exposes_connected_actions(self):
         with tempfile.TemporaryDirectory() as td:
