@@ -139,10 +139,24 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Manga Workflow", rendered)
             self.assertIn("Library & Catalogue", rendered)
             self.assertIn("TorBox Queue & Advanced", rendered)
-            self.assertIn("Submit Standard Batch", rendered)
-            self.assertIn("Submit Discovery Plan", rendered)
             self.assertIn("Acquisition DB : not initialized", rendered)
             self.assertIn("Manga Fetch State", rendered)
+
+
+    def test_manga_workflow_submenu_exposes_connected_actions(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            responses = iter(["1", "0", "0"])
+            output = io.StringIO()
+            with redirect_stdout(output):
+                run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
+            rendered = output.getvalue()
+            self.assertIn("Standard Batch: Fresh / Resume", rendered)
+            self.assertIn("Expanded Discovery (optional)", rendered)
+            self.assertIn("Review Standard Batch", rendered)
+            self.assertIn("Submit Standard Batch", rendered)
+            self.assertIn("Submit Discovery Plan", rendered)
+            self.assertIn("Sync Manga Tags", rendered)
 
     def test_main_menu_submenu_routes_to_review(self):
         with tempfile.TemporaryDirectory() as td:
