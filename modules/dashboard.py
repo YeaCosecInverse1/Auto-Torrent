@@ -593,243 +593,6 @@ def _run_discovery(
     return _run_cli(paths, *discovery_args, str(list_path)) == 0
 
 
-def _review_lazy_selected_plan(
-    source_path: Path,
-    db_dir: Path,
-    input_fn: Callable[[str], str],
-) -> Path | None:
-    """Persist only individually identity-approved rows for Lazy Mode submission."""
-    if not source_path.is_file():
-        print(f"[Lazy Mode] Selected plan is missing: {source_path}")
-        return None
-
-    with source_path.open("r", newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-        fields = reader.fieldnames or []
-        if not {"media_title", "title", "info_hash"}.issubset(fields):
-            print(f"[Lazy Mode] Selected plan is missing required identity columns: {source_path}")
-            return None
-        rows = list(reader)
-
-    if not rows:
-        print("[Lazy Mode] Discovery produced no selected releases.")
-        return None
-
-    approved_indices: list[int] = []
-    eligible_indices: list[int] = []
-    for index, row in enumerate(rows):
-        if all((row.get(key) or "").strip() for key in ("media_title", "title", "info_hash")):
-            eligible_indices.append(index)
-        else:
-            print(f"[Lazy Mode] Skipping row {index + 1}: missing title or info-hash identity fields.")
-
-    position = 0
-    while position < len(eligible_indices):
-        row_index = eligible_indices[position]
-        row = rows[row_index]
-        requested = (row.get("media_title") or "").strip()
-        release = (row.get("title") or "").strip()
-        info_hash = (row.get("info_hash") or "").strip()
-        _Ui().progress("Identity review", position + 1, len(eligible_indices), f"{len(approved_indices)} approved")
-        print(f"\n[Lazy Mode] Identity review {row_index + 1}/{len(rows)}")
-        print(f"  Requested title: {requested!r}")
-        print(f"  Release title:   {release!r}")
-        print(f"  Info-hash:       {info_hash[:12]}")
-        answer = _prompt(
-            "Approve this title/release pair? (Y=yes, n=no, a=bulk approve with confirmation, <=undo, q=quit)",
-            "y",
-            input_fn=input_fn,
-        ).strip().lower()
-        if answer in ("", "y", "yes"):
-            approved_indices.append(row_index)
-        elif answer == "a":
-            remaining_count = len(eligible_indices) - position
-            print(
-                f"[WARN] Bulk approval would approve {remaining_count} remaining "
-                "release(s) without reviewing each pair."
-            )
-            confirmation = _prompt(
-                f"Type APPROVE {remaining_count} to confirm bulk approval",
-                "",
-                input_fn=input_fn,
-            ).strip().casefold()
-            if confirmation == f"approve {remaining_count}":
-                approved_indices.extend(eligible_indices[position:])
-                print(
-                    f"[Lazy Mode] Bulk-approved {remaining_count} remaining "
-                    "eligible release(s) after explicit confirmation."
-                )
-                break
-            print("[Lazy Mode] Bulk approval cancelled. Returning to individual review.")
-            continue
-        elif answer == "<":
-            if approved_indices:
-                undone = approved_indices.pop()
-                print(f"[Lazy Mode] Undid approval: {rows[undone].get('title', '')}")
-            else:
-                print("[Lazy Mode] Nothing to undo.")
-            continue
-        elif answer == "q":
-            break
-        position += 1
-
-    approved_rows = [rows[index] for index in approved_indices]
-
-    if not approved_rows:
-        print("[Lazy Mode] No release candidates were approved; nothing will be submitted.")
-        return None
-
-    output_dir = db_dir / "discovery_submit"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    review_buffer = io.StringIO(newline="")
-    writer = csv.DictWriter(review_buffer, fieldnames=fields)
-    writer.writeheader()
-    writer.writerows(approved_rows)
-    review_bytes = review_buffer.getvalue().encode("utf-8")
-    fingerprint = hashlib.sha256(
-        source_path.read_bytes() + b"\0" + review_bytes
-    ).hexdigest()[:16]
-    reviewed_path = output_dir / f"reviewed-selected-plan-{fingerprint}.csv"
-    temporary_path = reviewed_path.with_suffix(".csv.tmp")
-    temporary_path.write_bytes(review_bytes)
-    temporary_path.replace(reviewed_path)
-    print(f"\n[Lazy Mode] Approved {len(approved_rows)} of {len(rows)} candidate release(s).")
-    print(f"[Lazy Mode] Preserved reviewed selection: {reviewed_path}")
-    return reviewed_path
-
-
-def _run_lazy_mode(
-    paths: AutoTorrentPaths,
-    cfg: Settings,
-    active_media: str,
-    input_fn: Callable[[str], str],
-) -> None:
-    """Run Discovery, review each selected identity, then submit approved rows."""
-    if active_media != "manga":
-        print("Lazy Mode currently supports manga Discovery plans only.")
-        return
-    print("\n=== Lazy Mode: Discovery through TorBox ===")
-    print("This runs Discovery and ranking, then asks you to verify each selected title/release pair.")
-    print("Only rows approved during identity review can proceed to the submission preview.")
-    if not _run_discovery(
-        paths,
-        cfg,
-        input_fn,
-        media_override="manga",
-        include_supplemental_sources=True,
-        include_unknown_language=True,
-    ):
-        print("[Lazy Mode] Discovery did not complete successfully; no submission was started.")
-        return
-
-    try:
-        from .torbox import materialize_discovery_submit_plan
-
-        selected_plan_path = (
-            paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
-        )
-        reviewed_plan_path = _review_lazy_selected_plan(
-            selected_plan_path, paths.media_db_dir("manga"), input_fn
-        )
-        if reviewed_plan_path is None:
-            return
-        manifest_path, progress_path, plan_count = materialize_discovery_submit_plan(
-            paths.media_db_dir("manga"),
-            allow_english_likely=True,
-            allow_unknown_language=True,
-            source_plan_path=reviewed_plan_path,
-        )
-    except Exception as exc:
-        print(f"[Lazy Mode] Could not prepare the Discovery selection: {type(exc).__name__}: {exc}")
-        return
-
-    if plan_count == 0:
-        print("[Lazy Mode] Discovery selected no eligible manga releases; nothing to submit.")
-        return
-    print(
-        f"\n[Lazy Mode] Prepared {plan_count} selected Discovery release(s) as approved."
-    )
-    print("Only selected-plan rows with hash-verified direct CBZ/CBR evidence are included.")
-    print("English-likely and language-unknown rows remain labeled unverified and are included by request.")
-    print(
-        f"Submission order: cached items first; at most {cfg.max_uncached} uncached "
-        f"submissions per {cfg.cooldown_minutes} minutes."
-    )
-    print("Uncached submissions are sequential; manga tags run in the background.")
-    print(
-        f"Queue supervision: {'ON' if cfg.manage_queue_during_cooldown else 'OFF'}; "
-        f"drain after submission waves: {'ON' if cfg.drain_queue_after_waves else 'OFF'}."
-    )
-
-    options: dict[str, Any] = {
-        "mode": "smart",
-        "repeat": True,
-        "max_uncached": cfg.max_uncached,
-        "cooldown_minutes": cfg.cooldown_minutes,
-        "max_batches": max(1, plan_count),
-        "include_addons": True,
-        "include_backups": True,
-        "check_mylist": True,
-        "precheck_cache": True,
-        "submit_delay": cfg.submit_delay,
-        "uncached_delay": cfg.uncached_delay,
-        "torbox_seed_mode": cfg.torbox_seed_mode,
-        "manage_queue": cfg.manage_queue_during_cooldown,
-        "drain_queue": cfg.drain_queue_after_waves,
-        "queue_config": _queue_cfg_from_settings(cfg),
-        "queue_lock_path": paths.queue_lock_path(),
-        "trackers_path": paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
-        "manifest_path_override": manifest_path,
-        "progress_path_override": progress_path,
-        "allow_english_likely": True,
-        "allow_unknown_language": True,
-        "lazy_mode": True,
-    }
-    rc = run_submit_waves(
-        paths.media_db_dir("manga"),
-        lock_path=paths.media_lock_path("manga", "submit"),
-        log_dir=paths.logs_dir,
-        execute=False,
-        **options,
-    )
-    if rc != 0:
-        print(f"[Lazy Mode] Preview failed with exit code {rc}; no live action was started.")
-        return
-
-    if not _confirm(
-        f"Start Lazy Mode LIVE for all {plan_count} selected releases? "
-        f"This applies the {cfg.max_uncached}-uncached-per-{cfg.cooldown_minutes}-minute "
-        "limit, submits to TorBox, applies the 'manga' tag, and uses the configured queue controls.",
-        False,
-        input_fn=input_fn,
-    ):
-        print("[Lazy Mode] Cancelled. No TorBox changes were made.")
-        return
-    try:
-        torbox_key = resolve_secret(
-            "TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir
-        )
-    except FileNotFoundError as exc:
-        print(f"[Lazy Mode] {exc}")
-        return
-
-    rc = run_submit_waves(
-        paths.media_db_dir("manga"),
-        lock_path=paths.media_lock_path("manga", "submit"),
-        log_dir=paths.logs_dir,
-        torbox_key=torbox_key,
-        execute=True,
-        **options,
-    )
-    if rc == 0:
-        print("[Lazy Mode] Submission pass finished. TorBox may still be downloading queued items.")
-    else:
-        print(
-            f"[Lazy Mode] Stopped with exit code {rc}; saved progress can be resumed "
-            "by running Lazy Mode again."
-        )
-
-
 def run_dashboard(
     paths: AutoTorrentPaths,
     reg: PluginRegistry,
@@ -844,7 +607,7 @@ def run_dashboard(
         ui = _Ui()
         _print_banner(paths, reg, active_media, cfg)
         ui.section("Main menu")
-        ui.menu_item("1", "Acquisition & Workflow", "Lazy Mode, fetch, export, review, fresh batch")
+        ui.menu_item("1", "Batch Operations", "one guided batch runner, review, export")
         ui.menu_item("2", "Discovery & Intelligence", "cross-source discovery and title knowledge")
         ui.menu_item("3", "Library & Catalogue", "acquisition database, lineage, legacy import")
         ui.menu_item("4", "TorBox Operations", f"submit, tag reconciliation, queue supervisor  |  {cfg.max_uncached}/{cfg.cooldown_minutes}m")
@@ -858,15 +621,13 @@ def run_dashboard(
             return 0
         sections = {
             "1": (
-                "Acquisition & Workflow",
+                "Batch Operations",
                 [
-                    ("1", "Lazy Mode", "Discovery → identity review → dry-run → explicit live approval"),
-                    ("2", "Fetch / Update Metadata", "search sources and inspect cached file trees"),
-                    ("3", "Export & Rank Offline", "build magnets, manifest, audit and batches"),
-                    ("4", "Review & Triage Queue", "inspect and approve candidate rows"),
-                    ("5", "Fresh Batch Wizard", "guided list → fetch → export → review → submit"),
+                    ("1", "Run / Resume Batch", "choose a list → fetch with automatic checkpoint resume → export"),
+                    ("2", "Review & Triage", "inspect candidate matches and approve only intended releases"),
+                    ("3", "Export & Audit", "rebuild manifests, ranking and offline reports"),
                 ],
-                {"1": "1", "2": "2", "3": "3", "4": "4", "5": "14"},
+                {"1": "14", "2": "4", "3": "3"},
             ),
             "2": (
                 "Discovery & Intelligence",
@@ -930,16 +691,13 @@ def run_dashboard(
             print("Goodbye! All state saved cleanly in database/.")
             return 0
 
-        elif choice == "1":
-            _run_lazy_mode(paths, cfg, active_media, input_fn)
-
         elif choice == "15":
             print("\n=== Title Knowledge Builder ===")
             print("Sourced Wikidata facts and reviewable claims. No torrent or TorBox calls.")
             _run_cli(paths, "title-knowledge")
 
         elif choice == "14":
-            print("\n=== Fresh Batch Wizard ===")
+            print("\n=== Batch Runner (automatic resume) ===")
             lp = _pick_list_file(paths, active_media, cfg.default_manga_list, input_fn)
             if not lp or not lp.is_file():
                 print(f"File not found: {lp}")
@@ -954,11 +712,11 @@ def run_dashboard(
             rc_exp = plugin.export(paths, cfg)
             if rc_exp != 0:
                 continue
-            if _confirm("Open Review & Triage before live submit?", False, input_fn=input_fn):
+            if _confirm("Open Review & Triage now?", False, input_fn=input_fn):
                 _review_menu(paths, active_media, input_fn)
             if _confirm(
-                f"Start live repeating wave submit ({cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown, parallel queue={'ON' if cfg.manage_queue_during_cooldown else 'OFF'})?",
-                True,
+                f"Start LIVE repeating wave submission ({cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown, parallel queue={'ON' if cfg.manage_queue_during_cooldown else 'OFF'})? This changes your TorBox account.",
+                False,
                 input_fn=input_fn,
             ):
                 try:

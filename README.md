@@ -93,7 +93,7 @@ The dashboard uses a two-level navigation model:
 
 | Main section | Submenu contents |
 | --- | --- |
-| **1. Acquisition & Workflow** | Lazy Mode, fetch/update, offline export, review queue, Fresh Batch Wizard |
+| **1. Batch Operations** | One guided Run / Resume Batch workflow, review queue, export and audit |
 | **2. Discovery & Intelligence** | Discovery Intelligence and the sourced Title Knowledge Builder |
 | **3. Library & Catalogue** | Acquisition Catalogue and non-destructive legacy import |
 | **4. TorBox Operations** | Smart submitter/queue supervisor, selected-plan submission, tag reconciliation |
@@ -122,7 +122,7 @@ This is the normal beginner-friendly sequence.
 
 ### Step 1 — Choose your manga list
 
-Open **1. Acquisition & Workflow → 5. Fresh Batch Wizard** in the dashboard.
+Open **1. Batch Operations → 1. Run / Resume Batch** in the dashboard.
 It shows every list under `lists/manga/` and marks the configured default.
 
 Your complete list can be `lists/manga/list.md`; a smaller curated list can be
@@ -133,8 +133,11 @@ used instead. Auto-Torrent does not silently replace your list.
 The wizard searches the configured source and can inspect TorBox cache state and
 torrent file trees. It saves progress while it works.
 
-If you press `Ctrl+C`, the current progress is saved. Run the wizard again and
-choose resume rather than starting over.
+If you press `Ctrl+C`, the current progress is saved. Run the same Batch Runner
+again and select the same list. It automatically skips entries whose saved
+checkpoint still matches the list and scan settings, then continues unfinished
+or changed entries. You do not need a separate Lazy Mode or a separate resume
+command.
 
 ### Step 3 — Export and rank
 

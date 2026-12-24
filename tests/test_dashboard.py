@@ -12,9 +12,7 @@ from auto_torrent import build_parser, discovery_source_label, main
 from modules.dashboard import (
     _Ui,
     _pick_list_file,
-    _review_lazy_selected_plan,
     _run_discovery,
-    _run_lazy_mode,
     run_dashboard,
 )
 from modules.paths import AutoTorrentPaths
@@ -137,8 +135,7 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Discovery & Intelligence", rendered)
             self.assertIn("Library & Catalogue", rendered)
             self.assertIn("TorBox Operations", rendered)
-            self.assertIn("Acquisition & Workflow", rendered)
-            self.assertIn("Lazy Mode", rendered)
+            self.assertIn("Batch Operations", rendered)
             self.assertIn("Acquisition DB : not initialized", rendered)
             self.assertIn("Manga Fetch State", rendered)
 
@@ -150,16 +147,16 @@ class DashboardTests(unittest.TestCase):
             with redirect_stdout(output):
                 run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
             self.assertIn("No manifest.csv found", output.getvalue())
-            self.assertIn("Acquisition & Workflow", output.getvalue())
+            self.assertIn("Batch Operations", output.getvalue())
 
-    def test_fresh_batch_wizard_is_nested_under_acquisition_workflow(self):
+    def test_batch_runner_is_nested_under_batch_operations(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
             responses = iter(["1", "5", "", "0"])
             output = io.StringIO()
             with redirect_stdout(output):
                 run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
-            self.assertIn("Fresh Batch Wizard", output.getvalue())
+            self.assertIn("Run / Resume Batch", output.getvalue())
             self.assertIn("File not found", output.getvalue())
 
     def test_title_knowledge_builder_is_reachable_from_discovery_submenu(self):
@@ -183,229 +180,3 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("QUEUE SUPERVISION & SAFETY", rendered)
             self.assertIn("PATHS & CREDENTIALS", rendered)
 
-    def test_lazy_mode_previews_then_requires_live_confirmation(self):
-        with tempfile.TemporaryDirectory() as td:
-            paths = AutoTorrentPaths.discover(td)
-            selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
-            selected_plan.parent.mkdir(parents=True)
-            selected_plan.write_text(
-                "media_title,title,info_hash,magnet,language,manga_archive_verified,manga_archive_formats\n"
-                "Example Manga,Example Manga v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,"
-                "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,english_verified,true,.cbz\n"
-                "Example Manga,Unrelated Release,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,"
-                "magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,english_verified,true,.cbz\n",
-                encoding="utf-8",
-            )
-            input_values = iter(["y", "n", "y"])
-            with patch("modules.dashboard._run_discovery", return_value=True) as discovery, patch(
-                "modules.torbox.materialize_discovery_submit_plan",
-                return_value=(Path(td) / "manifest.csv", Path(td) / "progress.json", 1),
-            ) as materialize, patch("modules.dashboard.run_submit_waves", return_value=0) as submit, patch(
-                "modules.dashboard.resolve_secret", return_value="not-a-real-key"
-            ) as resolve_secret:
-                cfg = Settings(max_uncached=2, cooldown_minutes=30)
-                _run_lazy_mode(paths, cfg, "manga", lambda _prompt: next(input_values))
-
-            discovery.assert_called_once_with(
-                paths,
-                cfg,
-                ANY,
-                media_override="manga",
-                include_supplemental_sources=True,
-                include_unknown_language=True,
-            )
-            reviewed_path = materialize.call_args.kwargs["source_plan_path"]
-            with reviewed_path.open("r", newline="", encoding="utf-8") as f:
-                reviewed_rows = list(csv.DictReader(f))
-            self.assertEqual(len(reviewed_rows), 1)
-            self.assertEqual(reviewed_rows[0]["title"], "Example Manga v01")
-            self.assertEqual(selected_plan.read_text(encoding="utf-8").count("Unrelated Release"), 1)
-            self.assertEqual(submit.call_count, 2)
-            self.assertFalse(submit.call_args_list[0].kwargs["execute"])
-            self.assertTrue(submit.call_args_list[1].kwargs["execute"])
-            self.assertTrue(submit.call_args_list[1].kwargs["lazy_mode"])
-            self.assertTrue(submit.call_args_list[1].kwargs["allow_english_likely"])
-            self.assertTrue(submit.call_args_list[1].kwargs["allow_unknown_language"])
-            self.assertEqual(submit.call_args_list[1].kwargs["max_uncached"], 2)
-            self.assertEqual(submit.call_args_list[1].kwargs["cooldown_minutes"], 30)
-            self.assertEqual(submit.call_args_list[1].kwargs["max_batches"], 1)
-            self.assertTrue(submit.call_args_list[1].kwargs["repeat"])
-            self.assertTrue(submit.call_args_list[1].kwargs["include_addons"])
-            self.assertTrue(submit.call_args_list[1].kwargs["include_backups"])
-            self.assertEqual(
-                submit.call_args_list[1].kwargs["manage_queue"],
-                cfg.manage_queue_during_cooldown,
-            )
-            self.assertEqual(
-                submit.call_args_list[1].kwargs["drain_queue"],
-                cfg.drain_queue_after_waves,
-            )
-            resolve_secret.assert_called_once()
-
-    def test_lazy_mode_stops_when_preview_has_no_pending_eligible_rows(self):
-        with tempfile.TemporaryDirectory() as td:
-            paths = AutoTorrentPaths.discover(td)
-            selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
-            selected_plan.parent.mkdir(parents=True)
-            selected_plan.write_text(
-                "media_title,title,info_hash\n"
-                "Example Manga,Example Manga v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
-                encoding="utf-8",
-            )
-            with patch("modules.dashboard._run_discovery", return_value=True), patch(
-                "modules.torbox.materialize_discovery_submit_plan",
-                return_value=(
-                    Path(td) / "manifest.csv",
-                    Path(td) / "progress.json",
-                    1,
-                ),
-            ), patch(
-                "modules.dashboard.run_submit_waves", return_value=4
-            ) as submit, patch(
-                "modules.dashboard.resolve_secret"
-            ) as resolve_secret:
-                _run_lazy_mode(paths, Settings(), "manga", lambda _prompt: "y")
-
-            submit.assert_called_once()
-            self.assertFalse(submit.call_args.kwargs["execute"])
-            resolve_secret.assert_not_called()
-
-    def test_lazy_mode_cancel_stops_after_dry_run(self):
-        with tempfile.TemporaryDirectory() as td:
-            paths = AutoTorrentPaths.discover(td)
-            selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
-            selected_plan.parent.mkdir(parents=True)
-            selected_plan.write_text(
-                "media_title,title,info_hash\n"
-                "Example Manga,Example Manga v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
-                encoding="utf-8",
-            )
-            input_values = iter(["y", ""])
-            with patch("modules.dashboard._run_discovery", return_value=True), patch(
-                "modules.torbox.materialize_discovery_submit_plan",
-                return_value=(Path(td) / "manifest.csv", Path(td) / "progress.json", 2),
-            ), patch("modules.dashboard.run_submit_waves", return_value=0) as submit, patch(
-                "modules.dashboard.resolve_secret"
-            ) as resolve_secret:
-                _run_lazy_mode(
-                    paths, Settings(), "manga", lambda _prompt: next(input_values)
-                )
-
-            submit.assert_called_once()
-            self.assertFalse(submit.call_args.kwargs["execute"])
-            resolve_secret.assert_not_called()
-
-    def test_lazy_identity_review_defaults_to_reject_and_preserves_source_plan(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            source = root / "selected_plan.csv"
-            source.write_text(
-                "media_title,title,info_hash\n"
-                "Kingdom,Kingdom Hearts Manga Collection,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
-                "Real,Real v01,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
-                encoding="utf-8",
-            )
-            source_before = source.read_bytes()
-            responses = iter(["n", ""])
-            reviewed = _review_lazy_selected_plan(
-                source, root / "manga", lambda _prompt: next(responses)
-            )
-
-            self.assertIsNotNone(reviewed)
-            assert reviewed is not None
-            with reviewed.open("r", newline="", encoding="utf-8") as f:
-                rows = list(csv.DictReader(f))
-            self.assertEqual([row["title"] for row in rows], ["Real v01"])
-            self.assertEqual(source.read_bytes(), source_before)
-
-    def test_lazy_identity_review_enter_approves_and_a_approves_remaining(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            source = root / "selected_plan.csv"
-            source.write_text(
-                "media_title,title,info_hash\n"
-                "One,One v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
-                "Two,Two v01,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
-                "Three,Three v01,cccccccccccccccccccccccccccccccccccccccc\n",
-                encoding="utf-8",
-            )
-            responses = iter(["", "a", "APPROVE 2"])
-            output = io.StringIO()
-            with redirect_stdout(output):
-                reviewed = _review_lazy_selected_plan(
-                    source, root / "manga", lambda _prompt: next(responses)
-                )
-            assert reviewed is not None
-            with reviewed.open("r", newline="", encoding="utf-8") as f:
-                rows = list(csv.DictReader(f))
-            self.assertEqual([row["title"] for row in rows], ["One v01", "Two v01", "Three v01"])
-            self.assertIn("[Lazy Mode] Bulk-approved 2 remaining", output.getvalue())
-            self.assertIn("[Lazy Mode] Approved 3 of 3 candidate release(s).", output.getvalue())
-            self.assertNotIn("Individually approved", output.getvalue())
-
-    def test_lazy_identity_review_bulk_approval_requires_exact_confirmation(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            source = root / "selected_plan.csv"
-            source.write_text(
-                "media_title,title,info_hash\n"
-                "One,One v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
-                "Two,Two v01,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
-                encoding="utf-8",
-            )
-            responses = iter(["a", "no", "n", "n"])
-            reviewed = _review_lazy_selected_plan(
-                source, root / "manga", lambda _prompt: next(responses)
-            )
-            self.assertIsNone(reviewed)
-            self.assertFalse((root / "manga" / "discovery_submit").exists())
-
-    def test_lazy_identity_review_less_undoes_last_approval(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            source = root / "selected_plan.csv"
-            source.write_text(
-                "media_title,title,info_hash\n"
-                "One,One v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
-                "Two,Two v01,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
-                encoding="utf-8",
-            )
-            responses = iter(["", "<", "n"])
-            reviewed = _review_lazy_selected_plan(
-                source, root / "manga", lambda _prompt: next(responses)
-            )
-            self.assertIsNone(reviewed)
-
-    def test_lazy_mode_stops_when_no_title_release_pair_is_approved(self):
-        with tempfile.TemporaryDirectory() as td:
-            paths = AutoTorrentPaths.discover(td)
-            selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
-            selected_plan.parent.mkdir(parents=True)
-            selected_plan.write_text(
-                "media_title,title,info_hash\n"
-                "Kingdom,Kingdom Hearts Manga Collection,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
-                encoding="utf-8",
-            )
-            with patch("modules.dashboard._run_discovery", return_value=True), patch(
-                "modules.torbox.materialize_discovery_submit_plan"
-            ) as materialize, patch("modules.dashboard.run_submit_waves") as submit:
-                _run_lazy_mode(paths, Settings(), "manga", lambda _prompt: "n")
-
-            materialize.assert_not_called()
-            submit.assert_not_called()
-
-    def test_lazy_mode_stops_if_discovery_fails(self):
-        with tempfile.TemporaryDirectory() as td:
-            paths = AutoTorrentPaths.discover(td)
-            with patch("modules.dashboard._run_discovery", return_value=False) as discovery, patch(
-                "modules.torbox.materialize_discovery_submit_plan"
-            ) as materialize, patch("modules.dashboard.run_submit_waves") as submit:
-                _run_lazy_mode(paths, Settings(), "manga", lambda _prompt: "")
-
-            discovery.assert_called_once()
-            materialize.assert_not_called()
-            submit.assert_not_called()
-
-
-if __name__ == "__main__":
-    unittest.main()
