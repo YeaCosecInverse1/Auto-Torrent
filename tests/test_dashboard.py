@@ -152,7 +152,7 @@ class DashboardTests(unittest.TestCase):
     def test_batch_runner_is_nested_under_batch_operations(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
-            responses = iter(["1", "5", "", "0"])
+            responses = iter(["1", "1", "", "0"])
             output = io.StringIO()
             with redirect_stdout(output):
                 run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
