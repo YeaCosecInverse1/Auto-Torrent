@@ -13,6 +13,10 @@ from modules.dashboard import (
     _Ui,
     _pick_list_file,
     _run_discovery,
+    _backup_candidates_checkpoint,
+    _submit_standard_batch,
+    _submit_discovery_plan,
+    _sync_manga_tags,
     run_dashboard,
 )
 from modules.paths import AutoTorrentPaths
@@ -84,7 +88,7 @@ class DashboardTests(unittest.TestCase):
             ),
         )
 
-    def test_lazy_discovery_uses_selected_sources_and_unknown_language_flag(self):
+    def test_expanded_discovery_uses_selected_sources_and_unknown_language_flag(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
             manga_list = Path(td) / "manga.txt"
@@ -132,40 +136,93 @@ class DashboardTests(unittest.TestCase):
                 run_dashboard(paths, _Registry(), input_fn=lambda _prompt: "0")
             rendered = output.getvalue()
             self.assertIn("Welcome to Auto-Torrent v2.2.1", rendered)
-            self.assertIn("Discovery & Intelligence", rendered)
+            self.assertIn("Manga Workflow", rendered)
+            self.assertIn("Expanded Discovery", rendered)
             self.assertIn("Library & Catalogue", rendered)
-            self.assertIn("TorBox Operations", rendered)
-            self.assertIn("Batch Operations", rendered)
+            self.assertIn("TorBox Queue & Advanced", rendered)
+            self.assertIn("Submit Standard Batch", rendered)
+            self.assertIn("Submit Discovery Plan", rendered)
             self.assertIn("Acquisition DB : not initialized", rendered)
             self.assertIn("Manga Fetch State", rendered)
 
     def test_main_menu_submenu_routes_to_review(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
-            responses = iter(["1", "2", "0"])
+            responses = iter(["1", "3", "0"])
             output = io.StringIO()
             with redirect_stdout(output):
                 run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
             self.assertIn("No manifest.csv found", output.getvalue())
-            self.assertIn("Batch Operations", output.getvalue())
+            self.assertIn("Manga Workflow", output.getvalue())
 
-    def test_batch_runner_is_nested_under_batch_operations(self):
+    def test_standard_batch_is_nested_under_manga_workflow(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
             responses = iter(["1", "1", "", "0"])
             output = io.StringIO()
             with redirect_stdout(output):
                 run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
-            self.assertIn("Run / Resume Batch", output.getvalue())
+            self.assertIn("Standard Batch: Fresh / Resume", output.getvalue())
             self.assertIn("File not found", output.getvalue())
 
-    def test_title_knowledge_builder_is_reachable_from_discovery_submenu(self):
+    def test_title_knowledge_builder_is_reachable_from_reference_help(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
-            responses = iter(["2", "2", "0"])
+            responses = iter(["5", "2", "0"])
             with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
                 run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
             run_cli.assert_called_once_with(paths, "title-knowledge")
+
+
+    def test_standard_submit_offers_preview_then_live_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            manifest = paths.media_db_dir("manga") / "manifest.csv"
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text("approved,info_hash\\nyes,abc\\n", encoding="utf-8")
+            with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
+                _submit_standard_batch(paths, Settings(), lambda _prompt: "y")
+            self.assertEqual(run_cli.call_count, 2)
+            self.assertNotIn("--execute", run_cli.call_args_list[0].args)
+            self.assertIn("--execute", run_cli.call_args_list[1].args)
+            self.assertIn("--repeat", run_cli.call_args_list[0].args)
+
+    def test_discovery_submit_offers_preview_then_live_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
+            plan.parent.mkdir(parents=True, exist_ok=True)
+            plan.write_text("media_title,info_hash\\nExample,abc\\n", encoding="utf-8")
+            with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
+                _submit_discovery_plan(paths, Settings(), lambda _prompt: "y")
+            self.assertEqual(run_cli.call_count, 2)
+            self.assertIn("--from-discovery-plan", run_cli.call_args_list[0].args)
+            self.assertIn("--execute", run_cli.call_args_list[1].args)
+
+    def test_tag_sync_uses_discovery_plan_when_standard_manifest_is_absent(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
+            plan.parent.mkdir(parents=True, exist_ok=True)
+            plan.write_text("media_title,info_hash\\nExample,abc\\n", encoding="utf-8")
+            with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
+                _sync_manga_tags(paths, lambda _prompt: "y")
+            self.assertEqual(run_cli.call_count, 2)
+            self.assertIn(str(plan), run_cli.call_args_list[0].args)
+            self.assertNotIn("--remove-stale-manga-tag", run_cli.call_args_list[0].args)
+            self.assertIn("--execute", run_cli.call_args_list[1].args)
+
+    def test_fresh_checkpoint_backup_preserves_original_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            state = paths.media_db_dir("manga") / "state" / "candidates.json"
+            state.parent.mkdir(parents=True, exist_ok=True)
+            state.write_text('{"entries":{"one":{"done":true}}}\\n', encoding="utf-8")
+            backup = _backup_candidates_checkpoint(paths)
+            self.assertIsNotNone(backup)
+            assert backup is not None
+            self.assertEqual(backup.read_text(encoding="utf-8"), state.read_text(encoding="utf-8"))
+            self.assertTrue(state.is_file())
 
     def test_settings_menu_is_grouped_by_operational_area(self):
         from modules.dashboard import _settings_menu

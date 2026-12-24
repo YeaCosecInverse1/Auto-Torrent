@@ -762,6 +762,20 @@ def _sync_manga_tags(
     _run_cli(paths, "manga", "tag-sync", str(selection_file), "--execute")
 
 
+def _backup_candidates_checkpoint(paths: AutoTorrentPaths, media: str = "manga") -> Path | None:
+    """Preserve the active per-title checkpoint before an explicit fresh scan."""
+    state_path = paths.media_db_dir(media) / "state" / "candidates.json"
+    if not state_path.is_file():
+        return None
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup_dir = state_path.parent / "backups"
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup_path = backup_dir / f"candidates-before-fresh-{stamp}.json"
+    if backup_path.exists():
+        backup_path = backup_dir / f"candidates-before-fresh-{stamp}-{int(time.time())}.json"
+    shutil.copy2(state_path, backup_path)
+    return backup_path
+
 def run_dashboard(
     paths: AutoTorrentPaths,
     reg: PluginRegistry,
@@ -871,19 +885,13 @@ def run_dashboard(
             tb_chk = _confirm("Check TorBox cache + inspected file trees during fetch?", True, input_fn=input_fn)
             state_path = paths.media_db_dir(active_media) / "state" / "candidates.json"
             if operation == "1":
-                if state_path.is_file():
-                    stamp = time.strftime("%Y%m%d-%H%M%S")
-                    backup_dir = state_path.parent / "backups"
-                    backup_dir.mkdir(parents=True, exist_ok=True)
-                    backup_path = backup_dir / f"candidates-before-fresh-{stamp}.json"
-                    if backup_path.exists():
-                        backup_path = backup_dir / f"candidates-before-fresh-{stamp}-{int(time.time())}.json"
-                    try:
-                        shutil.copy2(state_path, backup_path)
-                    except OSError as exc:
-                        print(f"[BLOCKED] Could not preserve the previous checkpoint: {exc}")
-                        print("Fresh scan cancelled. Choose Resume instead.")
-                        continue
+                try:
+                    backup_path = _backup_candidates_checkpoint(paths, active_media)
+                except OSError as exc:
+                    print(f"[BLOCKED] Could not preserve the previous checkpoint: {exc}")
+                    print("Fresh scan cancelled. Choose Resume instead.")
+                    continue
+                if backup_path is not None:
                     print(f"[Backup] Previous candidate checkpoint preserved at {backup_path}")
                 print(f"\n[Standard Batch] Fresh scan started for {lp.name}.")
                 rc = plugin.fetch(lp, paths, cfg, resume=False, torbox_check=tb_chk)
