@@ -9,7 +9,25 @@ UPDATE_REEXEC_MARKER="AUTOTORRENT_UPDATED_REEXEC"
 # Its exported path survives the self-update re-exec, so repair that known
 # placeholder while preserving the original session log contents.
 if [[ "${AUTOTORRENT_UPDATED_REEXEC:-0}" == "1" && -n "${AUTOTORRENT_SESSION_LOG:-}" ]]; then
-  legacy_log_suffix='_
+  dollar_char="$(printf '\044')"
+  legacy_log_suffix="_${dollar_char}.log"
+  if [[ "$AUTOTORRENT_SESSION_LOG" == *"$legacy_log_suffix" ]]; then
+    legacy_log_prefix="${AUTOTORRENT_SESSION_LOG%$legacy_log_suffix}"
+    corrected_log_path="${legacy_log_prefix}_$$.log"
+    if [[ ! -e "$corrected_log_path" ]] && mv -- "$AUTOTORRENT_SESSION_LOG" "$corrected_log_path"; then
+      AUTOTORRENT_SESSION_LOG="$corrected_log_path"
+      export AUTOTORRENT_SESSION_LOG
+    else
+      printf "[SESSION] Warning: could not rename legacy log path: %s\n" "$AUTOTORRENT_SESSION_LOG" >&2
+    fi
+  fi
+fi
+
+# One durable log per launcher session, grouped by local calendar date.
+# Child workflows inherit stdout/stderr, so dashboard and subprocess output
+# are captured in the same session log. Preserve the path across self-update
+# re-exec so one user launch remains one session.
+if [[ -z "${AUTOTORRENT_SESSION_LOG:-}" ]]; then
   SESSION_DATE="$(date +%F)"
   SESSION_STAMP="$(date +%Y%m%d_%H%M%S)"
   SESSION_DIR="$BASE_DIR/cache/logs/$SESSION_DATE"
