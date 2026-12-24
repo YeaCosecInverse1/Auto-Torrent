@@ -407,8 +407,15 @@ class TorBoxClient:
             if status != 200:
                 raise RuntimeError(f"TorBox mylist HTTP {status}")
             payload = json.loads(body.decode("utf-8", errors="replace"))
+            if not isinstance(payload, dict) or not payload.get("success"):
+                detail = payload.get("detail", "") if isinstance(payload, dict) else ""
+                raise RuntimeError(
+                    f"TorBox mylist API reported failure: {detail or 'unsuccessful response'}"
+                )
             data = payload.get("data")
-            if not isinstance(data, list) or not data:
+            if not isinstance(data, list):
+                raise RuntimeError("TorBox mylist response has an invalid data shape")
+            if not data:
                 break
             items.extend(x for x in data if isinstance(x, dict))
             if len(data) < page_size:
@@ -1156,11 +1163,16 @@ def run_submit_waves(
             f"eligible={len(eligible)} (est cached={cached_est}, uncached={uncached_est}, "
             f"est waves @ {max_uncached}/wave = {waves_est}) ==="
         )
+        if check_mylist:
+            print("  Account safety: TorBox mylist is checked during LIVE execution, not during this dry-run.")
+        else:
+            print("  WARNING: TorBox mylist duplicate protection is disabled.")
         for r in eligible:
             label = r.get("manga") or r.get("title") or "?"
             print(
                 f"  [would-submit] {label} ({r.get('bucket', '')}:{r.get('role', 'primary')}) "
-                f"| {r.get('size', '')} | S:{r.get('seeders', '')} | cached={r.get('cached') or '?'} | {r.get('title', '')}"
+                f"| {r.get('size', '')} | S:{r.get('seeders', '')} | cached={r.get('cached') or '?'} "
+                f"| hash={r.get('info_hash', '')} | {r.get('title', '')}"
             )
         print("Re-run with --execute (and optionally --repeat for multi-wave cooldowns) to submit to TorBox.")
         return 0
@@ -1507,7 +1519,15 @@ def run_submit_waves(
                             account_items_by_hash[account_hash] = account_item
                     logger.log(f"  [mylist] Loaded {len(account_hashes)} torrent hashes (including cached/completed items) from TorBox account.")
                 except Exception as exc:
-                    logger.log(f"  [warn] TorBox mylist refresh failed ({type(exc).__name__}: {exc}); continuing carefully; existing-item auto-tagging unavailable this wave.")
+                    safety_error = (
+                        f"TorBox mylist refresh failed ({type(exc).__name__}: {exc}); "
+                        "refusing to submit because account-wide duplicate protection is unavailable."
+                    )
+                    logger.log(f"  [HALT: account safety check failed] {safety_error}")
+                    final_rc = 6
+                    if runtime is not None:
+                        runtime.request_stop(fatal_error=safety_error)
+                    break
 
             wave_cached = 0
             wave_uncached = 0
