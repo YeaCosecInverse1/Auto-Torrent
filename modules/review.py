@@ -142,7 +142,7 @@ def interactive_review_session(
     changed = 0
     interrupted = False
     approved_stack: list[int] = []
-    print(f"Reviewing {len(targets)} item(s). Commands: [Enter/y]=approve, [n]=keep in review, [a]=approve all remaining, [<]=undo last approval, [d]=reject, [q]=quit & save.")
+    print(f"Reviewing {len(targets)} item(s). Commands: [Enter/y]=approve, [n]=keep in review, [a]=bulk approve with exact confirmation, [<]=undo last approval, [d]=reject, [q]=quit & save.")
     try:
         pos = 0
         while pos < len(targets):
@@ -155,13 +155,27 @@ def interactive_review_session(
                 approved_stack.append(row_idx)
                 changed += 1
             elif ans == "a":
+                remaining_count = sum(
+                    1 for remaining_idx in targets[pos:]
+                    if rows[remaining_idx].get("approved", "").strip().lower() == "review"
+                )
+                print(
+                    f"[WARN] This would approve {remaining_count} remaining row(s) "
+                    "without inspecting them individually."
+                )
+                confirmation = input_fn(
+                    f"Type APPROVE {remaining_count} to confirm bulk approval: "
+                ).strip().casefold()
+                if confirmation != f"approve {remaining_count}":
+                    print("Bulk approval cancelled. Returning to individual review.")
+                    continue
                 for remaining_idx in targets[pos:]:
                     if rows[remaining_idx].get("approved", "").strip().lower() == "review":
                         rows[remaining_idx]["approved"] = "yes"
                         approved_stack.append(remaining_idx)
                         changed += 1
                 bak = write_manifest_with_backup(manifest_path, fields, rows)
-                print(f"Approved all remaining eligible review rows ({len(approved_stack)} approvals total; backup: {bak.name}).")
+                print(f"Approved all remaining review rows ({len(approved_stack)} approvals total; backup: {bak.name}).")
                 break
             elif ans == "<":
                 if approved_stack:

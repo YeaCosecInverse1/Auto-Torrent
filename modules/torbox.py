@@ -112,6 +112,48 @@ def load_auto_tag_selection(
     return selected, plan_path
 
 
+def load_submission_tag_selection(
+    db_dir: Path,
+    manifest_path: Path,
+    *,
+    archive_cache_dir: Path | None = None,
+    discovery_archive_cache_dir: Path | None = None,
+    include_addons: bool = True,
+    include_backups: bool = False,
+    allow_legacy_tagging: bool = False,
+    allow_english_likely: bool = False,
+    allow_unknown_language: bool = False,
+) -> tuple[set[str] | None, Path]:
+    """Derive automatic manga tags from the exact active submission source.
+
+    Standard manifests tag only their individually approved, archive-verified
+    info-hashes. Discovery submissions remain constrained by the current
+    Discovery selected plan. A stale Discovery plan can therefore never narrow
+    or broaden a normal batch's tag selection.
+    """
+    if manifest_path.parent.name == "discovery_submit":
+        selected, plan_path = load_auto_tag_selection(
+            db_dir,
+            archive_cache_dir=discovery_archive_cache_dir,
+            include_addons=include_addons,
+            include_backups=include_backups,
+            allow_legacy_fallback=allow_legacy_tagging,
+            allow_english_likely=allow_english_likely,
+            allow_unknown_language=allow_unknown_language,
+        )
+        return selected, plan_path
+
+    from .tagging import load_selection_hashes
+
+    selected, _source_kind, _rejected = load_selection_hashes(
+        manifest_path,
+        archive_cache_dir=archive_cache_dir,
+        include_addons=include_addons,
+        include_backups=include_backups,
+    )
+    return set(selected), manifest_path
+
+
 def encode_multipart_form(fields: list[tuple[str, str]]) -> tuple[bytes, str]:
     boundary = f"----AutoTorrent{uuid.uuid4().hex}"
     chunks: list[bytes] = []
@@ -1073,38 +1115,33 @@ def run_submit_waves(
             )
             return 4
 
-    # The current intelligence selection controls the keep-tag. The legacy
-    # approved manifest still controls submissions, but cannot broaden the
-    # manga label when a current discovery plan exists.
+    # Automatic manga tags must follow the exact source being submitted:
+    # standard submissions use approved manifest hashes; Discovery submissions
+    # use the current English-verified, archive-checked Discovery selection.
     try:
-        auto_tag_hashes, auto_tag_plan_path = load_auto_tag_selection(
-            db_dir, archive_cache_dir=discovery_archive_cache_dir,
-            include_addons=include_addons, include_backups=include_backups,
-            allow_legacy_fallback=allow_legacy_tagging,
+        auto_tag_hashes, auto_tag_plan_path = load_submission_tag_selection(
+            db_dir,
+            manifest_path,
+            archive_cache_dir=archive_cache_dir,
+            discovery_archive_cache_dir=discovery_archive_cache_dir,
+            include_addons=include_addons,
+            include_backups=include_backups,
+            allow_legacy_tagging=allow_legacy_tagging,
             allow_english_likely=allow_english_likely,
             allow_unknown_language=allow_unknown_language,
         )
         if auto_tag_hashes is None:
-            print("[tag-policy] Explicit legacy compatibility mode: approved-manifest submissions may receive the manga tag.")
+            print("[tag-policy] Explicit legacy compatibility mode: manga tagging is unrestricted by a Discovery plan.")
         elif not auto_tag_plan_path.is_file():
-            print(f"[tag-policy] No current discovery plan found at {auto_tag_plan_path}; automatic manga tagging is disabled (fail-closed).")
+            print(f"[tag-policy] Active selection is missing at {auto_tag_plan_path}; automatic manga tagging is disabled (fail-closed).")
         else:
-            language_label = (
-                "English-verified/likely/unknown"
-                if allow_english_likely and allow_unknown_language
-                else "English-verified/likely"
-                if allow_english_likely
-                else "English-verified/unknown"
-                if allow_unknown_language
-                else "English-verified"
-            )
-            print(f"[tag-policy] Current plan: {auto_tag_plan_path} | eligible {language_label} hashes: {len(auto_tag_hashes):,}")
+            print(f"[tag-policy] Active submission selection: {auto_tag_plan_path} | eligible exact hashes: {len(auto_tag_hashes):,}")
             if not auto_tag_hashes:
-                print("[WARN tag-policy] Current plan has zero eligible hashes; automatic manga tagging is disabled (fail-closed).")
+                print("[WARN tag-policy] Active submission selection has zero tag-eligible hashes; automatic manga tagging is disabled (fail-closed).")
     except Exception as tag_plan_exc:
         auto_tag_hashes = set()
-        auto_tag_plan_path = db_dir.parent / "discovery" / "manga" / "selected_plan.csv"
-        print(f"[ERROR tag-policy] Could not read {auto_tag_plan_path}: {type(tag_plan_exc).__name__}: {tag_plan_exc}. Automatic tagging is disabled (fail-closed).", file=sys.stderr)
+        auto_tag_plan_path = manifest_path
+        print(f"[ERROR tag-policy] Could not read active submission selection {manifest_path}: {type(tag_plan_exc).__name__}: {tag_plan_exc}. Automatic tagging is disabled (fail-closed).", file=sys.stderr)
 
     def is_auto_tag_selected(info_hash: str) -> bool:
         return auto_tag_hashes is None or normalize_info_hash(info_hash) in auto_tag_hashes
