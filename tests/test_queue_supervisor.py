@@ -83,10 +83,6 @@ class ManagedQueueScopeTests(unittest.TestCase):
             )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class _FakeClock:
     def __init__(self, now=1_000.0):
         self.now = float(now)
@@ -340,4 +336,5 @@ class StrictQueueSafetyTests(unittest.TestCase):
             self.assertEqual(exit_code, 4)
             self.assertEqual(client.control_calls, [])
 
-
+if __name__ == "__main__":
+    unittest.main()
