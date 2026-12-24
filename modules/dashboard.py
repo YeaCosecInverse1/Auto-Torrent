@@ -945,6 +945,9 @@ def run_dashboard(
                 print(f"File not found: {lp}")
                 continue
             tb_chk = _confirm("Run TorBox cache + file-tree check during fetch?", True, input_fn=input_fn)
+            print(f"\n[Fresh Batch] Starting resumable fetch: {lp.name}")
+            print(f"[Fresh Batch] TorBox cache + file-tree checks: {'ON' if tb_chk else 'OFF'}")
+            print("[Fresh Batch] This fetch stage does not submit torrents to TorBox.")
             rc = plugin.fetch(lp, paths, cfg, resume=True, torbox_check=tb_chk)
             if rc != 0:
                 continue

@@ -25,6 +25,10 @@ if [[ -z "${AUTOTORRENT_SESSION_LOG:-}" ]]; then
 fi
 mkdir -p "$(dirname "$AUTOTORRENT_SESSION_LOG")"
 exec > >(tee -a "$AUTOTORRENT_SESSION_LOG") 2>&1
+
+# tee makes stdout a pipe rather than a TTY. Keep Python progress and prompts visible
+# immediately on screen and in the session log instead of block-buffering them.
+export PYTHONUNBUFFERED=1
 printf '\n[%s] ===== Auto-Torrent session started =====\n' "$(date '+%Y-%m-%d %H:%M:%S %z')"
 printf '[SESSION] PID=%s | cwd=%s | command=' "$$" "$BASE_DIR"
 printf '%q ' "$@"
