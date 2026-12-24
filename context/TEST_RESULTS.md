@@ -1,18 +1,17 @@
-## 2026-12-24 Queue supervisor strict-drain regression coverage — PASS
+## 2026-12-24 Queue preservation regression coverage — CI pending
 
-Validation: GitHub Actions run #87 on commit
-5c91663e321956d77182211607b1422e6a7f9874.
-
-- Python 3.10, 3.11, 3.12, and 3.13 all passed compileall.
-- The full offline suite passed 198 tests on each Python version (792 total
-  test executions).
-- New cases cover the managed unknown-size Checking watchdog, preservation of
-  known-size Checking, cache-only Phase 3 handling of uncached items, bounded
-  cache-check errors, unmanaged active-slot blockers, and the blocker timeout.
-- Tests use temporary directories, a fake clock, and a mocked TorBox client.
-  They do not contact TorBox or mutate the user's account.
-- No local test execution is claimed. No live TorBox submission, deletion,
-  reannounce, tag change, or queue control was performed.
+- Added regression tests for positive-speed Long-ETA retention, protected
+  active downloads preventing a false drained/Phase 3 state, and both failed
+  and successful tracker-reannounce paths before stalled deletion.
+- Fixed the queue summary to initialize Checking counters before first use,
+  include Checking diagnostics/counts, and expose in_scope_active_slots.
+- A prior Actions run failed on the test expecting the absent
+  in_scope_active_slots summary field. The code now exposes that field and
+  the test checks the exact returned key. The latest full matrix is pending.
+- The expanded suite is expected to contain 202 offline tests. No local test
+  execution is claimed. GitHub Actions is the validation gate.
+- All tests use temporary files, a fake clock, and mocked TorBox clients.
+  No live TorBox actions or runtime mutation were performed.
 
 # Test and Observation Results
 

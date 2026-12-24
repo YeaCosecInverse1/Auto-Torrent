@@ -746,3 +746,49 @@ suite from the project directory with the standard Python test runner.
 
 Auto-Torrent is deliberately review-first: finding a torrent is not the same as
 approving it, and approving it is not the same as submitting it.
+
+
+## 16. Queue draining and download-preservation rules
+
+A successful submission pass means TorBox accepted the requests. It does not
+mean the torrent data has finished downloading.
+
+Read the live counts this way:
+
+- `active` is the number currently using TorBox download slots.
+- `queued` is the work waiting for an active slot.
+- A large `downloads ready` library count is not the remaining queue length.
+- `in_account` in the submit summary means the hash was already present in the
+  account; it is not a newly completed download.
+
+The Queue Supervisor deliberately favors preserving partial downloads over
+making the queue look faster:
+
+- A torrent with **positive download speed is not deleted solely because its
+  ETA is long** or because it exceeds the preferred Long-ETA count. The Long-ETA
+  slot count is advisory. Such a torrent can occupy a slot for hours.
+- A torrent at **0 B/s** is considered stalled only after its no-progress
+  timeout. Before deletion, TorBox must confirm a tracker reannounce and the
+  supervisor must observe another full polling interval without progress. If
+  reannounce fails, the torrent is retained.
+- Managed torrents in a recognized **Checking** state with non-positive size,
+  0 B/s, and progress below 99.9% use a separate 15-minute default watchdog.
+  The timer starts when this supervisor first observes the state. The magnet
+  and reason are recorded before a delete is attempted. This watchdog does not
+  apply to out-of-scope torrents; known-size Checking and other protected
+  states remain protected.
+- In managed scope, downloads outside the current manifest still consume
+  TorBox slots but are not modified. If they block all slots, the supervisor
+  reports the blocker and exits after its configured grace period. Queued work
+  remains on TorBox.
+- Phase 3 checks previously slow-evicted magnets for **cache hits only**.
+  Uncached items are deferred to `slow.md`; they are not automatically
+  re-added for another uncontrolled crawl.
+- TorBox's delete operation removes a torrent from the account. A saved magnet
+  in `slow.md` or `stalled.md` is a recovery reference, not a backup of the
+  partially downloaded bytes or a promise that progress can resume.
+
+The trade-off is intentional: positive-speed slow downloads may take a long
+time, but the supervisor will not discard their progress just to promote another
+item. Review `queue_state.json`, `slow.md`, and `stalled.md` before manually
+retrying anything.

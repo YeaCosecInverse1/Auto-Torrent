@@ -728,3 +728,27 @@
   passed and 198 offline tests passed per version. No local test execution,
   live TorBox calls, queue control, deletion, reannounce, submission, or tag
   mutation was performed.
+
+
+## 2026-12-24 — Preserve progressing downloads and tighten stall eviction
+
+- Fixed the Checking watchdog counter initialization ordering and included its
+  diagnostics/eviction count in the queue summary.
+- Normalized TorBox download-state labels before matching Checking/protected
+  states.
+- Positive-speed Long-ETA downloads are no longer deleted to enforce the
+  preferred Long-ETA slot count or ETA warning threshold. The Long-ETA timeout
+  now logs a retention warning; the download keeps its slot and progress.
+- Normal zero-speed stall deletion now requires a successful TorBox tracker
+  reannounce followed by another full poll without progress. Failed
+  reannounce attempts retain the torrent and are retried.
+- The queue's Phase 3 and all-drained decisions now count all in-scope active
+  slots, including protected Checking items.
+- Added regression cases for slow-but-progressing retention, protected active
+  downloads, failed reannounce retention, and successful reannounce followed
+  by a no-progress poll.
+- CI run #88 failed because one new test expected a summary key that had not
+  yet been exposed. The queue now returns in_scope_active_slots and the test
+  checks it. The latest full four-version matrix remains pending.
+- No live TorBox submission, delete, reannounce, queue control, tag mutation,
+  or local runtime operation occurred.

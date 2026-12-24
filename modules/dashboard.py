@@ -286,12 +286,16 @@ def _show_workflow_guide(paths: AutoTorrentPaths, cfg: Settings) -> None:
    What `--repeat` now does in PARALLEL:
      a) Wave Thread: Refreshes `mylist` -> grabs cached (0 slots) -> queues up to {cfg.max_uncached}
         uncached (`seed={cfg.torbox_seed_mode}`) -> wakes right on its {cfg.cooldown_minutes}m cooldown clock.
-     b) Queue Thread: Continuously keeps {cfg.target_active_slots} active downloads ({cfg.max_long_eta_slots} Long-ETA >{cfg.long_eta_minutes:g}m
-        + {cfg.target_active_slots - cfg.max_long_eta_slots} Short-ETA), enriches Slow/Stalled magnets with trackers into
-        `{cfg.slow_filename}` & `{cfg.stalled_filename}` BEFORE deleting, and promotes replacements.
-     c) Phase 3 (strictly after ALL waves & normal queued downloads finish):
+     b) Queue Thread: Fills up to {cfg.target_active_slots} TorBox slots. Long-ETA
+        thresholds are advisory: a torrent with positive speed is NEVER deleted just
+        because its ETA is high or it exceeds the preferred Long-ETA count.
+        A 0 B/s stall must pass a successful tracker reannounce and a follow-up
+        no-progress poll before the supervisor attempts deletion. Managed unknown-size
+        Checking at 0 B/s has its own {cfg.checking_unknown_size_timeout_minutes:g}m watchdog.
+        Recovery magnets are written to `{cfg.slow_filename}` / `{cfg.stalled_filename}`.
+     c) Phase 3 (only after all in-scope active and queued downloads finish):
         Checks `{cfg.slow_filename}` for cache hits only. It NEVER re-adds an uncached
-        torrent that was already evicted for slow progress.
+        torrent that was already evicted for slow progress; uncached items are deferred.
 
    Run Queue Supervisor standalone anytime:
      ./start.sh queue run   (pass --execute to run live)
@@ -321,15 +325,15 @@ def _settings_menu(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[s
         ("drain_queue_after_waves", "Drain remaining TorBox queue after final wave", "bool"),
         ("recover_slow_after_drain", "Phase 3: cached-only recovery for slow.md items", "bool"),
         ("target_active_slots", "Max active TorBox downloads (Essential=3)", "int"),
-        ("max_long_eta_slots", "Max Long-ETA downloads kept active (default=1)", "int"),
-        ("long_eta_minutes", "ETA cutoff (min) for Short vs Long-ETA pool", "float"),
-        ("max_single_long_eta_minutes", "Hard ETA guard (min) for sole Long slot (0=off)", "float"),
-        ("min_speed_kib", "Floor speed KiB/s for ultra-slow guard", "int"),
-        ("long_eta_exempt_speed_kib", "Speed KiB/s exempt from Long-ETA eviction (0=off)", "int"),
-        ("stalled_timeout_minutes", "Minutes at 0 B/s before Stalled eviction", "float"),
+        ("max_long_eta_slots", "Preferred Long-ETA count (advisory, no deletion)", "int"),
+        ("long_eta_minutes", "ETA threshold for Long-ETA classification", "float"),
+        ("max_single_long_eta_minutes", "Very-long-ETA warning threshold (0=off)", "float"),
+        ("min_speed_kib", "Speed floor for Long-ETA warning (KiB/s)", "int"),
+        ("long_eta_exempt_speed_kib", "Speed exempt from Long-ETA warning (0=off)", "int"),
+        ("stalled_timeout_minutes", "Minutes at 0 B/s before Stalled deletion candidate", "float"),
         ("checking_unknown_size_timeout_minutes", "Minutes for managed unknown-size Checking at 0 B/s", "float"),
         ("unmanaged_blocker_timeout_minutes", "Minutes before exiting on unmanaged slot blockers (0=off)", "float"),
-        ("slow_timeout_minutes", "Minutes in excess Long-ETA before Slow eviction", "float"),
+        ("slow_timeout_minutes", "Minutes before non-destructive Long-ETA warning", "float"),
         ("slow_warmup_minutes", "Warmup grace (min) before Slow evaluation", "float"),
         ("queue_poll_seconds", "Queue supervisor poll interval (seconds)", "int"),
         ("torbox_seed_mode", "TorBox seed mode (1=auto, 2=seed, 3=no-seed)", "int"),

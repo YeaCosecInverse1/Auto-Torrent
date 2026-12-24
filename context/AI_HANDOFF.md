@@ -1,39 +1,48 @@
-## Latest production blocker fix — Queue Supervisor strict drain (2026-12-24)
+## Latest production blocker fix — Queue Supervisor preservation and drain correctness (2026-12-24)
 
-The user supplied a live-run log and TorBox dashboard screenshot. Submission
-waves had completed, but the Queue Supervisor kept draining. The log showed
-two torrents evicted into slow.md at roughly 14–27 KiB/s with ETAs measured
-in many hours, while the dashboard showed three active Checking entries at
-0 B/s and -1 B total size. The screenshot's hashes/state have not been
-reconciled to a live API response or the local manifest.
+The user supplied a TorBox dashboard screenshot and a live submit/queue log.
+The screenshot showed three active downloads displaying Checking, 0 B/s, and
+-1 B total size, plus five queued downloads at that screenshot moment. The
+separate log showed the submitter had finished, while the Queue Supervisor
+was draining uncached work; several slow crawls had previously been deleted
+after being written to slow.md. The screenshot entries have not been matched
+to the current manifest or a fresh API inventory, so their managed status is
+unknown.
 
-Code changes on main:
-- modules/queue_supervisor.py: Phase 3 is cache-only. Slow items previously
-  evicted for poor speed are never re-added uncached. Uncached items are
-  recorded as deferred_uncached; repeated cache-check errors are capped at
-  three attempts and deferred.
-- Managed unknown-size Checking states with zero speed and no progress receive
-  a configurable 15-minute grace from first supervisor observation; state
-  and magnet are journaled to stalled.md before a delete attempt. Known-size
-  Checking and other protected states remain protected.
-- If all active slots are occupied only by out-of-scope torrents while managed
-  work remains queued, the supervisor waits five minutes by default and exits
-  without modifying those out-of-scope torrents.
-- New settings are wired through modules/settings.py, auto_torrent.py, and
-  modules/dashboard.py. Both watchdogs accept 0 to disable.
-- Tests are in tests/test_queue_supervisor.py. They use mock clients and a fake
-  clock. No live TorBox actions were performed.
-- Relevant commits:
-  a83480b (queue logic), 37d5c92 (settings), 85cfde0 (CLI),
-  2115852 (dashboard), b9fc31b/4ddf6da/bcfd171 (regression test work),
-  61b2dd7 (README), followed by the context documentation commits.
-- GitHub Actions run #87 passed on commit
-  5c91663e321956d77182211607b1422e6a7f9874: Python 3.10–3.13 all compiled
-  and passed 198 offline tests each. This validates offline code/tests only.
-- Do not run any live TorBox queue control, delete, submit, reannounce, or tag
-  sync. The user asked for a stricter implementation, not for mutation of
-  current account downloads. The new code takes effect only after the user's
-  local checkout is updated and a new run begins.
+Current code changes on main:
+- Phase 3 is cache-only. Previously evicted uncached magnets are deferred in
+  slow.md, never automatically re-added for another uncached crawl.
+- Positive-speed Long-ETA downloads are retained even when ETA exceeds the
+  preferred Long-ETA count or the configured warning threshold. Long-ETA
+  settings are now advisory; the timeout produces a warning rather than
+  deletion.
+- A normal 0 B/s stalled torrent must first pass a successful TorBox tracker
+  reannounce and then remain without progress for another polling interval
+  before deletion is attempted. Failed reannounce is retried; the torrent is
+  retained while confirmation is missing.
+- Managed unknown-size Checking states at 0 B/s and below 99.9% progress
+  retain their separate configurable 15-minute watchdog. Known-size Checking
+  and other protected states are not covered by that watchdog.
+- Phase 3 and all-drained checks now include every in-scope active slot, not
+  only normal unprotected downloads. Protected active downloads cannot make
+  the queue appear drained prematurely.
+- A real counter initialization ordering defect in step() was corrected.
+  Checking watchdog diagnostics and eviction counts are included in the
+  queue summary. TorBox state strings are normalized before comparison.
+- Tests added for positive-speed Long-ETA retention, protected active-slot
+  drain behavior, failed reannounce retention, and successful reannounce plus
+  follow-up observation. The test suite is expected to be 202 tests; CI is
+  pending after a prior run failed on a test expecting a missing summary key.
+  The code now returns in_scope_active_slots and the test asserts that exact
+  field.
+- Relevant current commits: 49646f4, e0e086a, 2f3bd87, 7086539, 9896dac,
+  943d6cf, 7474812, followed by the documentation commit for this handoff.
+- Do not claim this change passed until GitHub Actions completes the full
+  Python 3.10–3.13 matrix and compileall/test suite.
+- No live TorBox submission, deletion, reannounce, queue control, tag change,
+  or local runtime operation was performed. These code changes take effect
+  only after the local checkout is updated and the running supervisor is
+  restarted.
 
 # AI Handoff Memory — Auto-Torrent
 

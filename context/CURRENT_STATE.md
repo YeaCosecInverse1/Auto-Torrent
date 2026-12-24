@@ -1,27 +1,26 @@
-## 2026-12-24 Queue drain safeguards — CI pending
+## 2026-12-24 Queue preservation safeguards — CI pending
 
-- Production log review established that submission had finished, but the
-  parallel Queue Supervisor remained active draining queued downloads and
-  entering Phase 3 Slow recovery.
-- The supervisor previously re-added uncached torrents that it had already
-  evicted for extremely slow progress. Phase 3 now performs cache-only checks;
-  uncached or repeatedly failing items are deferred in slow.md for manual
-  review rather than re-submitted for another long crawl.
-- Managed torrents stuck in Checking with unknown/non-positive size, zero
-  speed, and no progress now have a configurable 15-minute watchdog. The
-  magnet/state are persisted to stalled.md before a delete is attempted.
-  Known-size Checking and other protected states remain protected.
-- When all active slots are occupied only by out-of-scope torrents while
-  managed work remains queued, the supervisor reports the blocker and exits
-  after a configurable five-minute grace. It does not change out-of-scope
-  torrents.
-- New settings are wired through settings.json, dashboard Settings, and CLI
-  QueueConfig. Defaults: 15 minutes for unknown-size Checking and 5 minutes
-  for an unmanaged-slot blocker. Zero disables either watchdog.
-- Regression tests cover the new behaviors. GitHub Actions run #87 passed on commit 5c91663e321956d77182211607b1422e6a7f9874:
-  all four Python versions (3.10–3.13) compiled successfully and passed all
-  198 offline tests (792 test executions total). No live TorBox actions or
-  local runtime operations were performed by this code change.
+- Screenshot: three active TorBox entries displayed Checking, 0 B/s, and
+  -1 B total size; five queued at that screenshot moment. The screenshot was
+  not reconciled to a fresh API inventory or local manifest. The displayed
+  827 downloads ready count is not the queue backlog.
+- The submit log reported wave completion, with 1 cached addition, 14
+  uncached queued submissions, and 439 hashes already present in the account.
+  Queue completion is separate from submission completion.
+- Positive-speed long-ETA downloads are now retained. Long-ETA slot/timeout
+  settings only classify and warn; they do not delete a progressing download.
+- A normal 0 B/s stalled item requires a successful tracker reannounce and a
+  full follow-up poll without progress before deletion is attempted.
+- Managed unknown-size Checking at 0 B/s has a separate configurable
+  15-minute watchdog. Known-size Checking remains protected. All-drained and
+  Phase 3 logic now account for protected active downloads in scope.
+- Phase 3 remains cache-only for previously slow-evicted torrents. Uncached
+  items are deferred in slow.md.
+- Regression tests now cover the new queue safeguards. A prior CI run failed
+  only because a test expected a summary key that was not returned. The
+  summary field and assertion were corrected; the latest full matrix is
+  pending. No local test execution is claimed.
+- No live TorBox operation or local runtime change was performed.
 
 # Current State
 

@@ -1,26 +1,29 @@
-## Queue supervisor operational boundaries (2026-12-24)
+## Queue supervisor operational boundaries (2026-12-24, updated)
 
-- The dashboard screenshot reported three active torrents in Checking at
-  0 B/s with -1 B total size. This UI observation has not been reconciled
-  against a fresh TorBox API response or the local submission journal; do not
-  assume all three are in Auto-Torrent managed scope.
-- The new unknown-size Checking watchdog only applies to managed torrents
-  whose state matches a known Checking state, reported size is non-positive,
-  speed is zero, and progress remains below 99.9%. It defaults to 15 minutes
-  from first observation by this supervisor, not from TorBox's Created time.
+- The screenshot showed three Checking entries at 0 B/s and -1 B total size,
+  but their hashes were not matched to the active manifest. The watchdog only
+  applies if they are in managed scope and the API reports a recognized
+  Checking state.
+- Managed unknown/non-positive-size Checking at 0 B/s and below 99.9% progress
+  gets a 15-minute default grace from first supervisor observation. The
+  magnet/state are written to stalled.md before deletion is attempted.
   Known-size Checking and other protected states remain protected.
-- In managed queue scope, out-of-scope active downloads consume account slots
-  but are never paused or deleted by the supervisor. If they occupy every
-  slot while managed work is queued, the run exits after the configured
-  blocker grace (default five minutes); the queued items remain on TorBox.
-- Phase 3 no longer retries uncached slow torrents. It checks for cached hits
-  only; uncached items and repeated cache-check errors are deferred in
-  slow.md. This intentionally favors a finite supervised run over automatic
-  attempts that may take days.
-- The implementation passed GitHub Actions run #87 on Python 3.10–3.13:
-  compileall and all 198 offline tests passed on every version. These are
-  mocked/offline checks; no live TorBox behavior has been validated for these
-  changes.
+- Positive-speed Long-ETA downloads are retained even when they exceed the
+  preferred Long-ETA count or ETA warning threshold. This preserves progress
+  but can occupy an active slot for hours or longer.
+- A normal 0 B/s stall is not deleted on timeout alone. A successful TorBox
+  reannounce and a follow-up full poll with no progress are required. A failed
+  reannounce leaves the torrent in place.
+- Protected active downloads in managed scope count toward the all-drained
+  check. Phase 3 cannot start while an in-scope active download remains.
+- Phase 3 only checks whether slow-evicted items have become cached. Uncached
+  items remain deferred in slow.md; they are not automatically re-added.
+- TorBox deletion removes the account torrent. slow.md/stalled.md preserve
+  magnets and metadata, not partial download bytes.
+- GitHub Actions validation for the latest code/tests is pending. A previous
+  run failed on a test contract mismatch (missing in_scope_active_slots
+  summary key); that field and assertion are now aligned. No live TorBox
+  behavior has been tested.
 
 # Known Issues and Risks
 
