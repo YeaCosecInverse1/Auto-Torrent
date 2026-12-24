@@ -417,6 +417,48 @@ class SubmitAutoTagTests(unittest.TestCase):
                     with self.assertRaises(ProgressJournalError):
                         load_progress(path)
 
+    def test_mylist_refresh_failure_aborts_before_any_submission(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db = root / "database" / "manga"
+            db.mkdir(parents=True)
+            manifest = db / "manifest.csv"
+            with manifest.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "manga", "title", "info_hash", "magnet", "approved", "role",
+                    "cached", "manga_archive_verified", "manga_archive_formats",
+                ])
+                writer.writeheader()
+                writer.writerow({
+                    "manga": "Test Manga", "title": "Test Manga v01", "info_hash": H1,
+                    "magnet": f"magnet:?xt=urn:btih:{H1}", "approved": "yes",
+                    "role": "primary", "cached": "True",
+                    "manga_archive_verified": "true", "manga_archive_formats": "cbz",
+                })
+            cache_archive_tree(root, H1, "Test Manga/Volume 01.cbz")
+
+            class UnavailableMylistClient:
+                def __init__(self):
+                    self.create_called = False
+                def get_mylist(self, **kwargs):
+                    raise TimeoutError("TorBox account list timed out")
+                def create_torrent(self, *args, **kwargs):
+                    self.create_called = True
+                    raise AssertionError("Submission must not run without a fresh account list")
+
+            client = UnavailableMylistClient()
+            rc = run_submit_waves(
+                db, lock_path=root / "locks" / "submit.lock",
+                log_dir=root / "logs", execute=True, mode="cached-only",
+                repeat=False, max_uncached=1, cooldown_minutes=1,
+                max_batches=1, include_addons=True, include_backups=False,
+                check_mylist=True, submit_delay=0, uncached_delay=0,
+                client=client,
+            )
+            self.assertEqual(rc, 6)
+            self.assertFalse(client.create_called)
+            self.assertFalse((db / "progress.json").exists())
+
     def test_timeout_records_unknown_outcome_and_blocks_retry(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
