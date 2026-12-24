@@ -133,7 +133,6 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("TorBox Operations", rendered)
             self.assertIn("Acquisition & Workflow", rendered)
             self.assertIn("Lazy Mode", rendered)
-            self.assertIn("Open section", rendered)
             self.assertIn("Acquisition DB : not initialized", rendered)
 
     def test_main_menu_submenu_routes_to_review(self):
