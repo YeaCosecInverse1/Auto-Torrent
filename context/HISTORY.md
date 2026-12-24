@@ -1,3 +1,16 @@
+## 2026-12-24 — Terminal UI/UX redesign
+
+- Replaced the flat dashboard menu with six main sections and nested submenus.
+- Added a consistent adaptive terminal visual layer, Unicode/ASCII fallback,
+  terminal-aware ANSI colour, shared arrow prompts, and aligned status values.
+- Grouped settings into four operational areas without changing setting keys.
+- Added progress bars to Manga fetch, Discovery, and Lazy Mode identity review.
+- Updated the in-app workflow guide and README navigation references.
+- Added regression tests for submenu routing, Title Knowledge Builder access,
+  and grouped Settings.
+- GitHub Actions run #107 passed 212 offline tests on Python 3.10–3.13 and
+  compileall on all four versions. No live TorBox or local runtime actions.
+
 # Chronological History
 
 ## 2026-12-23 — Audit source-list media-kind gaps (Stage 16)

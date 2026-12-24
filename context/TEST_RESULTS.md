@@ -1,3 +1,17 @@
+## 2026-12-24 Terminal UI/UX regression suite — PASS
+
+Validation: GitHub Actions run #107, commit
+`789e2a2167d0ea53066403471fe64d4fb3188c4c`.
+
+- Python 3.10, 3.11, 3.12, and 3.13 matrix: all four jobs succeeded.
+- `compileall` passed on all four Python versions.
+- Full offline suite: 212 tests passed per version (848 test executions).
+- New dashboard coverage checks nested navigation to Review and Fresh Batch,
+  Title Knowledge Builder routing, and grouped Settings presentation.
+- No local HP/server execution, live indexer/metadata scan, archive operation,
+  TorBox submission, tag mutation, queue control, or runtime data mutation.
+- Run URL: https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51543131899.
+
 ## 2026-12-24 Queue preservation regression coverage — PASS
 
 - Added regression tests for positive-speed Long-ETA retention, protected

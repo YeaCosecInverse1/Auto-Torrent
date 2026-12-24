@@ -1,3 +1,19 @@
+## Terminal presentation scope and verification boundary (2026-12-24)
+
+- The dashboard is still a line-oriented terminal interface, not a full-screen
+  curses application. It has no mouse interaction, animated panels, or
+  persistent live dashboard refresh.
+- Progress bars report per-record progress for Manga fetch, Discovery scans,
+  and Lazy Mode identity review. TorBox submission remains event/log driven
+  with wave summaries; queue supervision reports its live state through its
+  existing polling output.
+- ANSI styling is used only on interactive terminals and is disabled by
+  `NO_COLOR` or dumb terminals. Unicode progress glyphs fall back to ASCII
+  when the output encoding does not support UTF-8.
+- GitHub CI verifies behavior and formatting logic offline. The actual
+  appearance has not been inspected on the user's HP/Kubuntu terminal yet.
+  Terminal width, font, and encoding may affect wrapping and glyph appearance.
+
 ## Queue supervisor operational boundaries (2026-12-24, updated)
 
 - The screenshot showed three Checking entries at 0 B/s and -1 B total size,

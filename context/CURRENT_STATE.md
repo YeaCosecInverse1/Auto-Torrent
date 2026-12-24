@@ -1,3 +1,20 @@
+## 2026-12-24 Terminal UI/UX evolution — CI PASS
+
+- Main: `789e2a2167d0ea53066403471fe64d4fb3188c4c`.
+- Dashboard now has six main navigation sections with nested action menus.
+  All previous workflows remain reachable; menu numbers are no longer a
+  flat global list.
+- Title Knowledge Builder is reachable from Discovery & Intelligence.
+- Terminal styling now uses consistent prompts, accent rules, aligned status
+  values, adaptive width, Unicode/ASCII fallback, ANSI/NO_COLOR handling,
+  and progress bars for fetch, Discovery, and identity review.
+- Settings are grouped by operational area without changing setting keys or
+  persisted values. README and in-app guide now describe the new navigation.
+- CI run #107 passed Python 3.10–3.13, compileall, and 212 offline tests per
+  version (848 total): https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51543131899.
+- No local runtime or live TorBox operations were performed. Database,
+  cache, auth, remotes, and media lists were not changed.
+
 ## 2026-12-24 Queue preservation safeguards — CI PASS
 
 - Screenshot: three active TorBox entries displayed Checking, 0 B/s, and

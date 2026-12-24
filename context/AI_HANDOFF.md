@@ -1,3 +1,39 @@
+## Latest UI/UX and terminal presentation redesign — 2026-12-24
+
+- Main branch head: `789e2a2167d0ea53066403471fe64d4fb3188c4c`.
+- Replaced the old flat 14-entry dashboard menu with six main sections and
+  focused submenus: Acquisition & Workflow; Discovery & Intelligence;
+  Library & Catalogue; TorBox Operations; System & Configuration; and
+  Documentation & Help. Submenus include explicit Back navigation.
+- Added a reachable Title Knowledge Builder entry under Discovery & Intelligence.
+- Reworked the terminal presentation layer with a consistent cyan accent,
+  adaptive width, Unicode/ASCII fallback, terminal-aware ANSI colour,
+  `NO_COLOR` support, aligned status values, and consistent arrow prompts.
+- Grouped Settings into Submission & Pacing, Discovery & Ranking,
+  Queue Supervision & Safety, and Paths & Credentials. Existing setting
+  attributes and persistence format remain unchanged.
+- Added compact progress bars to Manga fetch, Discovery scans, and Lazy Mode
+  identity review. The identity-review prompt now uses the shared prompt style
+  and preserves Enter=Yes.
+- Updated the in-app workflow guide and README navigation references.
+- Added dashboard tests for nested review/fresh-batch navigation, Title
+  Knowledge Builder routing, and grouped settings.
+- GitHub Actions run #107 passed on commit
+  `789e2a2167d0ea53066403471fe64d4fb3188c4c`: Python 3.10, 3.11, 3.12,
+  and 3.13 all passed compilation and the 212-test offline suite (848 test
+  executions total). Run:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51543131899.
+- Earlier UI iterations exposed stale flat-menu assertions in tests; these
+  were corrected. The final run above is green.
+- No local HP/server execution, live provider scan, TorBox submission, tag
+  mutation, queue action, or runtime database/cache/auth change was performed.
+  Only tracked application, test, and documentation files were changed.
+
+Next exact action: update the local checkout normally, launch `./start.sh`,
+and inspect the dashboard at the terminal's normal size. Do not start a
+production scan merely to validate presentation. If a visual defect appears,
+capture the terminal output and fix that specific issue.
+
 ## Latest production blocker fix — Queue Supervisor preservation and drain correctness (2026-12-24)
 
 The user supplied a TorBox dashboard screenshot and a live submit/queue log.
