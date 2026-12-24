@@ -187,12 +187,17 @@ def _safe_int(raw: Any, default: int = 0) -> int:
         return default
 
 
+def _normalize_download_state(raw: Any) -> str:
+    """Normalize TorBox state labels across case, spaces, underscores and punctuation."""
+    return "".join(ch for ch in str(raw or "").casefold() if ch.isalnum())
+
+
 def _is_protected_torrent(item: dict[str, Any]) -> bool:
     if bool(item.get("download_finished")):
         return True
     if _normalize_progress(item.get("progress")) >= 0.999:
         return True
-    state = str(item.get("download_state") or "").strip().lower()
+    state = _normalize_download_state(item.get("download_state"))
     if state in PROTECTED_STATES:
         return True
     return False
@@ -1008,6 +1013,10 @@ class TorBoxQueueSupervisor:
 
                 tracking.pop(ih, None)
 
+        # Checking diagnostics are populated by the protected-state pass below.
+        # Initialize them before first use so every poll reaches that pass.
+        checking_evicted_count = 0
+        checking_status_parts: list[str] = []
         evicted_stalled_count = checking_evicted_count
         evicted_slow_count = 0
         reannounced_count = 0
@@ -1024,8 +1033,6 @@ class TorBoxQueueSupervisor:
 
         eligible_normal_active_count = 0
         phase3_active_count = 0
-        checking_evicted_count = 0
-        checking_status_parts: list[str] = []
 
         for ih, it in active_by_hash.items():
             if not is_in_scope(ih):
@@ -1045,7 +1052,7 @@ class TorBoxQueueSupervisor:
 
             if _is_protected_torrent(it):
                 protected_progress = _normalize_progress(it.get("progress"))
-                state = str(it.get("download_state") or "").strip().casefold()
+                state = _normalize_download_state(it.get("download_state"))
                 size_b = _safe_int(it.get("size"), 0)
                 speed_bps = max(0.0, _safe_float(it.get("download_speed"), 0.0))
                 checking_timeout_sec = max(0.0, float(self.cfg.checking_unknown_size_timeout_minutes)) * 60.0
@@ -1287,6 +1294,7 @@ class TorBoxQueueSupervisor:
                 if not exceeds_pool and not exceeds_hard_floor:
                     tr["excess_slow_since"] = None
                     tr["reannounced_slow"] = False
+                    tr["long_eta_retained_logged"] = False
                     continue
 
                 if tr.get("excess_slow_since") is None:
@@ -1308,26 +1316,18 @@ class TorBoxQueueSupervisor:
                             )
                     tr["reannounced_slow"] = True
 
-                if slow_elapsed >= slow_limit_sec:
+                if slow_elapsed >= slow_limit_sec and not tr.get("long_eta_retained_logged"):
                     reason_detail = (
-                        f"excess Long-ETA slot (#{rank_idx + 1} > max {keep_limit}, ETA {format_eta_seconds(live_eta)} > {self.cfg.long_eta_minutes:g}m)"
+                        f"excess Long-ETA slot (#{rank_idx + 1} > advisory max {keep_limit}, ETA {format_eta_seconds(live_eta)})"
                         if exceeds_pool
-                        else f"ultra-slow crawl (avg {format_speed_bps(avg_speed)} < {self.cfg.min_speed_kib} KiB/s & ETA {format_eta_seconds(live_eta)} > {self.cfg.max_single_long_eta_minutes:g}m)"
+                        else f"very long ETA {format_eta_seconds(live_eta)} at {format_speed_bps(avg_speed)}"
                     )
-                    ok_del = self._evict_torrent(
-                        it,
-                        ih,
-                        category="slow",
-                        reason=reason_detail,
-                        avg_speed_bps=avg_speed,
-                        size_bytes=eff_size,
-                        progress=progress,
-                        execute=execute,
+                    self._log(
+                        f"  [queue-long-eta-retained] #{tid} {name}: {reason_detail}; "
+                        "download still has positive speed, so it is NOT deleted. "
+                        "It keeps its TorBox slot until completion or a confirmed zero-speed stall."
                     )
-                    if ok_del:
-                        evicted_slow_count += 1
-                        occupied_slots = max(0, occupied_slots - 1)
-                        eligible_normal_active_count = max(0, eligible_normal_active_count - 1)
+                    tr["long_eta_retained_logged"] = True
 
         if execute and (evicted_stalled_count + evicted_slow_count) > 0 and self.cfg.delete_settle_seconds > 0:
             self.runtime.wait_interruptible(self.cfg.delete_settle_seconds, sleep_fn=self.sleep_fn)
@@ -1357,6 +1357,7 @@ class TorBoxQueueSupervisor:
             and not self._has_local_pending_waves()
             and remaining_queued == 0
             and eligible_normal_active_count == 0
+            and in_scope_active_slots == 0
             and not self.runtime.stop_event.is_set()
         )
         if can_phase3 and pending_slow:
@@ -1460,6 +1461,7 @@ class TorBoxQueueSupervisor:
                 and not self._has_local_pending_waves()
                 and remaining_queued == 0
                 and eligible_normal_active_count == 0
+                and in_scope_active_slots == 0
                 and (not (allow_phase3 and self.cfg.recover_slow_after_drain) or (pending_slow_after == 0 and recovering_slow_after == 0))
             ),
         }
