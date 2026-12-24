@@ -89,79 +89,91 @@ To see launcher commands:
 
 ### The dashboard
 
-The dashboard uses a two-level navigation model:
+The dashboard is organized around the actions you actually perform:
 
-| Main section | Submenu contents |
+| Main section | Purpose |
 | --- | --- |
-| **1. Batch Operations** | One guided Run / Resume Batch workflow, review queue, export and audit |
-| **2. Discovery & Intelligence** | Discovery Intelligence and the sourced Title Knowledge Builder |
-| **3. Library & Catalogue** | Acquisition Catalogue and non-destructive legacy import |
-| **4. TorBox Operations** | Smart submitter/queue supervisor, selected-plan submission, tag reconciliation |
-| **5. System & Configuration** | Doctor/cache tools, grouped settings, workflow guide |
-| **6. Documentation & Help** | Operating guide and safety rules |
+| **1. Manga Workflow** | Standard Batch, Expanded Discovery, review, both submit paths, Tag Sync |
+| **2. Library & Catalogue** | Acquisition Catalogue and non-destructive legacy import |
+| **3. TorBox Queue & Advanced** | Queue history, queue supervisor and expert wave controls |
+| **4. System & Configuration** | Doctor/cache tools and grouped settings |
+| **5. Reference & Help** | Workflow guide and Title Knowledge Builder |
 
-Choose a main section, then choose an action inside it. Every submenu has a
-**0. Back** entry. Prompts use a consistent arrow cue, and long identity-review
-lists show a compact progress bar. ANSI colour is disabled automatically for
-non-interactive output and when `NO_COLOR` is set.
+Every submenu has **0. Back**. The normal manga path is entirely under
+**Manga Workflow**. You do not need separate Discovery, TorBox, or Tag Sync
+menus just to understand where a batch goes.
 
-The banner shows useful status before every menu:
-
-- credential readiness;
-- fetched and submitted counts;
-- catalogue counts;
-- items waiting for review;
-- queue capacity and recovery records;
-- warnings and problems that need attention.
+The banner shows credential readiness, standard-fetch state, catalogue counts,
+Discovery-plan readiness, queue capacity, recovery history, and warnings.
 
 ---
 
 ## 4. Recommended manga workflow
 
-This is the normal beginner-friendly sequence.
+### Start with Standard Batch
 
-### Step 1 — Choose your manga list
+This is the normal/default route for a new manga batch. It uses your configured
+Nyaa or Prowlarr fetch source. It does not require Discovery Intelligence.
 
-Open **1. Batch Operations → 1. Run / Resume Batch** in the dashboard.
-It shows every list under `lists/manga/` and marks the configured default.
+1. Open **Manga Workflow → 1. Standard Batch: Fresh / Resume**.
+2. Choose your list under `lists/manga/`.
+3. Choose one of these two modes:
 
-Your complete list can be `lists/manga/list.md`; a smaller curated list can be
-used instead. Auto-Torrent does not silently replace your list.
+| Choice | What it does | Use it when |
+| --- | --- | --- |
+| **1. Fresh full scan** | Re-searches every title and backs up the previous candidate checkpoint first | You deliberately want a full source re-query |
+| **2. Resume** | Skips completed unchanged titles and retries unfinished/failed titles | A run was interrupted, or you are continuing the same list |
 
-### Step 2 — Fetch candidates
+4. Auto-Torrent exports the standard `manifest.csv`.
+5. Review rows marked `review`; approve only releases you want.
+6. Choose **Manga Workflow → 5. Submit Standard Batch**. It runs a preview
+   first, then asks a separate **LIVE SUBMISSION** confirmation.
 
-The wizard searches the configured source and can inspect TorBox cache state and
-torrent file trees. It saves progress while it works.
+If you press `Ctrl+C`, use **Resume** with the same list. Resume is per-title:
+a title whose checkpoint matches is skipped; an interrupted title may restart
+from the beginning. It does not resume halfway through a network request.
 
-If you press `Ctrl+C`, the current progress is saved. Run the same Batch Runner
-again and select the same list. It automatically skips entries whose saved
-checkpoint still matches the list and scan settings, then continues unfinished
-or changed entries. There is no second automated mode or separate resume command.
+A fresh scan backs up the prior checkpoint under
+`database/manga/state/backups/` before replacing the active one.
 
-### Step 3 — Export and rank
+### When to use Expanded Discovery
 
-Export creates:
+Use **Manga Workflow → 2. Expanded Discovery** only when the standard fetch
+does not find enough releases, or when you specifically want broader
+cross-source ranking using Nyaa, Tokyo Toshokan, optional Sukebei, and
+configured Prowlarr indexers.
 
-- `magnets.md`;
-- `manifest.csv`;
-- an audit report;
-- cached and uncached batch files.
+Do **not** run it automatically before every Standard Batch. It is optional.
+Discovery creates a separate plan at
+`database/discovery/manga/selected_plan.csv`; it does not write the standard
+`database/manga/manifest.csv`.
 
-### Step 4 — Review
+Discovery can resume matching saved results or perform a fresh re-scan. A fresh
+Discovery re-scan uses `--refresh`, which clears cached source responses and
+rechecks every title while retaining parsed torrent file-tree cache.
 
-Open **1. Batch Operations → 2. Review & Triage**. Check the
-title, language, edition, coverage, seeders, and review reason. Approve only
-releases you really want.
+After Discovery finishes, choose **Submit Discovery Plan**. That path previews
+only English-verified rows with valid hashes and inspected CBZ/CBR evidence,
+then asks for a separate **LIVE SUBMISSION** confirmation. Its progress journal
+is versioned separately, so already-processed rows are not blindly resubmitted.
 
-### Step 5 — Preview submission
+### The two submission routes are intentionally separate
 
-Choose the TorBox submitter's dry-run option. Dry-run sends no submission
-requests.
+- **Submit Standard Batch** reads the standard approved manifest and its
+  `database/manga/progress.json` journal.
+- **Submit Discovery Plan** reads the Discovery selected plan and writes a
+  versioned manifest/journal under `database/manga/discovery_submit/`.
 
-### Step 6 — Submit only after checking
+The plans are not silently merged. Pick the route that produced the releases
+you intend to submit.
 
-Choose live submission only after reviewing the preview. The dashboard asks for
-confirmation again before changing TorBox.
+### Tag Sync
+
+Choose **Manga Workflow → Sync Manga Tags**. If both plans exist, choose which
+one should define the exact info-hash selection. Auto-Torrent previews changes
+first. By default it adds the `manga` tag to selected account items and leaves
+all non-selected account items untouched. Stale-tag removal is not enabled by
+default.
 
 ---
 
@@ -607,14 +619,13 @@ Create `auth/torbox.key`, put only the key inside it, and run the doctor again.
 
 ### “No current discovery plan”
 
-Run Discovery Intelligence first, allow it to finish, and inspect:
+Run **Manga Workflow → Expanded Discovery**, allow it to finish, and inspect:
 
 ```text
 database/discovery/manga/selected_plan.csv
 ```
 
-Live selected-plan submission intentionally refuses to continue without this
-file.
+Discovery-plan submission previews first and requires a separate LIVE confirmation.
 
 ### A scan stopped or was interrupted
 
