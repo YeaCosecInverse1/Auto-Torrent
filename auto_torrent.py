@@ -434,11 +434,10 @@ def main(argv: list[str] | None = None) -> int:
                 output_dir=discovery_output_dir,
             )
         except KeyboardInterrupt:
-            progress_path = (
-                getattr(engine, "_active_scan_progress_path", None)
-                or (discovery_output_dir / "scan_progress.json")
-            )
-            if progress_path.is_file():
+            # Never mark the last published successful scan interrupted when
+            # cancellation happened before a staging checkpoint was created.
+            progress_path = getattr(engine, "_active_scan_progress_path", None)
+            if progress_path is not None and progress_path.is_file():
                 try:
                     progress = json.loads(progress_path.read_text(encoding="utf-8"))
                     progress["status"] = "interrupted"

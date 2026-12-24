@@ -1897,6 +1897,8 @@ class DiscoveryEngine:
         self.anilist = AniListClient(self.cache, timeout=timeout)
         self.tokyo = TokyoToshokanSource(self.cache, timeout=timeout)
         self.animetosho = AnimeToshoSource(self.cache, timeout=timeout)
+        # Set only after a generation-specific checkpoint path exists.
+        self._active_scan_progress_path: Path | None = None
 
     def _log(self, message: str) -> None:
         print(message, flush=True)
