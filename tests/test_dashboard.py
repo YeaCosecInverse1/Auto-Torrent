@@ -164,8 +164,7 @@ class DashboardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
             output = io.StringIO()
-            with patch("modules.catalogue.status_summary", return_value={"exists": False}), \\
-                 redirect_stdout(output):
+            with patch("modules.catalogue.status_summary", return_value={"exists": False}), redirect_stdout(output):
                 run_dashboard(paths, _BlockedRegistry(), input_fn=lambda _prompt: "0")
             rendered = output.getvalue()
             self.assertIn("BLOCKED: 1 submission outcome(s) unknown", rendered)
