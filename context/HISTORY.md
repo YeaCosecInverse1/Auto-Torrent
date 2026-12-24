@@ -1,3 +1,16 @@
+## 2026-12-24 — Harden terminal UX and approval prompts
+
+- Fixed prompt arrow placement and clarified the dashboard's fetch-state,
+  acquisition catalogue, and stalled-history labels.
+- Added exact-count confirmation before Lazy Mode bulk approval.
+- Compressed Discovery resume output to interval progress bars and reduced
+  redundant checkpoint writes.
+- Corrected launcher PID expansion and restored session-end logging by
+  retaining Bash while Python runs as a child.
+- Added `bash -n start.sh` to CI. Run #110 passed all four Python versions,
+  compileall, and 214 tests per version.
+- No live TorBox or local-server operation occurred.
+
 ## 2026-12-24 — Terminal UI/UX redesign
 
 - Replaced the flat dashboard menu with six main sections and nested submenus.

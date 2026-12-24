@@ -1,3 +1,17 @@
+## Terminal UX and submission-review boundaries (2026-12-24)
+
+- Lazy Mode bulk approval is intentionally two-step: pressing `a` asks for
+  exact `APPROVE <remaining-count>` confirmation. A cancelled bulk approval
+  returns to individual review of the same title/release row.
+- The submission journal's processed set includes `submitted`,
+  `already_in_account`, `evicted_slow`, `evicted_stalled`, and
+  `slow_recovered`. A row counted as already processed is excluded from
+  automatic retry, but may no longer be present in the active TorBox account.
+- `stalled_history` in the dashboard is a count of stored historical queue
+  recovery records. It is not a live count of currently stalled downloads.
+- Discovery resume output is intentionally rate-limited to progress updates;
+  the per-title checkpoint data remains resumable.
+
 ## Terminal presentation scope and verification boundary (2026-12-24)
 
 - The dashboard is still a line-oriented terminal interface, not a full-screen

@@ -1,3 +1,25 @@
+## 2026-12-24 Terminal safety/diagnostics follow-up — CI PASS
+
+- Latest code: `a79135f25b7a8bd9c8a0334478dffb92ad4f8c51`.
+- Fixed dashboard prompt line breaks; bulk approval now requires exact
+  `APPROVE <count>` confirmation and otherwise returns to individual review.
+- Dashboard distinguishes Manga Fetch State from Acquisition Catalogue and
+  labels stalled queue records as history.
+- Discovery checkpoint reuse now emits compact interval progress rather than
+  one line per title; checkpoint updates are batched.
+- Launcher now expands the real shell PID in log filename/header and records
+  session exit through the Bash EXIT trap.
+- CI run #110 passed: `bash -n start.sh`, Python compileall, and 214 offline
+  tests on Python 3.10–3.13 (856 test executions):
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51545610408.
+- In the user's prior local run, a bulk-approved reviewed plan of 454 rows was
+  generated, but its preview found 454 processed journal rows and 0 pending;
+  no new submission began. Do not manually reuse that approval artifact.
+- Journal processed statuses include submitted/already-in-account and
+  evicted/recovered states; they do not all mean currently active on TorBox.
+- User's Discovery run reused 782/782 matching checkpoints, not a fresh
+  per-title search. No local/live operations were performed for this update.
+
 ## 2026-12-24 Terminal UI/UX evolution — CI PASS
 
 - Main: `789e2a2167d0ea53066403471fe64d4fb3188c4c`.

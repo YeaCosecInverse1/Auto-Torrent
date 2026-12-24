@@ -1,3 +1,19 @@
+## 2026-12-24 Terminal UX safety regression suite — PASS
+
+Validation: GitHub Actions run #110, commit
+`a79135f25b7a8bd9c8a0334478dffb92ad4f8c51`.
+
+- `bash -n start.sh` passed.
+- `python -m compileall -q auto_torrent.py modules tests` passed.
+- Python 3.10, 3.11, 3.12, and 3.13 each passed all 214 offline tests
+  (856 total test executions).
+- Added coverage for same-line prompt arrows, exact-count confirmation for
+  bulk Lazy Mode approval, and cancellation back to individual review.
+- Existing Discovery resume-without-requery regression passed after adding
+  the required `sys` import for terminal encoding/progress detection.
+- Run URL: https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51545610408.
+- No local server or live TorBox operation was performed.
+
 ## 2026-12-24 Terminal UI/UX regression suite — PASS
 
 Validation: GitHub Actions run #107, commit

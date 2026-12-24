@@ -1,3 +1,46 @@
+## Latest terminal UX safety and diagnostics correction — 2026-12-24
+
+- Main code commit: `a79135f25b7a8bd9c8a0334478dffb92ad4f8c51`.
+- Fixed a line-break defect where a leading newline in a dashboard prompt put
+  the arrow on a separate, empty line.
+- Bulk approval in Lazy Mode now requires typing the exact phrase
+  `APPROVE <remaining-count>`. Cancelling the confirmation returns to
+  individual review of the same row. Enter still approves only the current row.
+- Renamed the legacy MangaPlugin counters to **Manga Fetch State**, distinct
+  from the Acquisition Catalogue.
+- The dashboard labels the stalled count as `stalled_history` and calls it
+  historical recovery records, not current active downloads.
+- Discovery resume now reports compact progress every bounded interval rather
+  than printing a separate `[RESUME]` line for every reused title. Resume
+  checkpoint writes are also batched at 25-title intervals and at the end.
+- Fixed launcher session logging: the log filename and PID now use the actual
+  shell PID, and Python is launched without replacing Bash so the EXIT trap
+  records the session end.
+- CI now runs `bash -n start.sh` before Python compilation/tests.
+- GitHub Actions run #110 passed on commit
+  `a79135f25b7a8bd9c8a0334478dffb92ad4f8c51`: all four Python versions
+  passed shell syntax validation, compileall, and 214 offline tests each
+  (856 test executions total). Run:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51545610408.
+- The user's 2026-12-24 local run used the old single-keystroke `a` shortcut
+  after the first identity-review row and created a reviewed plan with 454
+  approved rows. The preview refused submission because all 454 hashes were
+  already marked as processed in that versioned journal. Do not reuse that
+  reviewed-plan file as fresh human approval. Preserve the versioned progress
+  journal. The `already_completed_in_journal` count includes statuses
+  `submitted`, `already_in_account`, `evicted_slow`, `evicted_stalled`,
+  and `slow_recovered`; it does not prove every torrent is currently active
+  or present in the TorBox account.
+- The local run reused 782/782 Discovery checkpoints. It was not a fresh
+  per-title source search.
+- No local server execution of the new commit, live provider scan, TorBox
+  submission, tag mutation, queue action, or runtime data cleanup was done
+  during this code update.
+
+Next exact action: the user should exit the old local process, update via
+`./start.sh`, and inspect the revised prompt, banner labels, and compact
+resume output. Do not rerun Lazy Mode just to test styling.
+
 ## Latest UI/UX and terminal presentation redesign — 2026-12-24
 
 - Main branch head: `789e2a2167d0ea53066403471fe64d4fb3188c4c`.
