@@ -85,6 +85,8 @@ def _queue_cfg_from_settings(cfg: Settings) -> QueueConfig:
         long_eta_exempt_speed_kib=cfg.long_eta_exempt_speed_kib,
         slow_ignore_above_progress=cfg.slow_ignore_above_progress,
         slow_recovery_stalled_minutes=cfg.slow_recovery_stalled_minutes,
+        checking_unknown_size_timeout_minutes=cfg.checking_unknown_size_timeout_minutes,
+        unmanaged_blocker_timeout_minutes=cfg.unmanaged_blocker_timeout_minutes,
         scope=cfg.queue_scope,
         recover_slow_after_drain=cfg.recover_slow_after_drain,
         slow_filename=cfg.slow_filename,
@@ -288,7 +290,8 @@ def _show_workflow_guide(paths: AutoTorrentPaths, cfg: Settings) -> None:
         + {cfg.target_active_slots - cfg.max_long_eta_slots} Short-ETA), enriches Slow/Stalled magnets with trackers into
         `{cfg.slow_filename}` & `{cfg.stalled_filename}` BEFORE deleting, and promotes replacements.
      c) Phase 3 (strictly after ALL waves & normal queued downloads finish):
-        Automatically works through `{cfg.slow_filename}` quickest-ETA -> slowest!
+        Checks `{cfg.slow_filename}` for cache hits only. It NEVER re-adds an uncached
+        torrent that was already evicted for slow progress.
 
    Run Queue Supervisor standalone anytime:
      ./start.sh queue run   (pass --execute to run live)
@@ -316,7 +319,7 @@ def _settings_menu(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[s
         ("default_manga_list", "Default manga list path", "str"),
         ("manage_queue_during_cooldown", "Parallel Queue Supervisor during submit", "bool"),
         ("drain_queue_after_waves", "Drain remaining TorBox queue after final wave", "bool"),
-        ("recover_slow_after_drain", "Phase 3: auto-start slow.md quickest-ETA first", "bool"),
+        ("recover_slow_after_drain", "Phase 3: cached-only recovery for slow.md items", "bool"),
         ("target_active_slots", "Max active TorBox downloads (Essential=3)", "int"),
         ("max_long_eta_slots", "Max Long-ETA downloads kept active (default=1)", "int"),
         ("long_eta_minutes", "ETA cutoff (min) for Short vs Long-ETA pool", "float"),
@@ -324,6 +327,8 @@ def _settings_menu(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[s
         ("min_speed_kib", "Floor speed KiB/s for ultra-slow guard", "int"),
         ("long_eta_exempt_speed_kib", "Speed KiB/s exempt from Long-ETA eviction (0=off)", "int"),
         ("stalled_timeout_minutes", "Minutes at 0 B/s before Stalled eviction", "float"),
+        ("checking_unknown_size_timeout_minutes", "Minutes for managed unknown-size Checking at 0 B/s", "float"),
+        ("unmanaged_blocker_timeout_minutes", "Minutes before exiting on unmanaged slot blockers (0=off)", "float"),
         ("slow_timeout_minutes", "Minutes in excess Long-ETA before Slow eviction", "float"),
         ("slow_warmup_minutes", "Warmup grace (min) before Slow evaluation", "float"),
         ("queue_poll_seconds", "Queue supervisor poll interval (seconds)", "int"),
