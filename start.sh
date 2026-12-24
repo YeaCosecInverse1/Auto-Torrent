@@ -181,7 +181,7 @@ done
 
 # 3. Launch the dashboard by default, or pass CLI subcommands through.
 if [[ "$#" -eq 0 ]]; then
-  exec python3 "$BASE_DIR/auto_torrent.py" dashboard
+  python3 "$BASE_DIR/auto_torrent.py" dashboard
 else
-  exec python3 "$BASE_DIR/auto_torrent.py" "$@"
+  python3 "$BASE_DIR/auto_torrent.py" "$@"
 fi

@@ -10,6 +10,7 @@ from unittest.mock import ANY, patch
 
 from auto_torrent import build_parser, discovery_source_label, main
 from modules.dashboard import (
+    _Ui,
     _pick_list_file,
     _review_lazy_selected_plan,
     _run_discovery,
@@ -120,6 +121,11 @@ class DashboardTests(unittest.TestCase):
             )
             self.assertEqual(selected, (list_dir / "manga-clean.txt").resolve())
 
+    def test_prompt_keeps_arrow_on_same_line_after_leading_blank(self):
+        rendered = _Ui().prompt("\nOpen section", "0")
+        self.assertEqual(rendered.count("\n"), 1)
+        self.assertIn("  › Open section [0]: ", rendered)
+
     def test_dashboard_identifies_v221_and_exposes_new_workflows(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
@@ -134,6 +140,7 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Acquisition & Workflow", rendered)
             self.assertIn("Lazy Mode", rendered)
             self.assertIn("Acquisition DB : not initialized", rendered)
+            self.assertIn("Manga Fetch State", rendered)
 
     def test_main_menu_submenu_routes_to_review(self):
         with tempfile.TemporaryDirectory() as td:
@@ -322,7 +329,7 @@ class DashboardTests(unittest.TestCase):
                 "Three,Three v01,cccccccccccccccccccccccccccccccccccccccc\n",
                 encoding="utf-8",
             )
-            responses = iter(["", "a"])
+            responses = iter(["", "a", "APPROVE 2"])
             reviewed = _review_lazy_selected_plan(
                 source, root / "manga", lambda _prompt: next(responses)
             )
@@ -330,6 +337,23 @@ class DashboardTests(unittest.TestCase):
             with reviewed.open("r", newline="", encoding="utf-8") as f:
                 rows = list(csv.DictReader(f))
             self.assertEqual([row["title"] for row in rows], ["One v01", "Two v01", "Three v01"])
+
+    def test_lazy_identity_review_bulk_approval_requires_exact_confirmation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "selected_plan.csv"
+            source.write_text(
+                "media_title,title,info_hash\n"
+                "One,One v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+                "Two,Two v01,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n",
+                encoding="utf-8",
+            )
+            responses = iter(["a", "no", "n", "n"])
+            reviewed = _review_lazy_selected_plan(
+                source, root / "manga", lambda _prompt: next(responses)
+            )
+            self.assertIsNone(reviewed)
+            self.assertFalse((root / "manga" / "discovery_submit").exists())
 
     def test_lazy_identity_review_less_undoes_last_approval(self):
         with tempfile.TemporaryDirectory() as td:

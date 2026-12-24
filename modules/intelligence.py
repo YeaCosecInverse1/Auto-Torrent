@@ -2372,10 +2372,26 @@ class DiscoveryEngine:
             blocked_aliases = blocked_search_aliases(identity_entry)
             entry_key = identity_entry.record_id
             if entry_key in completed_map:
-                self._log(f"[RESUME] {n}/{len(entries)} — {display}: already complete; reusing saved result")
-                self._write_checkpoint(state_path, progress_path, state, status="running",
-                                       total=len(entries), completed=len(completed_map),
-                                       current=display, stage="reusing_checkpoint", detail="Title already scanned")
+                progress_interval = max(1, min(25, (len(entries) + 19) // 20))
+                if n == 1 or n % progress_interval == 0 or n == len(entries):
+                    bar_width = 22
+                    filled = int(bar_width * n / max(1, len(entries)))
+                    encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
+                    full, empty = ("━", "─") if "utf" in encoding or encoding in ("", "unknown") else ("#", "-")
+                    bar = full * filled + empty * (bar_width - filled)
+                    if sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb":
+                        bar = f"\033[38;5;81m{bar}\033[0m"
+                    self._log(
+                        f"[RESUME] [{bar}] {n}/{len(entries)} titles traversed; "
+                        "reusing saved results"
+                    )
+                if n % 25 == 0 or n == len(entries):
+                    self._write_checkpoint(
+                        state_path, progress_path, state, status="running",
+                        total=len(entries), completed=len(completed_map),
+                        current=display, stage="reusing_checkpoint",
+                        detail=f"Traversed {n}/{len(entries)} titles; reused saved results",
+                    )
                 continue
             entry_started = time.monotonic()
             bar_width = 22

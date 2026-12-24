@@ -118,7 +118,13 @@ class _Ui:
 
     def prompt(self, prompt_text: str, default: str = "") -> str:
         suffix = f" [{default}]" if default else ""
-        return f"{self.paint('  ' + self.glyph['arrow'] + ' ', self.ACCENT)}{prompt_text}{suffix}: "
+        leading_newline = "\n" if prompt_text.startswith("\n") else ""
+        label = prompt_text.lstrip("\n")
+        return (
+            f"{leading_newline}"
+            f"{self.paint('  ' + self.glyph['arrow'] + ' ', self.ACCENT)}"
+            f"{label}{suffix}: "
+        )
 
 
 def _queue_cfg_from_settings(cfg: Settings) -> QueueConfig:
@@ -213,7 +219,10 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
     qst = load_queue_state(paths.media_db_dir(active_media) / "queue_state.json")
     evicted = qst.get("evicted", {})
     slow_pending = sum(1 for r in evicted.values() if isinstance(r, dict) and r.get("category") == "slow" and r.get("status") == "pending")
-    stalled_cnt = sum(1 for r in evicted.values() if isinstance(r, dict) and r.get("category") == "stalled")
+    stalled_history_cnt = sum(
+        1 for r in evicted.values()
+        if isinstance(r, dict) and r.get("category") == "stalled"
+    )
 
     tb_key_status = "MISSING (put key in auth/torbox.key)"
     try:
@@ -234,7 +243,7 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
     )
     ui.section("Status")
     ui.status(
-        f"Database ({active_media})",
+        "Manga Fetch State" if active_media == "manga" else f"Database ({active_media})",
         f"{st['fetched_series']} series fetched | {st['submitted_done']} submitted/in-account | "
         f"{st['review_waiting']} in review",
     )
@@ -276,7 +285,7 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
         "ETA supervisor",
         f"{'ON' if cfg.manage_queue_during_cooldown else 'OFF'} | "
         f"slots={cfg.target_active_slots} (max_long={cfg.max_long_eta_slots}, >{cfg.long_eta_minutes:g}m) | "
-        f"stalled={cfg.stalled_timeout_minutes:g}m | slow_pending={slow_pending} | stalled={stalled_cnt}",
+        f"stalled_timeout={cfg.stalled_timeout_minutes:g}m | slow_pending={slow_pending} | stalled_history={stalled_history_cnt}",
     )
     ui.status(
         "Active rules",
@@ -297,9 +306,10 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
         print(ui.paint(f"  ! WARNING  {st['review_waiting']} manifest item(s) still require review.", "1;33"))
     if not st.get("lists"):
         print(ui.paint("  ! PROBLEM  No manga input lists were found under lists/.", "1;31"))
-    if slow_pending or stalled_cnt:
+    if slow_pending or stalled_history_cnt:
         print(ui.paint(
-            f"  ! WARNING  Queue recovery records: {slow_pending} slow pending, {stalled_cnt} stalled.",
+            f"  ! WARNING  Queue recovery history: {slow_pending} slow pending, "
+            f"{stalled_history_cnt} stalled record(s) saved for review.",
             "1;33",
         ))
     print(ui.rule('='))
@@ -626,16 +636,32 @@ def _review_lazy_selected_plan(
         print(f"  Release title:   {release!r}")
         print(f"  Info-hash:       {info_hash[:12]}")
         answer = _prompt(
-            "Approve this title/release pair? (Y=yes, n=no, a=approve remaining, <=undo, q=quit)",
+            "Approve this title/release pair? (Y=yes, n=no, a=bulk approve with confirmation, <=undo, q=quit)",
             "y",
             input_fn=input_fn,
         ).strip().lower()
         if answer in ("", "y", "yes"):
             approved_indices.append(row_index)
         elif answer == "a":
-            approved_indices.extend(eligible_indices[position:])
-            print(f"[Lazy Mode] Approved all {len(eligible_indices) - position} remaining eligible release(s).")
-            break
+            remaining_count = len(eligible_indices) - position
+            print(
+                f"[WARN] Bulk approval would approve {remaining_count} remaining "
+                "release(s) without reviewing each pair."
+            )
+            confirmation = _prompt(
+                f"Type APPROVE {remaining_count} to confirm bulk approval",
+                "",
+                input_fn=input_fn,
+            ).strip().casefold()
+            if confirmation == f"approve {remaining_count}":
+                approved_indices.extend(eligible_indices[position:])
+                print(
+                    f"[Lazy Mode] Bulk-approved {remaining_count} remaining "
+                    "eligible release(s) after explicit confirmation."
+                )
+                break
+            print("[Lazy Mode] Bulk approval cancelled. Returning to individual review.")
+            continue
         elif answer == "<":
             if approved_indices:
                 undone = approved_indices.pop()
