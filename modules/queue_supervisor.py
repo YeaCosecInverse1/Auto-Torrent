@@ -1449,6 +1449,7 @@ class TorBoxQueueSupervisor:
             "occupied_slots": occupied_slots,
             "eligible_queued": remaining_queued,
             "eligible_normal_active": eligible_normal_active_count,
+            "in_scope_active_slots": in_scope_active_slots,
             "promoted": promoted_count,
             "evicted_stalled": evicted_stalled_count,
             "evicted_slow": evicted_slow_count,
