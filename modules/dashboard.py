@@ -275,12 +275,22 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
             "READY" if plan_ready else "NOT CREATED — use Discovery Intelligence",
             tone="1;32" if plan_ready else "1;33",
         )
-    ui.status(
-        "Queue ready",
-        f"{st['remaining_cached']} cached (instant) + "
-        f"{st['remaining_uncached']} uncached (~{st['estimated_waves']} wave(s) @ "
-        f"{cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown)",
-    )
+    unknown_submissions = st.get("unknown_submissions", [])
+    if unknown_submissions:
+        queue_value = (
+            f"BLOCKED: {len(unknown_submissions)} submission outcome(s) unknown | "
+            f"{st['remaining_cached']} cached + {st['remaining_uncached']} uncached "
+            "awaiting reconciliation"
+        )
+        queue_tone = ui.DANGER
+    else:
+        queue_value = (
+            f"{st['remaining_cached']} cached (instant) + "
+            f"{st['remaining_uncached']} uncached (~{st['estimated_waves']} wave(s) @ "
+            f"{cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown)"
+        )
+        queue_tone = ""
+    ui.status("Queue ready", queue_value, tone=queue_tone)
     ui.status(
         "ETA supervisor",
         f"{'ON' if cfg.manage_queue_during_cooldown else 'OFF'} | "
@@ -295,6 +305,20 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
     ui.section("Notices")
     if "MISSING" in tb_key_status:
         print(ui.paint("  ! PROBLEM  TorBox key is missing; live TorBox actions are unavailable.", "1;31"))
+    elif unknown_submissions:
+        print(ui.paint(
+            f"  ! BLOCKED  {len(unknown_submissions)} submission outcome(s) are unknown. "
+            "Do not retry or reset the journal.",
+            "1;31",
+        ))
+        for item in unknown_submissions:
+            title = item.get("title") or "Unknown title"
+            info_hash = item.get("info_hash") or "hash unavailable"
+            print(ui.paint(f"             {title} | info-hash: {info_hash}", "1;31"))
+        print(ui.paint(
+            "             Check TorBox by exact info-hash, then reconcile the journal.",
+            "1;33",
+        ))
     elif st["remaining_cached"] or st["remaining_uncached"]:
         print(ui.paint(
             f"  * INFO     {st['remaining_cached'] + st['remaining_uncached']} approved item(s) are ready for submission.",
