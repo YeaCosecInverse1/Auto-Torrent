@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from modules.queue_supervisor import QueueRuntime, TorBoxQueueSupervisor
+from modules.queue_supervisor import QueueConfig, QueueRuntime, TorBoxQueueSupervisor
 
 
 class ManagedQueueScopeTests(unittest.TestCase):
@@ -177,7 +177,7 @@ class StrictQueueSafetyTests(unittest.TestCase):
                 db_dir,
                 client,
                 clock=clock,
-                cfg=__import__("modules.queue_supervisor", fromlist=["QueueConfig"]).QueueConfig(
+                cfg=QueueConfig(
                     target_active_slots=1,
                     checking_unknown_size_timeout_minutes=1.0,
                     recover_slow_after_drain=False,
@@ -186,7 +186,7 @@ class StrictQueueSafetyTests(unittest.TestCase):
             with patch("modules.torbox.load_eligible_rows", return_value=([], {})):
                 first = supervisor.step(execute=True)
                 self.assertEqual(client.control_calls, [])
-                self.assertIn("checking", first["all_drained"].__class__.__name__.lower() if False else "checking")
+                self.assertEqual(first["occupied_slots"], 1)
 
                 clock.now += 61.0
                 second = supervisor.step(execute=True)
@@ -220,7 +220,7 @@ class StrictQueueSafetyTests(unittest.TestCase):
                 db_dir,
                 client,
                 clock=clock,
-                cfg=__import__("modules.queue_supervisor", fromlist=["QueueConfig"]).QueueConfig(
+                cfg=QueueConfig(
                     target_active_slots=1,
                     checking_unknown_size_timeout_minutes=1.0,
                     recover_slow_after_drain=False,
@@ -290,7 +290,7 @@ class StrictQueueSafetyTests(unittest.TestCase):
             supervisor, _runtime = self._make_supervisor(
                 db_dir,
                 client,
-                cfg=__import__("modules.queue_supervisor", fromlist=["QueueConfig"]).QueueConfig(
+                cfg=QueueConfig(
                     target_active_slots=1,
                     recover_slow_after_drain=False,
                     scope="managed",
@@ -322,7 +322,6 @@ class StrictQueueSafetyTests(unittest.TestCase):
                 }],
                 queued=[{"id": 302, "hash": self.OTHER_HASH, "name": "managed queued torrent"}],
             )
-            from modules.queue_supervisor import QueueConfig
             supervisor, _runtime = self._make_supervisor(
                 db_dir,
                 client,
