@@ -14,13 +14,13 @@ if [[ -z "${AUTOTORRENT_SESSION_LOG:-}" ]]; then
   SESSION_STAMP="$(date +%Y%m%d_%H%M%S)"
   SESSION_DIR="$BASE_DIR/cache/logs/$SESSION_DATE"
   mkdir -p "$SESSION_DIR"
-  AUTOTORRENT_SESSION_LOG="$SESSION_DIR/session_${SESSION_STAMP}_$.log"
+  AUTOTORRENT_SESSION_LOG="$SESSION_DIR/session_${SESSION_STAMP}_$$.log"
   export AUTOTORRENT_SESSION_LOG
 fi
 mkdir -p "$(dirname "$AUTOTORRENT_SESSION_LOG")"
 exec > >(tee -a "$AUTOTORRENT_SESSION_LOG") 2>&1
 printf '\n[%s] ===== Auto-Torrent session started =====\n' "$(date '+%Y-%m-%d %H:%M:%S %z')"
-printf '[SESSION] PID=%s | cwd=%s | command=' "$" "$BASE_DIR"
+printf '[SESSION] PID=%s | cwd=%s | command=' "$$" "$BASE_DIR"
 printf '%q ' "$@"
 printf '\n[SESSION] Log: %s\n' "$AUTOTORRENT_SESSION_LOG"
 session_exit_log() {
