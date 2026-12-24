@@ -133,7 +133,6 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("TorBox Operations", rendered)
             self.assertIn("Acquisition & Workflow", rendered)
             self.assertIn("Lazy Mode", rendered)
-            self.assertIn("Fresh Batch Wizard", rendered)
             self.assertIn("Open section", rendered)
             self.assertIn("Acquisition DB : not initialized", rendered)
 
@@ -146,6 +145,16 @@ class DashboardTests(unittest.TestCase):
                 run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
             self.assertIn("No manifest.csv found", output.getvalue())
             self.assertIn("Acquisition & Workflow", output.getvalue())
+
+    def test_fresh_batch_wizard_is_nested_under_acquisition_workflow(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            responses = iter(["1", "5", "0"])
+            output = io.StringIO()
+            with redirect_stdout(output):
+                run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
+            self.assertIn("Fresh Batch Wizard", output.getvalue())
+            self.assertIn("File not found", output.getvalue())
 
     def test_title_knowledge_builder_is_reachable_from_discovery_submenu(self):
         with tempfile.TemporaryDirectory() as td:
