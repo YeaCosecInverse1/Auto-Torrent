@@ -1,3 +1,18 @@
+## 2026-12-24 Queue supervisor strict-drain regression coverage — CI pending
+
+Code changes are committed on main; GitHub Actions has not yet been checked for
+the resulting final documentation/code head.
+
+- Added tests for the managed unknown-size Checking watchdog, preservation of
+  known-size Checking, cache-only Phase 3 handling of uncached items, bounded
+  cache-check errors, unmanaged active-slot blockers, and the blocker timeout.
+- Tests use temporary directories, a fake clock, and a mocked TorBox client.
+  They do not contact TorBox or mutate the user's account.
+- No local test execution is claimed. The GitHub Actions offline test matrix is
+  the validation gate.
+- No live TorBox submission, deletion, reannounce, tag change, or queue control
+  was performed for this implementation.
+
 # Test and Observation Results
 
 ## 2026-12-23 Final release CI — PASS
