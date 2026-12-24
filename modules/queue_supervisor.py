@@ -42,7 +42,8 @@ PROTECTED_STATES = frozenset({
     "stoppedup",
 })
 
-PHASE3_FALLBACK_HTTP_STATUSES = frozenset({400, 413, 414, 422})
+CHECKING_STATES = frozenset({"checking", "checkingdl", "checkingup", "checkingresumedata"})
+PHASE3_MAX_CACHE_CHECK_ATTEMPTS = 3
 
 
 @dataclass
@@ -60,6 +61,8 @@ class QueueConfig:
     long_eta_exempt_speed_kib: int = 4096
     slow_ignore_above_progress: float = 0.90
     slow_recovery_stalled_minutes: float = 15.0
+    checking_unknown_size_timeout_minutes: float = 15.0
+    unmanaged_blocker_timeout_minutes: float = 5.0
     scope: str = "managed"
     recover_slow_after_drain: bool = True
     slow_filename: str = "slow.md"
@@ -795,86 +798,103 @@ class TorBoxQueueSupervisor:
         return started
 
     def _start_phase3_slow_item(self, rec: dict[str, Any], *, execute: bool) -> str:
-        ih = str(rec.get("info_hash") or "")
-        name = str(rec.get("name") or ih)
-        full_magnet = str(rec.get("magnet") or "")
-        base_magnet = str(rec.get("base_magnet") or full_magnet)
+        ih = normalize_info_hash(str(rec.get("info_hash") or ""))
+        name = str(rec.get("name") or ih or "Unknown")
+        base_magnet = str(rec.get("base_magnet") or rec.get("magnet") or "").strip()
+
+        if not ih or not base_magnet.lower().startswith("magnet:?"):
+            rec["status"] = "deferred_invalid"
+            rec["deferred_epoch"] = int(self._now())
+            rec["deferred_reason"] = "Missing a valid info-hash or magnet; strict recovery refused to submit it."
+            self._persist_state_and_reports(write_reports=True)
+            self._log(f"  [phase3-skip] {name}: invalid saved identity/magnet; left in recovery report.")
+            return "deferred"
 
         if not execute:
             self._log(
-                f"  [phase3-dry-run] would start Slow item: {name} "
-                f"(Est. Finish {format_eta_seconds(rec.get('full_eta_seconds'))})"
+                f"  [phase3-dry-run] would check cache only for Slow item: {name} "
+                f"(Est. Finish {format_eta_seconds(rec.get('full_eta_seconds'))}); uncached retry is disabled."
             )
-            return "started"
+            return "checked"
 
+        # A torrent already evicted for poor performance must never be re-added
+        # uncached by Phase 3. Only an instant cache hit is safe to attempt.
         cache_res = self.client.create_torrent(
             base_magnet, name=name, add_only_if_cached=True, as_queued=False
         )
-        if cache_res.get("outcome") == "submitted":
+        outcome = cache_res.get("outcome")
+        if outcome == "submitted":
             rec["status"] = "completed"
             rec["completed_epoch"] = int(self._now())
             rec["torrent_id"] = cache_res.get("torrent_id")
             self._persist_state_and_reports(write_reports=True)
-            self._record_progress_event(ih, "slow_recovered", name=name, torrent_id=cache_res.get("torrent_id"), detail="cached_hit_phase3")
+            self._record_progress_event(
+                ih, "slow_recovered", name=name,
+                torrent_id=cache_res.get("torrent_id"), detail="cached_hit_phase3",
+            )
             self._log(f"  [phase3-cached-win] {name} became cached on TorBox -> instant grab!")
             return "cached_completed"
-        if cache_res.get("outcome") == "rate_limited":
-            self.runtime.note_rate_limit(cache_res.get("retry_after"))
+
+        if outcome == "not_cached":
+            rec["status"] = "deferred_uncached"
+            rec["deferred_epoch"] = int(self._now())
+            rec["deferred_reason"] = (
+                "Not cached during Phase 3. Strict recovery does not re-add a torrent "
+                "that was previously evicted for slow progress."
+            )
+            self._persist_state_and_reports(write_reports=True)
+            self._log(
+                f"  [phase3-deferred] {name} is still uncached; left in {self.cfg.slow_filename}. "
+                "No uncached re-submission was made."
+            )
+            return "deferred"
+
+        if outcome == "rate_limited":
+            wait = self.runtime.note_rate_limit(cache_res.get("retry_after"))
+            self._log(f"  [phase3-429] Cache-only check for {name} was rate-limited; backing off {wait:.0f}s.")
             return "rate_limited"
-        if cache_res.get("outcome") == "permanent_error":
-            self.runtime.request_stop(fatal_error=f"Phase 3 permanent error: {cache_res.get('error')} {cache_res.get('detail')}")
+
+        if outcome == "permanent_error":
+            self.runtime.request_stop(
+                fatal_error=f"Phase 3 permanent error: {cache_res.get('error')} {cache_res.get('detail')}"
+            )
             return "permanent_error"
 
-        candidates: list[tuple[str, str]] = [("full-enriched", full_magnet)]
-        top40 = enrich_magnet(base_magnet, self.trackers, display_name=name, max_trackers=40)
-        if top40 != full_magnet:
-            candidates.append(("top-40-trackers", top40))
-        if base_magnet and base_magnet not in {full_magnet, top40}:
-            candidates.append(("original", base_magnet))
+        if outcome == "active_limit":
+            return "blocked_limit"
 
-        last_res: dict[str, Any] = {}
-        for label, mag in candidates:
-            res = self.client.create_torrent(
-                mag,
-                name=name,
-                add_only_if_cached=False,
-                as_queued=False,
-                seed=self.cfg.torbox_seed_mode,
+        if outcome == "too_large":
+            rec["status"] = "too_large"
+            rec["deferred_epoch"] = int(self._now())
+            rec["deferred_reason"] = "TorBox rejected the cached-only recovery as DOWNLOAD_TOO_LARGE."
+            self._persist_state_and_reports(write_reports=True)
+            self._log(f"  [phase3-skip] {name} rejected as DOWNLOAD_TOO_LARGE.")
+            return "deferred"
+
+        attempts = _safe_int(rec.get("phase3_cache_check_attempts"), 0) + 1
+        rec["phase3_cache_check_attempts"] = attempts
+        rec["phase3_last_attempt_epoch"] = int(self._now())
+        detail = f"{cache_res.get('error')} {cache_res.get('detail')}".strip()
+        if attempts >= PHASE3_MAX_CACHE_CHECK_ATTEMPTS:
+            rec["status"] = "deferred_error"
+            rec["deferred_epoch"] = int(self._now())
+            rec["deferred_reason"] = (
+                f"Cache-only check failed {attempts} times ({detail or 'unknown error'}); "
+                "no uncached re-submission was attempted."
             )
-            last_res = res
-            outcome = res.get("outcome", "error")
-            if outcome == "submitted":
-                rec["status"] = "recovering"
-                rec["recovery_started_epoch"] = int(self._now())
-                rec["recovery_seen_active"] = False
-                rec["torrent_id"] = res.get("torrent_id")
-                self._persist_state_and_reports(write_reports=True)
-                self._log(
-                    f"  [phase3-started] {name} ({label} magnet, Est. Finish {format_eta_seconds(rec.get('full_eta_seconds'))}) "
-                    f"-> id={res.get('torrent_id')}"
-                )
-                return "started"
-            if outcome == "active_limit":
-                return "blocked_limit"
-            if outcome == "rate_limited":
-                wait = self.runtime.note_rate_limit(res.get("retry_after"))
-                self._log(f"  [phase3-429] Rate-limited starting {name}; backing off {wait:.0f}s.")
-                return "rate_limited"
-            if outcome == "permanent_error":
-                self.runtime.request_stop(fatal_error=f"Phase 3 permanent error: {res.get('error')} {res.get('detail')}")
-                return "permanent_error"
-            if outcome == "too_large":
-                rec["status"] = "too_large"
-                self._persist_state_and_reports(write_reports=True)
-                self._log(f"  [phase3-skip] {name} rejected as DOWNLOAD_TOO_LARGE.")
-                return "error"
-            if _safe_int(res.get("http_status"), 0) in PHASE3_FALLBACK_HTTP_STATUSES:
-                self._log(f"  [phase3-fallback] TorBox HTTP {res.get('http_status')} on {label} magnet for {name}; retrying shorter tracker list.")
-                continue
-            break
+            self._persist_state_and_reports(write_reports=True)
+            self._log(
+                f"  [phase3-deferred] {name}: cache-only check failed {attempts} times; "
+                "left for manual review without re-adding."
+            )
+            return "deferred"
 
-        self._log(f"  [phase3-warn] Could not start Slow item {name}: {last_res.get('error')} {last_res.get('detail')}")
-        return "error"
+        self._persist_state_and_reports(write_reports=True)
+        self._log(
+            f"  [phase3-cache-check-retry] {name}: attempt {attempts}/{PHASE3_MAX_CACHE_CHECK_ATTEMPTS} "
+            f"failed ({detail or 'unknown error'}); will retry cache check only."
+        )
+        return "retryable_error"
 
     def step(self, *, execute: bool = True, allow_phase3: bool = True) -> dict[str, Any]:
         """Run one level-triggered supervision cycle. Returns structured summary dict."""
@@ -906,6 +926,15 @@ class TorBoxQueueSupervisor:
             ih = normalize_info_hash(str(it.get("hash") or ""))
             if ih:
                 active_by_hash[ih] = it
+
+        unmanaged_active_slots = sum(
+            1 for it in active_occupants
+            if not is_in_scope(normalize_info_hash(str(it.get("hash") or "")))
+        )
+        in_scope_active_slots = sum(
+            1 for it in active_occupants
+            if is_in_scope(normalize_info_hash(str(it.get("hash") or "")))
+        )
 
         fresh_mylist_by_hash: dict[str, dict[str, Any]] | None = None
 
@@ -979,11 +1008,11 @@ class TorBoxQueueSupervisor:
 
                 tracking.pop(ih, None)
 
-        evicted_stalled_count = 0
+        evicted_stalled_count = checking_evicted_count
         evicted_slow_count = 0
         reannounced_count = 0
         long_eta_candidates: list[tuple[float, str, dict[str, Any], dict[str, Any], float, int, float]] = []
-        status_parts: list[str] = []
+        status_parts: list[str] = list(checking_status_parts)
 
         stalled_limit_sec = float(self.cfg.stalled_timeout_minutes) * 60.0
         slow_limit_sec = float(self.cfg.slow_timeout_minutes) * 60.0
@@ -995,6 +1024,8 @@ class TorBoxQueueSupervisor:
 
         eligible_normal_active_count = 0
         phase3_active_count = 0
+        checking_evicted_count = 0
+        checking_status_parts: list[str] = []
 
         for ih, it in active_by_hash.items():
             if not is_in_scope(ih):
@@ -1014,15 +1045,83 @@ class TorBoxQueueSupervisor:
 
             if _is_protected_torrent(it):
                 protected_progress = _normalize_progress(it.get("progress"))
+                state = str(it.get("download_state") or "").strip().casefold()
+                size_b = _safe_int(it.get("size"), 0)
+                speed_bps = max(0.0, _safe_float(it.get("download_speed"), 0.0))
+                checking_timeout_sec = max(0.0, float(self.cfg.checking_unknown_size_timeout_minutes)) * 60.0
+
                 if it.get("download_finished") is True:
                     self._record_download_completion(ih, it, now=now)
+                    tracking.pop(ih, None)
+                elif (
+                    state in CHECKING_STATES
+                    and size_b <= 0
+                    and speed_bps <= 0.0
+                    and protected_progress < 0.999
+                    and checking_timeout_sec > 0
+                ):
+                    # Checking states are normally protected, but a managed
+                    # torrent with no usable size and no speed must not occupy
+                    # an active slot forever. Persist the timer across restarts.
+                    tr = tracking.setdefault(ih, {
+                        "torrent_id": _safe_int(it.get("id"), 0),
+                        "name": str(it.get("name") or ih[:10]),
+                        "size_bytes": 0,
+                        "first_seen_epoch": now,
+                        "last_progress": protected_progress,
+                        "recent_speeds": [],
+                        "zero_speed_since": None,
+                        "long_eta_since": None,
+                        "excess_slow_since": None,
+                        "reannounced_stalled": False,
+                        "reannounced_slow": False,
+                    })
+                    checking_since = _safe_float(tr.get("checking_since_epoch"), 0.0)
+                    if checking_since <= 0:
+                        checking_since = now
+                    previous_checking_progress = _safe_float(
+                        tr.get("checking_last_progress"), protected_progress
+                    )
+                    if protected_progress > previous_checking_progress + 1e-6:
+                        checking_since = now
+                    tr["checking_since_epoch"] = checking_since
+                    tr["checking_last_progress"] = max(previous_checking_progress, protected_progress)
+                    tr["torrent_id"] = _safe_int(it.get("id"), 0)
+                    tr["name"] = str(it.get("name") or ih[:10])
+                    checking_elapsed = max(0.0, now - checking_since)
+                    tid = _safe_int(it.get("id"), 0)
+                    name = str(it.get("name") or ih[:10])
+                    checking_status_parts.append(
+                        f"#{tid} {state} unknown-size @ 0 B/s "
+                        f"({checking_elapsed / 60.0:.1f}/{self.cfg.checking_unknown_size_timeout_minutes:g}m)"
+                    )
+                    if checking_elapsed >= checking_timeout_sec:
+                        ok_del = self._evict_torrent(
+                            it,
+                            ih,
+                            category="stalled",
+                            reason=(
+                                f"{state} persisted {checking_elapsed / 60.0:.1f}m "
+                                "with unknown/non-positive size and 0 B/s"
+                            ),
+                            avg_speed_bps=0.0,
+                            size_bytes=0,
+                            progress=protected_progress,
+                            execute=execute,
+                        )
+                        if ok_del:
+                            checking_evicted_count += 1
+                            occupied_slots = max(0, occupied_slots - 1)
+                            if is_phase3_item:
+                                phase3_active_count = max(0, phase3_active_count - 1)
+                            tracking.pop(ih, None)
                 elif protected_progress >= 0.999:
-                    # The supervisor may start after a torrent is already
-                    # nearly finished. Begin observing it rather than losing it.
+                    # Near-complete torrents remain protected until TorBox
+                    # explicitly confirms download_finished.
                     tracking.setdefault(ih, {
                         "torrent_id": _safe_int(it.get("id"), 0),
                         "name": str(it.get("name") or ih[:10]),
-                        "size_bytes": _safe_int(it.get("size"), 0),
+                        "size_bytes": max(0, _safe_int(it.get("size"), 0)),
                         "first_seen_epoch": now,
                         "last_progress": protected_progress,
                         "recent_speeds": [],
@@ -1034,7 +1133,8 @@ class TorBoxQueueSupervisor:
                     })
                 else:
                     tracking.pop(ih, None)
-                # Protected state or 99.9% progress is not completion proof.
+                # Other protected states remain untouched. Unknown-size
+                # Checking is the only protected state with this watchdog.
                 continue
 
             tid = _safe_int(it.get("id"), 0)
@@ -1302,12 +1402,42 @@ class TorBoxQueueSupervisor:
             if isinstance(r, dict) and r.get("category") == "slow" and r.get("status") == "recovering"
         )
 
+        deferred_slow_after = sum(
+            1 for r in evicted_map.values()
+            if isinstance(r, dict)
+            and r.get("category") == "slow"
+            and r.get("status") in {"deferred_uncached", "deferred_error", "deferred_invalid", "too_large"}
+        )
+        waiting_for_work = (
+            remaining_queued > 0
+            or (
+                allow_phase3
+                and self.cfg.recover_slow_after_drain
+                and pending_slow_after > 0
+            )
+        )
+        blocked_by_unmanaged_slots = (
+            self.cfg.scope == "managed"
+            and unmanaged_active_slots > 0
+            and in_scope_active_slots == 0
+            and occupied_slots >= int(self.cfg.target_active_slots)
+            and waiting_for_work
+            and self.runtime.submitter_completed_all
+            and not self._has_local_pending_waves()
+        )
+
         if status_parts or promoted_count or evicted_stalled_count or evicted_slow_count or phase3_started or completed_phase3:
             detail_str = " | ".join(status_parts[:4])
             self._log(
                 f"[queue] active={occupied_slots}/{self.cfg.target_active_slots} "
                 f"queued={remaining_queued} slow_pending={pending_slow_after} slow_active={recovering_slow_after}"
                 + (f" | {detail_str}" if detail_str else "")
+            )
+        if blocked_by_unmanaged_slots:
+            self._log(
+                f"  [queue-blocked] {unmanaged_active_slots} out-of-scope active download(s) occupy all "
+                f"{self.cfg.target_active_slots} TorBox slots. Remaining managed work is left queued; "
+                "the supervisor will not modify those downloads."
             )
 
         return {
@@ -1322,6 +1452,9 @@ class TorBoxQueueSupervisor:
             "phase3_completed": completed_phase3,
             "pending_slow": pending_slow_after,
             "recovering_slow": recovering_slow_after,
+            "deferred_slow": deferred_slow_after,
+            "unmanaged_active_slots": unmanaged_active_slots,
+            "blocked_by_unmanaged_slots": blocked_by_unmanaged_slots,
             "all_drained": (
                 self.runtime.submitter_completed_all
                 and not self._has_local_pending_waves()
@@ -1340,6 +1473,7 @@ class TorBoxQueueSupervisor:
     ) -> int:
         cycles = 0
         consecutive_errors = 0
+        unmanaged_blocked_since: float | None = None
 
         while not self.runtime.stop_event.is_set():
             rl_rem = self.runtime.rate_limit_remaining()
@@ -1376,6 +1510,21 @@ class TorBoxQueueSupervisor:
                     break
                 continue
 
+            if summary.get("blocked_by_unmanaged_slots"):
+                if unmanaged_blocked_since is None:
+                    unmanaged_blocked_since = self._now()
+                blocker_timeout = max(0.0, float(self.cfg.unmanaged_blocker_timeout_minutes)) * 60.0
+                blocked_elapsed = max(0.0, self._now() - unmanaged_blocked_since)
+                if blocker_timeout > 0 and blocked_elapsed >= blocker_timeout:
+                    self._log(
+                        f"[queue-HALT] Managed queue remains blocked by out-of-scope active downloads "
+                        f"for {blocked_elapsed / 60.0:.1f}m. No out-of-scope torrent was changed; "
+                        "queued work remains on TorBox. Free a slot or explicitly choose all-account scope."
+                    )
+                    return 4
+            else:
+                unmanaged_blocked_since = None
+
             if not execute:
                 return 0
             if max_cycles is not None and cycles >= max_cycles:
@@ -1385,9 +1534,15 @@ class TorBoxQueueSupervisor:
                 if not drain_after_submitter:
                     return 0
                 if summary["all_drained"]:
-                    self._log(
-                        "[queue] All queued downloads and Slow recovery items are completely finished!"
-                    )
+                    if summary.get("deferred_slow", 0):
+                        self._log(
+                            f"[queue] Normal queue drained. {summary['deferred_slow']} uncached/failed Slow item(s) "
+                            f"were deferred in {self.cfg.slow_filename}; Phase 3 did not re-add them."
+                        )
+                    else:
+                        self._log(
+                            "[queue] All queued downloads and eligible cached Slow recovery items are finished!"
+                        )
                     return 0
 
             if self.runtime.wait_interruptible(self.cfg.poll_seconds, sleep_fn=self.sleep_fn):
