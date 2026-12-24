@@ -330,13 +330,18 @@ class DashboardTests(unittest.TestCase):
                 encoding="utf-8",
             )
             responses = iter(["", "a", "APPROVE 2"])
-            reviewed = _review_lazy_selected_plan(
-                source, root / "manga", lambda _prompt: next(responses)
-            )
+            output = io.StringIO()
+            with redirect_stdout(output):
+                reviewed = _review_lazy_selected_plan(
+                    source, root / "manga", lambda _prompt: next(responses)
+                )
             assert reviewed is not None
             with reviewed.open("r", newline="", encoding="utf-8") as f:
                 rows = list(csv.DictReader(f))
             self.assertEqual([row["title"] for row in rows], ["One v01", "Two v01", "Three v01"])
+            self.assertIn("[Lazy Mode] Bulk-approved 2 remaining", output.getvalue())
+            self.assertIn("[Lazy Mode] Approved 3 of 3 candidate release(s).", output.getvalue())
+            self.assertNotIn("Individually approved", output.getvalue())
 
     def test_lazy_identity_review_bulk_approval_requires_exact_confirmation(self):
         with tempfile.TemporaryDirectory() as td:

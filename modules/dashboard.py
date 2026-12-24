@@ -676,7 +676,7 @@ def _review_lazy_selected_plan(
     approved_rows = [rows[index] for index in approved_indices]
 
     if not approved_rows:
-        print("[Lazy Mode] No releases were individually approved; nothing will be submitted.")
+        print("[Lazy Mode] No release candidates were approved; nothing will be submitted.")
         return None
 
     output_dir = db_dir / "discovery_submit"
@@ -693,7 +693,7 @@ def _review_lazy_selected_plan(
     temporary_path = reviewed_path.with_suffix(".csv.tmp")
     temporary_path.write_bytes(review_bytes)
     temporary_path.replace(reviewed_path)
-    print(f"\n[Lazy Mode] Individually approved {len(approved_rows)} of {len(rows)} release(s).")
+    print(f"\n[Lazy Mode] Approved {len(approved_rows)} of {len(rows)} candidate release(s).")
     print(f"[Lazy Mode] Preserved reviewed selection: {reviewed_path}")
     return reviewed_path
 
@@ -710,7 +710,7 @@ def _run_lazy_mode(
         return
     print("\n=== Lazy Mode: Discovery through TorBox ===")
     print("This runs Discovery and ranking, then asks you to verify each selected title/release pair.")
-    print("Only individually approved rows can proceed to the submission preview.")
+    print("Only rows approved during identity review can proceed to the submission preview.")
     if not _run_discovery(
         paths,
         cfg,
