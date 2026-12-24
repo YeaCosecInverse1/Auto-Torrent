@@ -305,7 +305,7 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
     ui.section("Notices")
     if "MISSING" in tb_key_status:
         print(ui.paint("  ! PROBLEM  TorBox key is missing; live TorBox actions are unavailable.", "1;31"))
-    elif unknown_submissions:
+    if unknown_submissions:
         print(ui.paint(
             f"  ! BLOCKED  {len(unknown_submissions)} submission outcome(s) are unknown. "
             "Do not retry or reset the journal.",
@@ -319,12 +319,12 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
             "             Check TorBox by exact info-hash, then reconcile the journal.",
             "1;33",
         ))
-    elif st["remaining_cached"] or st["remaining_uncached"]:
+    elif "MISSING" not in tb_key_status and (st["remaining_cached"] or st["remaining_uncached"]):
         print(ui.paint(
             f"  * INFO     {st['remaining_cached'] + st['remaining_uncached']} approved item(s) are ready for submission.",
             "1;36",
         ))
-    else:
+    elif "MISSING" not in tb_key_status:
         print(ui.paint("  * INFO     No approved items are currently waiting for submission.", "2;37"))
     if st["review_waiting"]:
         print(ui.paint(f"  ! WARNING  {st['review_waiting']} manifest item(s) still require review.", "1;33"))
