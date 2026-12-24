@@ -128,22 +128,21 @@ class StrictQueueSafetyTests(unittest.TestCase):
             clock_fn=clock or _FakeClock(),
             mono_fn=clock or _FakeClock(),
         )
-        with patch("modules.queue_supervisor.load_trackers", return_value=[]), \\
-             patch("modules.queue_supervisor.load_queue_state", return_value={
-                 "schema_version": 1,
-                 "active_tracking": {},
-                 "evicted": {},
-                 "completed": {},
-             }):
-            supervisor = TorBoxQueueSupervisor(
-                db_dir,
-                client,
-                cfg=cfg,
-                runtime=runtime,
-                sleep_fn=sleep_fn or (clock.sleep if clock else (lambda _seconds: None)),
-            )
+        with patch("modules.queue_supervisor.load_trackers", return_value=[]):
+            with patch("modules.queue_supervisor.load_queue_state", return_value={
+                "schema_version": 1,
+                "active_tracking": {},
+                "evicted": {},
+                "completed": {},
+            }):
+                supervisor = TorBoxQueueSupervisor(
+                    db_dir,
+                    client,
+                    cfg=cfg,
+                    runtime=runtime,
+                    sleep_fn=sleep_fn or (clock.sleep if clock else (lambda _seconds: None)),
+                )
         return supervisor, runtime
-
     def _write_managed_manifest(self, db_dir, info_hash=None):
         info_hash = info_hash or self.HASH
         (db_dir / "manifest.csv").write_text(
