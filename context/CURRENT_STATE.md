@@ -1,3 +1,27 @@
+## 2026-12-24 Queue drain safeguards — CI pending
+
+- Production log review established that submission had finished, but the
+  parallel Queue Supervisor remained active draining queued downloads and
+  entering Phase 3 Slow recovery.
+- The supervisor previously re-added uncached torrents that it had already
+  evicted for extremely slow progress. Phase 3 now performs cache-only checks;
+  uncached or repeatedly failing items are deferred in slow.md for manual
+  review rather than re-submitted for another long crawl.
+- Managed torrents stuck in Checking with unknown/non-positive size, zero
+  speed, and no progress now have a configurable 15-minute watchdog. The
+  magnet/state are persisted to stalled.md before a delete is attempted.
+  Known-size Checking and other protected states remain protected.
+- When all active slots are occupied only by out-of-scope torrents while
+  managed work remains queued, the supervisor reports the blocker and exits
+  after a configurable five-minute grace. It does not change out-of-scope
+  torrents.
+- New settings are wired through settings.json, dashboard Settings, and CLI
+  QueueConfig. Defaults: 15 minutes for unknown-size Checking and 5 minutes
+  for an unmanaged-slot blocker. Zero disables either watchdog.
+- Regression tests cover the new behaviors. GitHub Actions validation is
+  pending for the new commits. No live TorBox actions or local runtime
+  operations were performed by this code change.
+
 # Current State
 
 ## 2026-12-23 Final release gate — PASS
