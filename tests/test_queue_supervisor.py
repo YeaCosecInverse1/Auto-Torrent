@@ -426,7 +426,7 @@ class StrictQueueSafetyTests(unittest.TestCase):
 
             self.assertEqual(client.create_calls, [])
             self.assertEqual(summary["phase3_started"], 0)
-            self.assertEqual(summary["scoped_active"], 1)
+            self.assertEqual(summary["in_scope_active_slots"], 1)
             self.assertFalse(summary["all_drained"])
 
 if __name__ == "__main__":
