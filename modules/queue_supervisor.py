@@ -1280,6 +1280,10 @@ class TorBoxQueueSupervisor:
 
             status_parts.append(f"#{tid} {progress * 100:.1f}% @ {format_speed_bps(speed_bps)} ({tag})")
 
+        # Fold protected Checking diagnostics into the single queue summary.
+        status_parts.extend(checking_status_parts)
+        evicted_stalled_count += checking_evicted_count
+
         if long_eta_candidates:
             long_eta_candidates.sort(key=lambda tup: (tup[0], tup[1]))
             keep_limit = max(0, int(self.cfg.max_long_eta_slots))
