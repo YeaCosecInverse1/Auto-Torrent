@@ -1,25 +1,28 @@
-## 2026-12-24 Queue preservation safeguards — CI pending
+## 2026-12-24 Queue preservation safeguards — CI PASS
 
 - Screenshot: three active TorBox entries displayed Checking, 0 B/s, and
   -1 B total size; five queued at that screenshot moment. The screenshot was
   not reconciled to a fresh API inventory or local manifest. The displayed
   827 downloads ready count is not the queue backlog.
-- The submit log reported wave completion, with 1 cached addition, 14
-  uncached queued submissions, and 439 hashes already present in the account.
-  Queue completion is separate from submission completion.
-- Positive-speed long-ETA downloads are now retained. Long-ETA slot/timeout
-  settings only classify and warn; they do not delete a progressing download.
-- A normal 0 B/s stalled item requires a successful tracker reannounce and a
+- Submit log: wave completion with 1 cached addition, 14 uncached queued
+  submissions, and 439 hashes already present in the account. Submission
+  completion is separate from download completion.
+- Positive-speed long-ETA downloads are retained. Long-ETA slot/timeout
+  settings classify and warn; they do not delete progressing downloads.
+- Normal 0 B/s stalled items require a successful tracker reannounce and a
   full follow-up poll without progress before deletion is attempted.
 - Managed unknown-size Checking at 0 B/s has a separate configurable
   15-minute watchdog. Known-size Checking remains protected. All-drained and
-  Phase 3 logic now account for protected active downloads in scope.
+  Phase 3 logic count protected active downloads in scope.
 - Phase 3 remains cache-only for previously slow-evicted torrents. Uncached
   items are deferred in slow.md.
-- Regression tests now cover the new queue safeguards. A prior CI run failed
-  only because a test expected a summary key that was not returned. The
-  summary field and assertion were corrected; the latest full matrix is
-  pending. No local test execution is claimed.
+- GitHub Actions run #94 passed on final dashboard/documentation head
+  `f79b0c9b9f323f4e2b3e19c6af75c950f41e7f32`: Python 3.10, 3.11, 3.12,
+  and 3.13 each passed `compileall` and all 202 offline tests (808 test
+  executions total). Run URL:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51528151680.
+  This validates offline code/tests, not the user's live TorBox account or
+  local runtime.
 - No live TorBox operation or local runtime change was performed.
 
 # Current State

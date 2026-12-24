@@ -1,17 +1,21 @@
-## 2026-12-24 Queue preservation regression coverage — CI pending
+## 2026-12-24 Queue preservation regression coverage — PASS
 
 - Added regression tests for positive-speed Long-ETA retention, protected
   active downloads preventing a false drained/Phase 3 state, and both failed
   and successful tracker-reannounce paths before stalled deletion.
-- Fixed the queue summary to initialize Checking counters before first use,
-  include Checking diagnostics/counts, and expose in_scope_active_slots.
-- A prior Actions run failed on the test expecting the absent
-  in_scope_active_slots summary field. The code now exposes that field and
-  the test checks the exact returned key. The latest full matrix is pending.
-- The expanded suite is expected to contain 202 offline tests. No local test
-  execution is claimed. GitHub Actions is the validation gate.
-- All tests use temporary files, a fake clock, and mocked TorBox clients.
-  No live TorBox actions or runtime mutation were performed.
+- Fixed queue summary initialization and diagnostics for the Checking
+  watchdog, and exposed in_scope_active_slots for correct all-drained
+  accounting and regression assertions.
+- GitHub Actions run #94 passed on final dashboard/documentation head
+  `f79b0c9b9f323f4e2b3e19c6af75c950f41e7f32`: Python 3.10, 3.11, 3.12,
+  and 3.13 each passed `compileall` and all 202 offline tests (808 test
+  executions total). Run URL:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51528151680.
+  This validates offline code/tests, not the user's live TorBox account or
+  local runtime.
+- Tests use temporary files, a fake clock, and mocked TorBox clients. No live
+  TorBox actions or runtime mutation were performed. No local test execution
+  is claimed.
 
 # Test and Observation Results
 

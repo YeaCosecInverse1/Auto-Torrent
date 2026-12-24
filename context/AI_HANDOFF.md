@@ -3,7 +3,7 @@
 The user supplied a TorBox dashboard screenshot and a live submit/queue log.
 The screenshot showed three active downloads displaying Checking, 0 B/s, and
 -1 B total size, plus five queued downloads at that screenshot moment. The
-separate log showed the submitter had finished, while the Queue Supervisor
+separate log showed the submitter had finished while the Queue Supervisor
 was draining uncached work; several slow crawls had previously been deleted
 after being written to slow.md. The screenshot entries have not been matched
 to the current manifest or a fresh API inventory, so their managed status is
@@ -13,9 +13,8 @@ Current code changes on main:
 - Phase 3 is cache-only. Previously evicted uncached magnets are deferred in
   slow.md, never automatically re-added for another uncached crawl.
 - Positive-speed Long-ETA downloads are retained even when ETA exceeds the
-  preferred Long-ETA count or the configured warning threshold. Long-ETA
-  settings are now advisory; the timeout produces a warning rather than
-  deletion.
+  preferred Long-ETA count or configured warning threshold. Long-ETA settings
+  are advisory; timeout produces a warning rather than deletion.
 - A normal 0 B/s stalled torrent must first pass a successful TorBox tracker
   reannounce and then remain without progress for another polling interval
   before deletion is attempted. Failed reannounce is retried; the torrent is
@@ -23,26 +22,27 @@ Current code changes on main:
 - Managed unknown-size Checking states at 0 B/s and below 99.9% progress
   retain their separate configurable 15-minute watchdog. Known-size Checking
   and other protected states are not covered by that watchdog.
-- Phase 3 and all-drained checks now include every in-scope active slot, not
-  only normal unprotected downloads. Protected active downloads cannot make
-  the queue appear drained prematurely.
-- A real counter initialization ordering defect in step() was corrected.
-  Checking watchdog diagnostics and eviction counts are included in the
-  queue summary. TorBox state strings are normalized before comparison.
-- Tests added for positive-speed Long-ETA retention, protected active-slot
-  drain behavior, failed reannounce retention, and successful reannounce plus
-  follow-up observation. The test suite is expected to be 202 tests; CI is
-  pending after a prior run failed on a test expecting a missing summary key.
-  The code now returns in_scope_active_slots and the test asserts that exact
-  field.
-- Relevant current commits: 49646f4, e0e086a, 2f3bd87, 7086539, 9896dac,
-  943d6cf, 7474812, followed by the documentation commit for this handoff.
-- Do not claim this change passed until GitHub Actions completes the full
-  Python 3.10–3.13 matrix and compileall/test suite.
+- Phase 3 and all-drained checks include every in-scope active slot, not only
+  normal unprotected downloads. Protected active downloads cannot make the
+  queue appear drained prematurely.
+- Fixed counter initialization ordering in step(); Checking diagnostics and
+  eviction counts are included in the queue summary. TorBox state strings are
+  normalized before comparison.
+- Regression tests cover positive-speed Long-ETA retention, protected active
+  slot drain behavior, failed reannounce retention, and successful reannounce
+  plus follow-up observation.
+- GitHub Actions run #94 passed on final dashboard/documentation head
+  `f79b0c9b9f323f4e2b3e19c6af75c950f41e7f32`: Python 3.10, 3.11, 3.12,
+  and 3.13 each passed `compileall` and all 202 offline tests (808 test
+  executions total). Run URL:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51528151680.
+  This validates offline code/tests, not the user's live TorBox account or
+  local runtime.
+- Relevant code/test commits: 49646f4, e0e086a, 2f3bd87, 7086539, 9896dac,
+  943d6cf, 7474812. Dashboard/docs commit: f79b0c9.
 - No live TorBox submission, deletion, reannounce, queue control, tag change,
-  or local runtime operation was performed. These code changes take effect
-  only after the local checkout is updated and the running supervisor is
-  restarted.
+  or local runtime operation was performed. These changes take effect only
+  after the local checkout is updated and the running supervisor is restarted.
 
 # AI Handoff Memory — Auto-Torrent
 

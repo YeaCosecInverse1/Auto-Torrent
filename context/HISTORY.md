@@ -752,3 +752,17 @@
   checks it. The latest full four-version matrix remains pending.
 - No live TorBox submission, delete, reannounce, queue control, tag mutation,
   or local runtime operation occurred.
+
+
+## 2026-12-24 — Queue preservation matrix passed
+
+- GitHub Actions run #94 passed on final dashboard/documentation head
+  `f79b0c9b9f323f4e2b3e19c6af75c950f41e7f32`: Python 3.10, 3.11, 3.12,
+  and 3.13 each passed `compileall` and all 202 offline tests (808 test
+  executions total). Run URL:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51528151680.
+  This validates offline code/tests, not the user's live TorBox account or
+  local runtime.
+- Verified dashboard/settings wording and README safety guidance on the same
+  tested revision.
+- No live TorBox API calls or local runtime operations were performed.

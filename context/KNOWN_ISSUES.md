@@ -20,10 +20,14 @@
   items remain deferred in slow.md; they are not automatically re-added.
 - TorBox deletion removes the account torrent. slow.md/stalled.md preserve
   magnets and metadata, not partial download bytes.
-- GitHub Actions validation for the latest code/tests is pending. A previous
-  run failed on a test contract mismatch (missing in_scope_active_slots
-  summary key); that field and assertion are now aligned. No live TorBox
-  behavior has been tested.
+- GitHub Actions run #94 passed on final dashboard/documentation head
+  `f79b0c9b9f323f4e2b3e19c6af75c950f41e7f32`: Python 3.10, 3.11, 3.12,
+  and 3.13 each passed `compileall` and all 202 offline tests (808 test
+  executions total). Run URL:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51528151680.
+  This validates offline code/tests, not the user's live TorBox account or
+  local runtime.
+  No live TorBox behavior has been tested.
 
 # Known Issues and Risks
 
