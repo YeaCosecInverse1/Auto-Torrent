@@ -1,17 +1,18 @@
-## 2026-12-24 Queue supervisor strict-drain regression coverage — CI pending
+## 2026-12-24 Queue supervisor strict-drain regression coverage — PASS
 
-Code changes are committed on main; GitHub Actions has not yet been checked for
-the resulting final documentation/code head.
+Validation: GitHub Actions run #87 on commit
+5c91663e321956d77182211607b1422e6a7f9874.
 
-- Added tests for the managed unknown-size Checking watchdog, preservation of
+- Python 3.10, 3.11, 3.12, and 3.13 all passed compileall.
+- The full offline suite passed 198 tests on each Python version (792 total
+  test executions).
+- New cases cover the managed unknown-size Checking watchdog, preservation of
   known-size Checking, cache-only Phase 3 handling of uncached items, bounded
   cache-check errors, unmanaged active-slot blockers, and the blocker timeout.
 - Tests use temporary directories, a fake clock, and a mocked TorBox client.
   They do not contact TorBox or mutate the user's account.
-- No local test execution is claimed. The GitHub Actions offline test matrix is
-  the validation gate.
-- No live TorBox submission, deletion, reannounce, tag change, or queue control
-  was performed for this implementation.
+- No local test execution is claimed. No live TorBox submission, deletion,
+  reannounce, tag change, or queue control was performed.
 
 # Test and Observation Results
 

@@ -18,9 +18,10 @@
 - New settings are wired through settings.json, dashboard Settings, and CLI
   QueueConfig. Defaults: 15 minutes for unknown-size Checking and 5 minutes
   for an unmanaged-slot blocker. Zero disables either watchdog.
-- Regression tests cover the new behaviors. GitHub Actions validation is
-  pending for the new commits. No live TorBox actions or local runtime
-  operations were performed by this code change.
+- Regression tests cover the new behaviors. GitHub Actions run #87 passed on commit 5c91663e321956d77182211607b1422e6a7f9874:
+  all four Python versions (3.10–3.13) compiled successfully and passed all
+  198 offline tests (792 test executions total). No live TorBox actions or
+  local runtime operations were performed by this code change.
 
 # Current State
 

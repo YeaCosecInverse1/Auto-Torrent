@@ -723,6 +723,8 @@
   scope torrents are never changed in managed scope.
 - Added dashboard/CLI/settings wiring and offline regression cases using a
   fake clock and mocked TorBox client.
-- GitHub Actions validation is pending at the time of this entry. No local
-  test execution, live TorBox calls, queue control, deletion, reannounce,
-  submission, or tag mutation was performed.
+- GitHub Actions run #87 passed on commit
+  5c91663e321956d77182211607b1422e6a7f9874: Python 3.10–3.13 compileall
+  passed and 198 offline tests passed per version. No local test execution,
+  live TorBox calls, queue control, deletion, reannounce, submission, or tag
+  mutation was performed.

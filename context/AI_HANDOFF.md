@@ -27,8 +27,9 @@ Code changes on main:
   a83480b (queue logic), 37d5c92 (settings), 85cfde0 (CLI),
   2115852 (dashboard), b9fc31b/4ddf6da/bcfd171 (regression test work),
   61b2dd7 (README), followed by the context documentation commits.
-- GitHub Actions is the next validation gate. Do not claim this change passed
-  until the latest main commit has a successful four-version matrix.
+- GitHub Actions run #87 passed on commit
+  5c91663e321956d77182211607b1422e6a7f9874: Python 3.10–3.13 all compiled
+  and passed 198 offline tests each. This validates offline code/tests only.
 - Do not run any live TorBox queue control, delete, submit, reannounce, or tag
   sync. The user asked for a stricter implementation, not for mutation of
   current account downloads. The new code takes effect only after the user's

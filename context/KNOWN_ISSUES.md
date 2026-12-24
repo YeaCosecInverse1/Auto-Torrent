@@ -17,9 +17,10 @@
   only; uncached items and repeated cache-check errors are deferred in
   slow.md. This intentionally favors a finite supervised run over automatic
   attempts that may take days.
-- The implementation is code-reviewed and covered by offline regression tests,
-  but the new CI matrix is pending. No live TorBox behavior has been validated
-  for these changes yet.
+- The implementation passed GitHub Actions run #87 on Python 3.10–3.13:
+  compileall and all 198 offline tests passed on every version. These are
+  mocked/offline checks; no live TorBox behavior has been validated for these
+  changes.
 
 # Known Issues and Risks
 
