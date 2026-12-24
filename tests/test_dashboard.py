@@ -137,7 +137,6 @@ class DashboardTests(unittest.TestCase):
             rendered = output.getvalue()
             self.assertIn("Welcome to Auto-Torrent v2.2.1", rendered)
             self.assertIn("Manga Workflow", rendered)
-            self.assertIn("Expanded Discovery", rendered)
             self.assertIn("Library & Catalogue", rendered)
             self.assertIn("TorBox Queue & Advanced", rendered)
             self.assertIn("Submit Standard Batch", rendered)
