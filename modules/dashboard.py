@@ -89,7 +89,7 @@ class _Ui:
         first = self.paint(lines[0], tone) if tone else lines[0]
         print(prefix + first)
         for line in lines[1:]:
-            print(" " * (len(label) + 4) + self.paint(self.glyph["v"], self.MUTED) + " " + line)
+            print(" " * 23 + self.paint(self.glyph["v"], self.MUTED) + " " + line)
 
     def status(self, label: str, value: str, *, tone: str = "") -> None:
         self.value(label, value, tone=tone)
@@ -620,7 +620,11 @@ def _review_lazy_selected_plan(
         print(f"  Requested title: {requested!r}")
         print(f"  Release title:   {release!r}")
         print(f"  Info-hash:       {info_hash[:12]}")
-        answer = input_fn("Approve? [Y/n/a/</q] (Enter=Yes, a=approve all remaining, <=undo last approval): ").strip().lower()
+        answer = _prompt(
+            "Approve this title/release pair? (Y=yes, n=no, a=approve remaining, <=undo, q=quit)",
+            "y",
+            input_fn=input_fn,
+        ).strip().lower()
         if answer in ("", "y", "yes"):
             approved_indices.append(row_index)
         elif answer == "a":
