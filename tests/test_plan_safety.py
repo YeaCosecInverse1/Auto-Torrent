@@ -91,8 +91,8 @@ class PlanSafetyTests(unittest.TestCase):
             plan_dir = root / "database" / "discovery" / "manga"
             plan_dir.mkdir(parents=True)
             (plan_dir / "selected_plan.csv").write_text(
-                "media_title,language,info_hash,manga_archive_verified,manga_archive_formats\\n"
-                + f"Discovery,english_verified,{h2},true,.cbz\\n",
+                "media_title,language,info_hash,manga_archive_verified,manga_archive_formats\n"
+                + f"Discovery,english_verified,{h2},true,.cbz\n",
                 encoding="utf-8",
             )
             manifest = db_dir / "manifest.csv"
@@ -135,14 +135,14 @@ class PlanSafetyTests(unittest.TestCase):
             plan_dir.mkdir(parents=True)
             plan = plan_dir / "selected_plan.csv"
             plan.write_text(
-                "media_title,language,info_hash,manga_archive_verified,manga_archive_formats\\n"
-                + f"Discovery,english_verified,{h1},true,.cbr\\n",
+                "media_title,language,info_hash,manga_archive_verified,manga_archive_formats\n"
+                + f"Discovery,english_verified,{h1},true,.cbr\n",
                 encoding="utf-8",
             )
             discovery_manifest = db_dir / "discovery_submit" / "manifest-test.csv"
             discovery_manifest.parent.mkdir(parents=True)
             discovery_manifest.write_text(
-                "approved,info_hash\\nyes," + h1 + "\\n",
+                "approved,info_hash\nyes," + h1 + "\n",
                 encoding="utf-8",
             )
             selected, source = load_submission_tag_selection(

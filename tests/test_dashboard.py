@@ -179,7 +179,7 @@ class DashboardTests(unittest.TestCase):
             paths = AutoTorrentPaths.discover(td)
             manifest = paths.media_db_dir("manga") / "manifest.csv"
             manifest.parent.mkdir(parents=True, exist_ok=True)
-            manifest.write_text("approved,info_hash\\nyes,abc\\n", encoding="utf-8")
+            manifest.write_text("approved,info_hash\nyes,abc\n", encoding="utf-8")
             with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
                 _submit_standard_batch(paths, Settings(), lambda _prompt: "y")
             self.assertEqual(run_cli.call_count, 2)
@@ -192,7 +192,7 @@ class DashboardTests(unittest.TestCase):
             paths = AutoTorrentPaths.discover(td)
             plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
             plan.parent.mkdir(parents=True, exist_ok=True)
-            plan.write_text("media_title,info_hash\\nExample,abc\\n", encoding="utf-8")
+            plan.write_text("media_title,info_hash\nExample,abc\n", encoding="utf-8")
             with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
                 _submit_discovery_plan(paths, Settings(), lambda _prompt: "y")
             self.assertEqual(run_cli.call_count, 2)
@@ -204,7 +204,7 @@ class DashboardTests(unittest.TestCase):
             paths = AutoTorrentPaths.discover(td)
             plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
             plan.parent.mkdir(parents=True, exist_ok=True)
-            plan.write_text("media_title,info_hash\\nExample,abc\\n", encoding="utf-8")
+            plan.write_text("media_title,info_hash\nExample,abc\n", encoding="utf-8")
             with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
                 _sync_manga_tags(paths, lambda _prompt: "y")
             self.assertEqual(run_cli.call_count, 2)
@@ -217,7 +217,7 @@ class DashboardTests(unittest.TestCase):
             paths = AutoTorrentPaths.discover(td)
             state = paths.media_db_dir("manga") / "state" / "candidates.json"
             state.parent.mkdir(parents=True, exist_ok=True)
-            state.write_text('{"entries":{"one":{"done":true}}}\\n', encoding="utf-8")
+            state.write_text('{"entries":{"one":{"done":true}}}\n', encoding="utf-8")
             backup = _backup_candidates_checkpoint(paths)
             self.assertIsNotNone(backup)
             assert backup is not None
