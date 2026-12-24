@@ -318,52 +318,50 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
 def _show_workflow_guide(paths: AutoTorrentPaths, cfg: Settings) -> None:
     print(f"""
 ========================================================================
-  FRESH BATCH WORKFLOW GUIDE (NEW LIST -> TORBOX IN 5 CLEAN STEPS)
+  AUTOTORRENT OPERATING GUIDE
 ========================================================================
 
-1. Drop your new manga list inside:
-     {paths.media_list_dir('manga')}/my-new-list.txt
-   Format: One series per line, English & Romaji separated by |
+NORMAL BATCH WORKFLOW
+
+1. Put your manga list in:
+     {paths.media_list_dir('manga')}/list.md
+   One title per line. Optional aliases use:
      Goodnight Punpun | Oyasumi Punpun
-     Chainsaw Man
 
-2. Confirm your TorBox API key is saved at:
-     {paths.auth_dir}/torbox.key   (chmod 600, auto-enforced by start.sh)
+2. Open Batch Operations -> Run / Resume Batch.
+   Choose the list. The runner fetches candidates and exports the local
+   manifest. It does not submit anything just by starting or finishing fetch.
 
-3. In the dashboard, open:
-      Acquisition & Workflow → 5. Fresh Batch Wizard
-   Or use the CLI:
-      ./start.sh manga fetch lists/manga/my-new-list.txt --resume
-      ./start.sh manga export
+3. If you press Ctrl+C, start the same Batch Runner again and choose the
+   same list. Resume is automatic. Completed title records whose input and
+   scan fingerprints still match are skipped. The first unfinished or
+   changed title is processed again. An interrupted title may restart from
+   its beginning; resume is per title, not per individual network request.
 
-4. Triage any `review` items through:
-      Acquisition & Workflow → 4. Review & Triage Queue
-   (e.g., approve cached trailing updates like Chainsaw Man v21-22).
+4. Open Batch Operations -> Review & Triage. Inspect candidates and approve
+   only releases you actually want. Then use Export & Audit if you changed
+   review decisions and need to rebuild the output.
 
-5. Launch Smart Wave Submit + Parallel Queue Supervisor through:
-      TorBox Operations → 1. Smart Submitter & Queue Supervisor
-   Or use tmux and the CLI:
-     tmux new -s autotorrent
-     cd "{paths.base_dir}"
-     ./start.sh manga submit --repeat
-     (Pass --dry-run anytime to preview without sending requests.)
+5. The Batch Runner can offer a TorBox dry-run preview after export. A live
+   submission requires a second, separate confirmation after that preview.
+   Pressing Enter at either confirmation defaults to NO.
 
-   What `--repeat` now does in PARALLEL:
-     a) Wave Thread: Refreshes `mylist` -> grabs cached (0 slots) -> queues up to {cfg.max_uncached}
-        uncached (`seed={cfg.torbox_seed_mode}`) -> wakes right on its {cfg.cooldown_minutes}m cooldown clock.
-     b) Queue Thread: Fills up to {cfg.target_active_slots} TorBox slots. Long-ETA
-        thresholds are advisory: a torrent with positive speed is NEVER deleted just
-        because its ETA is high or it exceeds the preferred Long-ETA count.
-        A 0 B/s stall must pass a successful tracker reannounce and a follow-up
-        no-progress poll before the supervisor attempts deletion. Managed unknown-size
-        Checking at 0 B/s has its own {cfg.checking_unknown_size_timeout_minutes:g}m watchdog.
-        Recovery magnets are written to `{cfg.slow_filename}` / `{cfg.stalled_filename}`.
-     c) Phase 3 (only after all in-scope active and queued downloads finish):
-        Checks `{cfg.slow_filename}` for cache hits only. It NEVER re-adds an uncached
-        torrent that was already evicted for slow progress; uncached items are deferred.
+OTHER OPERATIONS
 
-   Run Queue Supervisor standalone anytime:
-     ./start.sh queue run   (pass --execute to run live)
+- Discovery & Intelligence: separate read-only cross-source research. It
+  creates a selected plan; it is not required for the normal Batch Runner.
+- TorBox Operations -> Manga Tag Reconciliation: preview exact-hash tag
+  changes first; apply only after checking the report. It uses the current
+  Discovery selected plan, not an arbitrary search result.
+- System & Configuration -> Doctor & Cache Tools: diagnostics and cache
+  inspection. Cache clearing is a separate explicit action.
+- Queue Supervisor: inspect queue state first; live recovery actions require
+  an explicit confirmation.
+
+RESUME STATE
+  Per-title fetch checkpoints:
+    {paths.media_db_dir('manga') / 'state' / 'candidates.json'}
+  Do not delete database/, cache/, or auth/ to "fix" a stalled run.
 ========================================================================
 """)
 
@@ -703,7 +701,7 @@ def run_dashboard(
                 print(f"File not found: {lp}")
                 continue
             tb_chk = _confirm("Run TorBox cache + file-tree check during fetch?", True, input_fn=input_fn)
-            print(f"\n[Fresh Batch] Starting resumable fetch: {lp.name}")
+            print(f"\n[Batch Runner] Starting resumable fetch: {lp.name}")
             print(f"[Fresh Batch] TorBox cache + file-tree checks: {'ON' if tb_chk else 'OFF'}")
             print("[Fresh Batch] This fetch stage does not submit torrents to TorBox.")
             rc = plugin.fetch(lp, paths, cfg, resume=True, torbox_check=tb_chk)
@@ -768,16 +766,6 @@ def run_dashboard(
                     execute=True,
                     **submit_options,
                 )
-
-        elif choice == "2":
-            lp = _pick_list_file(paths, active_media, cfg.default_manga_list, input_fn)
-            if not lp or not lp.is_file():
-                print(f"File not found: {lp}")
-                continue
-            resume = _confirm("Resume (skip already fetched entries)?", True, input_fn=input_fn)
-            refresh = _confirm("Refresh coverage (Pass 3 updates + file-tree on existing entries)?", False, input_fn=input_fn)
-            tb_chk = _confirm("Check TorBox cache & file trees?", True, input_fn=input_fn)
-            plugin.fetch(lp, paths, cfg, resume=resume, refresh_coverage=refresh, torbox_check=tb_chk)
 
         elif choice == "3":
             plugin.export(paths, cfg)
