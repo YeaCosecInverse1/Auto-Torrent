@@ -715,10 +715,46 @@ def run_dashboard(
             if _confirm("Open Review & Triage now?", False, input_fn=input_fn):
                 _review_menu(paths, active_media, input_fn)
             if _confirm(
-                f"Start LIVE repeating wave submission ({cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown, parallel queue={'ON' if cfg.manage_queue_during_cooldown else 'OFF'})? This changes your TorBox account.",
+                "Preview this batch for TorBox submission? Dry-run only; no account changes.",
                 False,
                 input_fn=input_fn,
             ):
+                submit_options = {
+                    "mode": "smart",
+                    "repeat": True,
+                    "max_uncached": cfg.max_uncached,
+                    "cooldown_minutes": cfg.cooldown_minutes,
+                    "max_batches": cfg.max_batches,
+                    "include_addons": cfg.include_addons,
+                    "include_backups": cfg.include_backups,
+                    "check_mylist": cfg.check_mylist,
+                    "precheck_cache": cfg.precheck_cache,
+                    "submit_delay": cfg.submit_delay,
+                    "uncached_delay": cfg.uncached_delay,
+                    "torbox_seed_mode": cfg.torbox_seed_mode,
+                    "manage_queue": cfg.manage_queue_during_cooldown,
+                    "drain_queue": cfg.drain_queue_after_waves,
+                    "queue_config": _queue_cfg_from_settings(cfg),
+                    "queue_lock_path": paths.queue_lock_path(),
+                    "trackers_path": paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
+                }
+                preview_rc = run_submit_waves(
+                    paths.media_db_dir(active_media),
+                    lock_path=paths.media_lock_path(active_media),
+                    log_dir=paths.logs_dir,
+                    execute=False,
+                    **submit_options,
+                )
+                if preview_rc != 0:
+                    print(f"[Batch Runner] Preview failed (exit={preview_rc}); no live submission was started.")
+                    continue
+                if not _confirm(
+                    "The dry-run completed. Submit this batch LIVE to TorBox now?",
+                    False,
+                    input_fn=input_fn,
+                ):
+                    print("[Batch Runner] Live submission cancelled. No TorBox submissions were made.")
+                    continue
                 try:
                     tkey = resolve_secret("TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir)
                 except FileNotFoundError as exc:
@@ -729,24 +765,8 @@ def run_dashboard(
                     lock_path=paths.media_lock_path(active_media),
                     log_dir=paths.logs_dir,
                     torbox_key=tkey,
-                    mode="smart",
                     execute=True,
-                    repeat=True,
-                    max_uncached=cfg.max_uncached,
-                    cooldown_minutes=cfg.cooldown_minutes,
-                    max_batches=cfg.max_batches,
-                    include_addons=cfg.include_addons,
-                    include_backups=cfg.include_backups,
-                    check_mylist=cfg.check_mylist,
-                    precheck_cache=cfg.precheck_cache,
-                    submit_delay=cfg.submit_delay,
-                    uncached_delay=cfg.uncached_delay,
-                    torbox_seed_mode=cfg.torbox_seed_mode,
-                    manage_queue=cfg.manage_queue_during_cooldown,
-                    drain_queue=cfg.drain_queue_after_waves,
-                    queue_config=_queue_cfg_from_settings(cfg),
-                    queue_lock_path=paths.queue_lock_path(),
-                    trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
+                    **submit_options,
                 )
 
         elif choice == "2":
