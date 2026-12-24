@@ -1180,6 +1180,8 @@ class TorBoxQueueSupervisor:
                 if prog_advanced:
                     tr["zero_speed_since"] = None
                     tr["reannounced_stalled"] = False
+                    tr["stalled_reannounce_ok_epoch"] = 0.0
+                    tr["stalled_reannounce_attempt_epoch"] = 0.0
                 elif tr.get("zero_speed_since") is None:
                     tr["zero_speed_since"] = now
 
@@ -1191,20 +1193,45 @@ class TorBoxQueueSupervisor:
                     f"#{tid} {progress * 100:.1f}% @ 0 B/s (stalled {stalled_elapsed / 60:.1f}/{active_stall_limit / 60:.1f}m)"
                 )
 
-                if stalled_elapsed >= (active_stall_limit / 2.0) and not tr.get("reannounced_stalled"):
-                    if execute and tid:
+                reannounce_ok_epoch = _safe_float(tr.get("stalled_reannounce_ok_epoch"), 0.0)
+                poll_grace = max(5.0, float(self.cfg.poll_seconds))
+                if stalled_elapsed >= (active_stall_limit / 2.0) and reannounce_ok_epoch <= 0:
+                    last_attempt_epoch = _safe_float(tr.get("stalled_reannounce_attempt_epoch"), 0.0)
+                    if execute and tid and (
+                        last_attempt_epoch <= 0 or now - last_attempt_epoch >= poll_grace
+                    ):
+                        tr["stalled_reannounce_attempt_epoch"] = now
                         r_res = self.client.control_torrent(tid, "reannounce")
                         if r_res.get("outcome") == "ok":
+                            tr["stalled_reannounce_ok_epoch"] = now
+                            tr["reannounced_stalled"] = True
+                            reannounce_ok_epoch = now
                             reannounced_count += 1
-                            self._log(f"  [queue-reannounce] Stalled #{tid} {name} ({stalled_elapsed / 60:.1f}m @ 0 B/s)")
-                    tr["reannounced_stalled"] = True
+                            self._log(
+                                f"  [queue-reannounce] Stalled #{tid} {name} "
+                                f"({stalled_elapsed / 60:.1f}m @ 0 B/s)"
+                            )
+                        else:
+                            tr["reannounced_stalled"] = False
+                            self._log(
+                                f"  [queue-reannounce-retry] Stalled #{tid} {name}: "
+                                f"TorBox did not confirm reannounce "
+                                f"({r_res.get('error')} {r_res.get('detail')}); retained."
+                            )
 
-                if stalled_elapsed >= active_stall_limit:
+                reannounce_followup_observed = (
+                    reannounce_ok_epoch > 0
+                    and now - reannounce_ok_epoch >= poll_grace
+                )
+                if stalled_elapsed >= active_stall_limit and reannounce_followup_observed:
                     ok_del = self._evict_torrent(
                         it,
                         ih,
                         category="stalled",
-                        reason=f"0 B/s for {stalled_elapsed / 60:.1f}m",
+                        reason=(
+                            f"0 B/s for {stalled_elapsed / 60:.1f}m after a successful "
+                            "tracker reannounce and a follow-up no-progress observation"
+                        ),
                         avg_speed_bps=0.0,
                         size_bytes=eff_size,
                         progress=progress,
@@ -1217,10 +1244,17 @@ class TorBoxQueueSupervisor:
                             phase3_active_count = max(0, phase3_active_count - 1)
                         else:
                             eligible_normal_active_count = max(0, eligible_normal_active_count - 1)
+                elif stalled_elapsed >= active_stall_limit:
+                    status_parts.append(
+                        f"#{tid} stalled at 0 B/s but retained pending successful reannounce "
+                        "and follow-up observation"
+                    )
                 continue
 
             tr["zero_speed_since"] = None
             tr["reannounced_stalled"] = False
+            tr["stalled_reannounce_ok_epoch"] = 0.0
+            tr["stalled_reannounce_attempt_epoch"] = 0.0
 
             recent = list(tr.get("recent_speeds") or [])
             recent.append(speed_bps)
