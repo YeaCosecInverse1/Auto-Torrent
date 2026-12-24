@@ -650,6 +650,44 @@ the candidates that survive the planner and manual review.
 The scan records source health and continues where possible. A source failure
 does not prove that no release exists. Retry later or run the doctor.
 
+### TorBox submission finished, but the supervisor keeps running
+
+A completed submission wave means TorBox accepted the requests. It does not
+mean the queued downloads have finished. After the last wave, the Queue
+Supervisor may continue draining the account's active and queued downloads.
+
+The supervisor uses managed scope by default. It only changes torrents whose
+info-hashes are in the approved manifest, submission journal, or its own
+eviction records. Other active TorBox downloads can consume account slots
+without being eligible for the supervisor to modify.
+
+Current strict queue safeguards:
+
+- A managed torrent in a Checking state with an unknown/non-positive size and
+  zero download speed receives a 15-minute no-progress grace period. After
+  that, its magnet and state are saved to stalled.md before the supervisor
+  attempts removal. Known-size checking and other protected states remain
+  protected.
+- When all active slots are occupied only by out-of-scope downloads while
+  managed work is still queued, the supervisor waits five minutes by default,
+  then exits with a blocker message. It does not pause or delete those
+  out-of-scope downloads.
+- Phase 3 checks previously slow items for a TorBox cache hit only. An
+  uncached item remains recorded in slow.md; it is not re-added for another
+  potentially multi-day download. Cached-only checks that return other errors
+  are bounded to three attempts before being deferred for review.
+
+The two timeout values are editable in Settings:
+checking_unknown_size_timeout_minutes (default 15) and
+unmanaged_blocker_timeout_minutes (default 5). Setting either value to
+0 disables that watchdog. The older recover_slow_after_drain option now
+means cache-only recovery, not uncached re-submission.
+
+A controlled exit with queued items means the supervisor stopped waiting; the
+items remain on TorBox. It does not mean those downloads completed. Inspect
+queue_state.json, slow.md, and stalled.md before deciding what to retry
+manually.
+
 ---
 
 ## 13. Importing older Manga Finder data
