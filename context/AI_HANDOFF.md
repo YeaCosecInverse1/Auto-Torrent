@@ -1,3 +1,39 @@
+## Latest production blocker fix — Queue Supervisor strict drain (2026-12-24)
+
+The user supplied a live-run log and TorBox dashboard screenshot. Submission
+waves had completed, but the Queue Supervisor kept draining. The log showed
+two torrents evicted into slow.md at roughly 14–27 KiB/s with ETAs measured
+in many hours, while the dashboard showed three active Checking entries at
+0 B/s and -1 B total size. The screenshot's hashes/state have not been
+reconciled to a live API response or the local manifest.
+
+Code changes on main:
+- modules/queue_supervisor.py: Phase 3 is cache-only. Slow items previously
+  evicted for poor speed are never re-added uncached. Uncached items are
+  recorded as deferred_uncached; repeated cache-check errors are capped at
+  three attempts and deferred.
+- Managed unknown-size Checking states with zero speed and no progress receive
+  a configurable 15-minute grace from first supervisor observation; state
+  and magnet are journaled to stalled.md before a delete attempt. Known-size
+  Checking and other protected states remain protected.
+- If all active slots are occupied only by out-of-scope torrents while managed
+  work remains queued, the supervisor waits five minutes by default and exits
+  without modifying those out-of-scope torrents.
+- New settings are wired through modules/settings.py, auto_torrent.py, and
+  modules/dashboard.py. Both watchdogs accept 0 to disable.
+- Tests are in tests/test_queue_supervisor.py. They use mock clients and a fake
+  clock. No live TorBox actions were performed.
+- Relevant commits:
+  a83480b (queue logic), 37d5c92 (settings), 85cfde0 (CLI),
+  2115852 (dashboard), b9fc31b/4ddf6da/bcfd171 (regression test work),
+  61b2dd7 (README), followed by the context documentation commits.
+- GitHub Actions is the next validation gate. Do not claim this change passed
+  until the latest main commit has a successful four-version matrix.
+- Do not run any live TorBox queue control, delete, submit, reannounce, or tag
+  sync. The user asked for a stricter implementation, not for mutation of
+  current account downloads. The new code takes effect only after the user's
+  local checkout is updated and a new run begins.
+
 # AI Handoff Memory — Auto-Torrent
 
 ## Final release decision — 2026-12-23
