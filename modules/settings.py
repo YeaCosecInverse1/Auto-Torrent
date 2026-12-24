@@ -79,6 +79,8 @@ class Settings:
     long_eta_exempt_speed_kib: int = 4096
     slow_ignore_above_progress: float = 0.90
     slow_recovery_stalled_minutes: float = 15.0
+    checking_unknown_size_timeout_minutes: float = 15.0
+    unmanaged_blocker_timeout_minutes: float = 5.0
     queue_scope: str = "managed"
     trackers_file: str = "database/trackers.txt"
     slow_filename: str = "slow.md"
@@ -138,6 +140,10 @@ class Settings:
             raise ValueError("slow_ignore_above_progress must be between 0.0 and 1.0")
         if not (1.0 <= float(self.slow_recovery_stalled_minutes) <= 1440.0):
             raise ValueError("slow_recovery_stalled_minutes must be between 1 and 1440")
+        if not (0.0 <= float(self.checking_unknown_size_timeout_minutes) <= 1440.0):
+            raise ValueError("checking_unknown_size_timeout_minutes must be between 0 and 1440 (0 disables the watchdog)")
+        if not (0.0 <= float(self.unmanaged_blocker_timeout_minutes) <= 1440.0):
+            raise ValueError("unmanaged_blocker_timeout_minutes must be between 0 and 1440 (0 disables the early exit)")
         if self.queue_scope not in ("managed", "all"):
             raise ValueError("queue_scope must be 'managed' or 'all'")
         _validate_plain_filename(self.slow_filename, "slow_filename")
