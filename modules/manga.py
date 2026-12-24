@@ -2208,6 +2208,16 @@ class MangaPlugin(MediaPlugin):
 
         prog = load_progress(prog_path)
         done_hashes = extract_completed_hashes(prog)
+        unknown_submissions = []
+        for item in prog.get("submitted", []):
+            if not isinstance(item, dict) or item.get("status") != "submission_outcome_unknown":
+                continue
+            info_hash = normalize_info_hash(str(item.get("info_hash", "")))
+            unknown_submissions.append({
+                "info_hash": info_hash,
+                "title": str(item.get("title") or item.get("manga") or info_hash or "Unknown title"),
+                "error": str(item.get("error") or ""),
+            })
 
         approved_total = review_total = remaining_cached = remaining_uncached = 0
         if manifest_path.is_file():
@@ -2244,6 +2254,7 @@ class MangaPlugin(MediaPlugin):
             "lists": lists,
             "fetched_series": fetched_count,
             "submitted_done": len(done_hashes),
+            "unknown_submissions": unknown_submissions,
             "approved_total": approved_total,
             "review_waiting": review_total,
             "remaining_cached": remaining_cached,
