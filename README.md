@@ -181,14 +181,13 @@ default.
 
 Discovery is useful when you want a more detailed cross-source plan.
 
-From the dashboard choose **2. Discovery & Intelligence → 1. Discovery
-Intelligence**. It asks:
+From the dashboard choose **1. Manga Workflow → 2. Expanded Discovery**. It asks:
 
 1. `manga` or `anime`;
 2. which list file to scan;
 3. whether to include optional Sukebei results;
 4. whether to use configured Prowlarr indexers;
-5. whether to start the read-only scan.
+5. whether to resume matching saved results or perform a fresh re-scan;\n6. whether to start the read-only scan.
 
 The selected media type is enforced at source and candidate level. Nyaa and
 Tokyo Toshokan use their manga/anime categories, Prowlarr receives the
