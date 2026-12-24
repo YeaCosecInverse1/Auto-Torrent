@@ -146,10 +146,10 @@ class StrictQueueSafetyTests(unittest.TestCase):
     def _write_managed_manifest(self, db_dir, info_hash=None):
         info_hash = info_hash or self.HASH
         (db_dir / "manifest.csv").write_text(
-            f"info_hash,approved\\n{info_hash},yes\\n",
+            f"info_hash,approved\n{info_hash},yes\n",
             encoding="utf-8",
         )
-        (db_dir / "progress.json").write_text('{"submitted": []}\\n', encoding="utf-8")
+        (db_dir / "progress.json").write_text('{"submitted": []}\n', encoding="utf-8")
 
     def test_managed_unknown_size_checking_is_evicted_after_no_progress_grace(self):
         with tempfile.TemporaryDirectory() as td:
