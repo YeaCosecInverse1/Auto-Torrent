@@ -201,8 +201,8 @@ class DashboardTests(unittest.TestCase):
             selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
             selected_plan.parent.mkdir(parents=True)
             selected_plan.write_text(
-                "media_title,title,info_hash\\n"
-                "Example Manga,Example Manga v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n",
+                "media_title,title,info_hash\n"
+                "Example Manga,Example Manga v01,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n",
                 encoding="utf-8",
             )
             with patch("modules.dashboard._run_discovery", return_value=True), patch(

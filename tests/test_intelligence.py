@@ -1673,7 +1673,7 @@ class DiscoveryWorkflowTests(unittest.TestCase):
                 }
                 return []
 
-            with patch.object(engine, "_resolve_metadata", return_value={"matched": False}), \\
+            with patch.object(engine, "_resolve_metadata", return_value={"matched": False}), \
                  patch.object(engine, "_search_one", side_effect=no_source_results):
                 out = engine.scan(
                     media_list, "manga", include_sukebei=False,
