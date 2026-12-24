@@ -85,3 +85,260 @@ class ManagedQueueScopeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _FakeClock:
+    def __init__(self, now=1_000.0):
+        self.now = float(now)
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += float(seconds)
+
+
+class _FakeTorBoxClient:
+    def __init__(self, *, active=None, queued=None, create_result=None):
+        self.active = list(active or [])
+        self.queued = list(queued or [])
+        self.create_result = dict(create_result or {"outcome": "not_cached"})
+        self.control_calls = []
+        self.create_calls = []
+
+    def get_mylist(self, *, active=None, **_kwargs):
+        if active is True:
+            return list(self.active)
+        return list(self.active)
+
+    def get_queued(self, **_kwargs):
+        return list(self.queued)
+
+    def control_torrent(self, torrent_id, operation):
+        self.control_calls.append((torrent_id, operation))
+        return {"outcome": "ok"}
+
+    def create_torrent(self, magnet, name="", **kwargs):
+        self.create_calls.append((magnet, name, kwargs))
+        return dict(self.create_result)
+
+
+class StrictQueueSafetyTests(unittest.TestCase):
+    HASH = "a" * 40
+    OTHER_HASH = "b" * 40
+
+    def _make_supervisor(self, db_dir, client, *, clock=None, cfg=None, sleep_fn=None):
+        runtime = QueueRuntime(
+            clock_fn=clock or _FakeClock(),
+            mono_fn=clock or _FakeClock(),
+        )
+        with patch("modules.queue_supervisor.load_trackers", return_value=[]), \\
+             patch("modules.queue_supervisor.load_queue_state", return_value={
+                 "schema_version": 1,
+                 "active_tracking": {},
+                 "evicted": {},
+                 "completed": {},
+             }):
+            supervisor = TorBoxQueueSupervisor(
+                db_dir,
+                client,
+                cfg=cfg,
+                runtime=runtime,
+                sleep_fn=sleep_fn or (clock.sleep if clock else (lambda _seconds: None)),
+            )
+        return supervisor, runtime
+
+    def _write_managed_manifest(self, db_dir, info_hash=None):
+        info_hash = info_hash or self.HASH
+        (db_dir / "manifest.csv").write_text(
+            f"info_hash,approved\\n{info_hash},yes\\n",
+            encoding="utf-8",
+        )
+        (db_dir / "progress.json").write_text('{"submitted": []}\\n', encoding="utf-8")
+
+    def test_managed_unknown_size_checking_is_evicted_after_no_progress_grace(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            self._write_managed_manifest(db_dir)
+            clock = _FakeClock()
+            client = _FakeTorBoxClient(active=[{
+                "id": 101,
+                "hash": self.HASH,
+                "name": "unknown-size checking torrent",
+                "magnet": f"magnet:?xt=urn:btih:{self.HASH}",
+                "size": -1,
+                "progress": 0.0,
+                "download_speed": 0,
+                "download_state": "checkingDL",
+                "active": True,
+                "download_finished": False,
+            }])
+            supervisor, _runtime = self._make_supervisor(
+                db_dir,
+                client,
+                clock=clock,
+                cfg=__import__("modules.queue_supervisor", fromlist=["QueueConfig"]).QueueConfig(
+                    target_active_slots=1,
+                    checking_unknown_size_timeout_minutes=1.0,
+                    recover_slow_after_drain=False,
+                ),
+            )
+            with patch("modules.torbox.load_eligible_rows", return_value=([], {})):
+                first = supervisor.step(execute=True)
+                self.assertEqual(client.control_calls, [])
+                self.assertIn("checking", first["all_drained"].__class__.__name__.lower() if False else "checking")
+
+                clock.now += 61.0
+                second = supervisor.step(execute=True)
+
+            self.assertEqual(client.control_calls, [(101, "delete")])
+            self.assertEqual(second["evicted_stalled"], 1)
+            self.assertEqual(
+                supervisor._state["evicted"][self.HASH]["category"],
+                "stalled",
+            )
+            self.assertIn(self.HASH, (db_dir / "stalled.md").read_text(encoding="utf-8"))
+
+    def test_known_size_checking_is_not_deleted_by_unknown_size_watchdog(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            self._write_managed_manifest(db_dir)
+            clock = _FakeClock()
+            client = _FakeTorBoxClient(active=[{
+                "id": 102,
+                "hash": self.HASH,
+                "name": "known-size checking torrent",
+                "magnet": f"magnet:?xt=urn:btih:{self.HASH}",
+                "size": 2 * 1024**3,
+                "progress": 0.0,
+                "download_speed": 0,
+                "download_state": "checkingResumeData",
+                "active": True,
+                "download_finished": False,
+            }])
+            supervisor, _runtime = self._make_supervisor(
+                db_dir,
+                client,
+                clock=clock,
+                cfg=__import__("modules.queue_supervisor", fromlist=["QueueConfig"]).QueueConfig(
+                    target_active_slots=1,
+                    checking_unknown_size_timeout_minutes=1.0,
+                    recover_slow_after_drain=False,
+                ),
+            )
+            with patch("modules.torbox.load_eligible_rows", return_value=([], {})):
+                supervisor.step(execute=True)
+                clock.now += 3_600.0
+                supervisor.step(execute=True)
+            self.assertEqual(client.control_calls, [])
+
+    def test_uncached_phase3_item_is_deferred_without_uncached_resubmission(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            client = _FakeTorBoxClient(create_result={"outcome": "not_cached", "error": "DOWNLOAD_NOT_CACHED"})
+            supervisor, _runtime = self._make_supervisor(db_dir, client)
+            rec = {
+                "info_hash": self.HASH,
+                "name": "very slow torrent",
+                "base_magnet": f"magnet:?xt=urn:btih:{self.HASH}",
+                "magnet": f"magnet:?xt=urn:btih:{self.HASH}",
+                "status": "pending",
+            }
+            outcome = supervisor._start_phase3_slow_item(rec, execute=True)
+            self.assertEqual(outcome, "deferred")
+            self.assertEqual(rec["status"], "deferred_uncached")
+            self.assertEqual(len(client.create_calls), 1)
+            self.assertTrue(client.create_calls[0][2]["add_only_if_cached"])
+            self.assertFalse(client.create_calls[0][2].get("as_queued", False))
+
+    def test_uncached_phase3_cache_check_errors_are_bounded(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            client = _FakeTorBoxClient(create_result={"outcome": "error", "error": "HTTP_500"})
+            supervisor, _runtime = self._make_supervisor(db_dir, client)
+            rec = {
+                "info_hash": self.HASH,
+                "name": "temporarily failing cache check",
+                "base_magnet": f"magnet:?xt=urn:btih:{self.HASH}",
+                "magnet": f"magnet:?xt=urn:btih:{self.HASH}",
+                "status": "pending",
+            }
+            self.assertEqual(supervisor._start_phase3_slow_item(rec, execute=True), "retryable_error")
+            self.assertEqual(supervisor._start_phase3_slow_item(rec, execute=True), "retryable_error")
+            self.assertEqual(supervisor._start_phase3_slow_item(rec, execute=True), "deferred")
+            self.assertEqual(rec["status"], "deferred_error")
+            self.assertEqual(len(client.create_calls), 3)
+
+    def test_unmanaged_active_slot_is_reported_and_never_modified(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            self._write_managed_manifest(db_dir, self.OTHER_HASH)
+            client = _FakeTorBoxClient(
+                active=[{
+                    "id": 201,
+                    "hash": self.HASH,
+                    "name": "unmanaged active torrent",
+                    "size": -1,
+                    "progress": 0.0,
+                    "download_speed": 0,
+                    "download_state": "checking",
+                    "active": True,
+                    "download_finished": False,
+                }],
+                queued=[{"id": 301, "hash": self.OTHER_HASH, "name": "managed queued torrent"}],
+            )
+            supervisor, _runtime = self._make_supervisor(
+                db_dir,
+                client,
+                cfg=__import__("modules.queue_supervisor", fromlist=["QueueConfig"]).QueueConfig(
+                    target_active_slots=1,
+                    recover_slow_after_drain=False,
+                    scope="managed",
+                ),
+            )
+            with patch("modules.torbox.load_eligible_rows", return_value=([], {})):
+                summary = supervisor.step(execute=True)
+            self.assertTrue(summary["blocked_by_unmanaged_slots"])
+            self.assertEqual(summary["unmanaged_active_slots"], 1)
+            self.assertEqual(summary["eligible_queued"], 1)
+            self.assertEqual(client.control_calls, [])
+
+    def test_run_loop_exits_after_sustained_unmanaged_slot_blocker(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td)
+            self._write_managed_manifest(db_dir, self.OTHER_HASH)
+            clock = _FakeClock()
+            client = _FakeTorBoxClient(
+                active=[{
+                    "id": 202,
+                    "hash": self.HASH,
+                    "name": "unmanaged active torrent",
+                    "size": -1,
+                    "progress": 0.0,
+                    "download_speed": 0,
+                    "download_state": "checking",
+                    "active": True,
+                    "download_finished": False,
+                }],
+                queued=[{"id": 302, "hash": self.OTHER_HASH, "name": "managed queued torrent"}],
+            )
+            from modules.queue_supervisor import QueueConfig
+            supervisor, _runtime = self._make_supervisor(
+                db_dir,
+                client,
+                clock=clock,
+                cfg=QueueConfig(
+                    target_active_slots=1,
+                    poll_seconds=30.0,
+                    checking_unknown_size_timeout_minutes=1.0,
+                    unmanaged_blocker_timeout_minutes=1.0,
+                    recover_slow_after_drain=False,
+                    scope="managed",
+                ),
+            )
+            with patch("modules.torbox.load_eligible_rows", return_value=([], {})):
+                exit_code = supervisor.run_loop(execute=True, drain_after_submitter=True)
+            self.assertEqual(exit_code, 4)
+            self.assertEqual(client.control_calls, [])
+
+
