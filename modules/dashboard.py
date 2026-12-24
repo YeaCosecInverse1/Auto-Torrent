@@ -647,7 +647,7 @@ def run_dashboard(
                 "TorBox Operations",
                 [
                     ("1", "Smart Submitter & Queue Supervisor", "dry-run first; waves, drain and queue controls"),
-                    ("2", "Submit Current Selection", "preview first; explicit live confirmation"),
+                    ("2", "Submit Discovery Plan (advanced)", "separate cross-source plan; preview first"),
                     ("3", "Manga Tag Reconciliation", "exact-hash tag preview; apply only after review"),
                 ],
                 {"1": "5", "2": "13", "3": "12"},
@@ -902,28 +902,29 @@ def run_dashboard(
 
         elif choice == "12":
             print("\n=== TorBox Manga Tag Reconciliation ===")
-            selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
-            if not selected_plan.is_file():
-                print(f"No current discovery plan found: {selected_plan}")
-                print("Run option 10 first. No account changes were made.")
+            manifest = paths.media_db_dir("manga") / "manifest.csv"
+            if not manifest.is_file():
+                print(f"No approved manga manifest found: {manifest}")
+                print("Run Batch Operations -> Run / Resume Batch first. No account changes were made.")
                 continue
+            print(f"Selection: approved batch manifest ({manifest})")
             print("Step 1/2: preview exact-hash tag changes. This does not edit TorBox.")
             preview_rc = _run_cli(
-                paths, "manga", "tag-sync", str(selected_plan), "--remove-stale-manga-tag"
+                paths, "manga", "tag-sync", str(manifest), "--remove-stale-manga-tag"
             )
             if preview_rc == 0 and _confirm(
                 "Apply the previewed changes? This adds 'manga' to selected items and removes only that tag from stale items.",
                 False, input_fn=input_fn,
             ):
                 _run_cli(
-                    paths, "manga", "tag-sync", str(selected_plan),
+                    paths, "manga", "tag-sync", str(manifest),
                     "--remove-stale-manga-tag", "--execute"
                 )
             else:
                 print("Preview only. No TorBox tags were changed.")
 
         elif choice == "13":
-            print("\n=== Submit Current Intelligence Selection ===")
+            print("\n=== Submit Discovery Plan (advanced) ===")
             selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
             if not selected_plan.is_file():
                 print(f"No current discovery plan found: {selected_plan}")
