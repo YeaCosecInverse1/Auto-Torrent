@@ -1,3 +1,20 @@
+## 2026-12-25 Compact workflow progress fix — PR CI PASS, awaiting merge
+
+- PR #5 is open: https://github.com/YeaCosecInverse1/Auto-Torrent/pull/5
+- Branch: `fix/compact-workflow-progress`; current head:
+  `95672019b945667534b8dd01c4dff98676122eb0`.
+- Standard Batch fetch now routes resumed/fetched title status through
+  `ProgressDisplay`: in-place single-line TTY updates, no more than three
+  checkpoints in redirected output. End-of-run summary reports resumed,
+  searched, and issue totals.
+- Added compact path rendering and shortened long workflow, Discovery,
+  tag-sync, catalogue, submitter, and queue-supervisor status text.
+- Workflow run #51745333999 passed on Python 3.10–3.13: 238 offline tests
+  per version, plus `bash -n start.sh` and compileall:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745333999.
+- No local-terminal visual inspection or live TorBox/runtime operation.
+  Await merge, then user updates locally via `./start.sh`.
+
 ## 2026-12-25 Terminal UX / Advanced Settings update — merged
 
 - PR #2 merged: `ec29cecd37a624e03d1f302134ef2034dfd21bec`.
@@ -14,10 +31,8 @@
 - Standard Batch cache cleanup requires an exact typed confirmation; the
   Discovery hash-attested cache remains protected.
 - PR CI run #146 passed 223 offline tests on Python 3.10–3.13. Follow-up
-  main refinements bring the expected suite to 229 tests. Latest post-merge
-  workflow run #163 for `3436ec6ed2944586f0e0c3f337a076fcf8b904f1` is
-  pending due to runner scheduling; final post-merge verification remains
-  unconfirmed.
+  main verification run #164 for `b0ccfc8ec23b63dacf9abbfc63c14db0dc0c0e3b`
+  passed 229 offline tests per version, shell syntax, and compileall.
 - Local terminal appearance has not been visually checked on the HP ProBook.
   No runtime data or TorBox state was changed by the implementation.
 

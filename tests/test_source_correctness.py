@@ -8,6 +8,12 @@ from modules.intelligence import NyaaFamilySource, ResponseCache, language_from_
 
 
 class SourceCorrectnessTests(unittest.TestCase):
+    def test_standard_batch_uses_shared_bounded_progress_not_per_title_prints(self):
+        source = (Path(__file__).parents[1] / "modules" / "manga.py").read_text(encoding="utf-8")
+        self.assertIn('progress = ProgressDisplay("Standard Batch", total)', source)
+        self.assertIn('progress.update(idx, f"RESUMED · {display_name}")', source)
+        self.assertNotIn("_terminal_progress(idx, total)", source)
+
     def test_manga_title_marker_is_likely_not_verified(self):
         status, note = language_from_title("[English] Example Manga", "manga", "nyaa")
         self.assertEqual(status, "english_likely")

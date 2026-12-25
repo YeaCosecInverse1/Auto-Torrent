@@ -10,7 +10,7 @@ from typing import Any
 from .bencode import manga_archive_row_is_verified
 from .core import normalize_info_hash
 from .torbox import TorBoxClient
-from .terminal_ui import ProgressDisplay
+from .terminal_ui import ProgressDisplay, compact_path
 
 
 ALLOWED_ROLES = {"primary", "addon_range", "addon_single", "backup_high_seeders"}
@@ -164,18 +164,23 @@ def run_manga_tag_sync(
             discovery_state = base_dir / "database" / "discovery" / "manga" / "scan_state.json"
             if discovery_state.is_file():
                 stats = sync_from_discovery(base_dir, "manga")
-                print(f"[catalogue] Discovery imported: {stats}", flush=True)
+                print(
+                    "[catalogue] Discovery sync · "
+                    f"+{stats.get('series_added', 0):,}/{stats.get('series_updated', 0):,} series · "
+                    f"+{stats.get('releases_added', 0):,}/{stats.get('releases_updated', 0):,} releases · "
+                    f"{stats.get('not_found', 0):,} not found",
+                    flush=True,
+                )
             else:
-                print(f"[catalogue] No discovery scan state found yet: {discovery_state}", flush=True)
+                print("[catalogue] Discovery scan state not found yet.", flush=True)
         except Exception as exc:
             print(f"[WARN catalogue] Could not refresh discovery catalogue: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
     client = client or TorBoxClient(torbox_key)
     print("TorBox Manga Tag Reconciliation", flush=True)
-    print(f"Selection source: {selection_file} ({source_kind})", flush=True)
-    print(f"Approved/selected unique info-hashes: {len(selected):,}", flush=True)
-    print(f"Mode: {'LIVE EXECUTION' if execute else 'DRY RUN — no changes will be made'}", flush=True)
-    print(f"Stale-tag cleanup: {'ON (remove only this tag from non-selected torrents)' if remove_stale_tag else 'OFF (existing tags on non-selected torrents are left untouched)'}", flush=True)
+    print(f"Selection: {compact_path(selection_file, root=base_dir)} · {source_kind}", flush=True)
+    print(f"Selected hashes: {len(selected):,} · {'LIVE' if execute else 'DRY RUN'}", flush=True)
+    print(f"Stale-tag cleanup: {'ON · remove manga tag only' if remove_stale_tag else 'OFF · non-selected tags preserved'}", flush=True)
     if not selected:
         print("ERROR: The selection produced zero eligible info-hashes. Refusing to tag or untag anything.", file=sys.stderr)
         print("For discovery selected_plan.csv, check English-language filtering. For manifest.csv, ensure approved=yes rows exist.", file=sys.stderr)
@@ -336,16 +341,16 @@ def run_manga_tag_sync(
         rejected_path = output_dir / "tag_sync_rejected_selection_rows.txt"
         rejected_path.write_text("\n".join(rejected) + "\n", encoding="utf-8")
         print(f"Selection rows not eligible for automatic tagging: {len(rejected):,} (see {rejected_path})")
-    print(f"Full audit: {audit_path}")
-    print(f"Selected/keep list: {keep_path}")
-    print(f"Not in selection (cleanup review): {nonselected_path}")
-    print(f"Selected but not in account: {missing_path}")
+    print(
+        f"Reports saved · {compact_path(output_dir, root=base_dir)} · "
+        "audit, keep, non-selected, missing"
+    )
     if not execute:
         print(f"Dry-run complete. Re-run with --execute to apply tag changes. Exact-hash matches needing a tag: {counts['would_tag']:,}.")
         if remove_stale_tag:
             print(f"Stale 'manga' tags on non-selected torrents proposed for removal: {counts['would_remove_stale_tag']:,}.")
     else:
-        print("Live tag reconciliation complete. No torrents were deleted. Only tag arrays on selected/non-selected items were changed as requested.")
+        print("LIVE complete · tag arrays updated only; no torrents deleted.")
 
     # Persist both account membership and shared-cache state into the catalogue.
     if catalogue_db_path is not None:
@@ -379,8 +384,15 @@ def run_manga_tag_sync(
                 catalogue_db_path, snapshot_items, cache_map=cache_map,
                 tag_statuses=catalogue_tag_statuses,
             )
-            print(f"[catalogue] TorBox state saved: {summary}", flush=True)
-            print(f"[catalogue] JSON snapshot: {catalogue_db_path.with_suffix('.json')}", flush=True)
+            print(
+                "[catalogue] TorBox snapshot saved · "
+                f"{summary.get('account_items', 0):,} account items · "
+                f"{summary.get('matched_catalogue', 0):,} matched · "
+                f"{summary.get('cache_updated', 0):,} cache checks"
+                ,
+                flush=True,
+            )
+            print("[catalogue] JSON snapshot saved · manga_catalogue.json", flush=True)
         except Exception as exc:
             print(f"[WARN catalogue] TorBox snapshot could not be fully refreshed: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
     return 1 if counts["errors"] else 0

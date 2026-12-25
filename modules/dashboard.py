@@ -633,7 +633,14 @@ def _run_cli(paths: AutoTorrentPaths, *args: str) -> int:
         print(f"CLI entrypoint not found: {entrypoint}")
         return 2
     command = [sys.executable, str(entrypoint), *args]
-    print("\n$ ./start.sh " + " ".join(args), flush=True)
+    display = " ".join(str(part) for part in args[:2]) or "workflow"
+    if len(args) > 2:
+        display += " …"
+    mode = "LIVE" if "--execute" in args else (
+        "PREVIEW" if "submit" in args or "tag-sync" in args else ""
+    )
+    suffix = f" · {mode}" if mode else ""
+    print(f"\n$ Auto-Torrent {display}{suffix}", flush=True)
     try:
         completed = subprocess.run(command, cwd=paths.base_dir, check=False)
     except OSError as exc:

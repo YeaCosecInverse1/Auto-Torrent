@@ -1,3 +1,18 @@
+## 2026-12-25 — Compact verbose workflow progress and status output
+
+- PR #5 (`95672019b945667534b8dd01c4dff98676122eb0`) replaces the Standard
+  Batch per-title progress prints with the shared bounded progress reporter.
+- TTY progress updates in place; redirected output emits at most three
+  checkpoints. Added a concise resumed/searched/issues completion summary.
+- Added workspace-relative and shortened path formatting, and compacted
+  Discovery-submit, tag-sync, catalogue, command-echo, and queue-supervisor
+  status messages without changing operational or safety behavior.
+- Added regression tests for the Standard Batch progress path and compact
+  path formatting.
+- CI run #51745333999 passed shell syntax, compileall, and 238 offline tests
+  on each Python version 3.10–3.13. No local/live TorBox actions performed.
+- PR is awaiting merge; local use requires pulling the merged main branch.
+
 ## 2026-12-25 — Improve terminal UX and expose Advanced Settings
 
 - Merged PR #2 (`ec29cecd37a624e03d1f302134ef2034dfd21bec`) with a shared
@@ -15,8 +30,8 @@
   menu option 4. Added a visible Discovery-to-catalogue sync action.
 - Kept cache maintenance fail-safe: exact confirmation is required to clear
   only the Standard Batch cache; Discovery's hash-attested cache is retained.
-- PR baseline CI passed 223 tests on Python 3.10–3.13. Final post-merge
-  styling refinements are awaiting workflow run #163.
+- PR baseline CI passed 223 tests on Python 3.10–3.13. Main workflow run
+  #164 passed the post-merge refinements with 229 tests per Python version.
 
 ## 2026-12-24 — Harden terminal UX and approval prompts
 

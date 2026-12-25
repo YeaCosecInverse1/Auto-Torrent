@@ -1,3 +1,21 @@
+## 2026-12-25 Compact workflow progress fix — PASS
+
+PR #5, head `95672019b945667534b8dd01c4dff98676122eb0`, GitHub Actions
+run #51745333999:
+
+- `bash -n start.sh` passed.
+- `python -m compileall -q auto_torrent.py modules tests` passed.
+- All 238 offline tests passed independently on Python 3.10, 3.11, 3.12,
+  and 3.13 (952 test executions total).
+- Added regression coverage for the Standard Batch shared bounded progress
+  path and compact path formatting.
+- The first PR run exposed two tests coupled to the previous refusal wording;
+  the wording was adjusted to preserve the precise archive-evidence phrase,
+  then the full matrix passed.
+- No local terminal visual inspection, production scan, TorBox submission,
+  tag mutation, queue action, or runtime data mutation was performed.
+- Run URL: https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745333999.
+
 ## 2026-12-25 Terminal QoL / Advanced Settings
 
 ### Merged PR baseline — PASS
@@ -14,10 +32,9 @@ run #146:
 
 Main contains additional semantic log-colour tests, narrow-terminal progress
 width checks, and empty-catalogue progress checks. The expected offline suite
-is now 229 tests. Latest main workflow run #163 targets
-`3436ec6ed2944586f0e0c3f337a076fcf8b904f1` and is pending because a previous
-workflow job has not released its runner slot. These additions must not be
-reported as CI-passing until run #163 completes.
+is now 229 tests. Main workflow run #164 for
+`b0ccfc8ec23b63dacf9abbfc63c14db0dc0c0e3b` passed on Python 3.10–3.13:
+229 offline tests per version, shell syntax, and compileall.
 
 ## 2026-12-24 Terminal UX safety regression suite — PASS
 
