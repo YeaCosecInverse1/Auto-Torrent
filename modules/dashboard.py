@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -872,18 +873,58 @@ def _run_syntax_check(paths: AutoTorrentPaths) -> int:
 
 
 def _run_offline_test_suite(paths: AutoTorrentPaths) -> int:
-    """Run the repository's standard-library unittest suite from the dashboard."""
+    """Run tests quietly in the UI while preserving complete diagnostics in a log."""
     if not (paths.base_dir / "tests").is_dir():
         print("[TESTS] Test directory is missing; this checkout has no bundled test suite.")
         return 2
     command = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"]
     print("\n[TESTS] Running the offline regression suite. No TorBox actions are performed.")
     try:
-        result = subprocess.run(command, cwd=paths.base_dir, check=False)
+        result = subprocess.run(
+            command, cwd=paths.base_dir, check=False,
+            capture_output=True, text=True,
+        )
     except OSError as exc:
         print(f"[TESTS] Could not start test runner: {type(exc).__name__}: {exc}")
         return 2
-    print(f"[TESTS] {'PASS' if result.returncode == 0 else 'FAIL'} · exit code {result.returncode}")
+
+    stdout = str(getattr(result, "stdout", "") or "")
+    stderr = str(getattr(result, "stderr", "") or "")
+    combined = stdout + (("\n--- STDERR ---\n" + stderr) if stderr else "")
+    paths.logs_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    log_path = paths.logs_dir / f"offline-tests-{stamp}-{os.getpid()}.log"
+    try:
+        log_path.write_text(
+            "$ " + " ".join(command) + "\n\n" + combined,
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        print(f"[TESTS] Could not save the diagnostic log: {exc}")
+        log_path = None
+
+    test_match = re.search(r"Ran (\d+) tests? in ([0-9.]+s)", stdout)
+    test_summary = (
+        f"{test_match.group(1)} tests · {test_match.group(2)}"
+        if test_match else "test runner completed"
+    )
+    warning_count = len(re.findall(r"(?m)^ResourceWarning:", stderr))
+    if result.returncode == 0:
+        print(f"[TESTS] PASS · {test_summary}")
+        if warning_count:
+            print(
+                f"[TESTS] NOTE · {warning_count} ResourceWarning occurrence(s); "
+                "the full diagnostics were retained."
+            )
+        elif stderr.strip():
+            print("[TESTS] NOTE · stderr output was recorded for inspection.")
+    else:
+        print(f"[TESTS] FAIL · exit code {result.returncode}")
+        tail = (stdout + "\n" + stderr).splitlines()[-24:]
+        for line in tail:
+            print("  " + line)
+    if log_path is not None:
+        print(f"[TESTS] Diagnostic log: {log_path}")
     return int(result.returncode)
 
 
