@@ -996,8 +996,8 @@ def materialize_discovery_submit_plan(
             else "English-verified"
         )
         raise ValueError(
-            f"No {language_label} releases have matching inspected .cbr/.cbz evidence. "
-            "Nothing will be submitted; refresh Discovery and inspect selected_plan.csv."
+            f"No {language_label} releases with a matching inspected .cbr/.cbz file tree. "
+            "Nothing submitted; refresh Discovery and inspect selected_plan.csv."
         )
 
     out_dir = db_dir / "discovery_submit"
