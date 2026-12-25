@@ -49,6 +49,19 @@ class _Registry:
 
 
 class DashboardTests(unittest.TestCase):
+
+    def test_dashboard_panels_fit_terminal_width_and_use_box_borders(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            ui = _Ui()
+            ui.width = 64
+            ui.panel("Workspace Status", [("TorBox READY", ui.SUCCESS), ("Queue IDLE", ui.MUTED)])
+        lines = output.getvalue().splitlines()
+        self.assertEqual(len(lines), 4)
+        self.assertTrue(lines[0].startswith("  ╭─ WORKSPACE STATUS"))
+        self.assertTrue(lines[-1].startswith("  ╰"))
+        self.assertTrue(all(len(line) == 64 for line in lines))
+
     def test_discover_cli_accepts_isolated_output_directory(self):
         parser = build_parser(["manga"])
         args = parser.parse_args([
