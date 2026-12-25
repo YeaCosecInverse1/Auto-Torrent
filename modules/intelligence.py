@@ -63,6 +63,7 @@ from .release_parser import (
     parse_manga_release_name,
     title_claim_is_batch,
 )
+from .terminal_ui import ProgressDisplay
 
 
 DEFAULT_TIMEOUT = 20
@@ -2367,25 +2368,15 @@ class DiscoveryEngine:
                                stage="initializing", detail="Source adapters ready")
 
         scan_started = time.monotonic()
+        scan_progress = ProgressDisplay("Discovery", len(entries) + 1)
+        scan_progress.update(0, f"Preparing {len(entries):,} title(s)")
         for n, identity_entry in enumerate(identity_entries, 1):
             display, aliases = identity_entry.canonical, identity_entry.aliases
             search_aliases = safe_search_aliases(identity_entry)
             blocked_aliases = blocked_search_aliases(identity_entry)
             entry_key = identity_entry.record_id
             if entry_key in completed_map:
-                progress_interval = max(1, min(25, (len(entries) + 19) // 20))
-                if n == 1 or n % progress_interval == 0 or n == len(entries):
-                    bar_width = 22
-                    filled = int(bar_width * n / max(1, len(entries)))
-                    encoding = (getattr(sys.stdout, "encoding", None) or "").lower()
-                    full, empty = ("━", "─") if "utf" in encoding or encoding in ("", "unknown") else ("#", "-")
-                    bar = full * filled + empty * (bar_width - filled)
-                    if sys.stdout.isatty() and not os.environ.get("NO_COLOR") and os.environ.get("TERM") != "dumb":
-                        bar = f"\033[38;5;81m{bar}\033[0m"
-                    self._log(
-                        f"[RESUME] [{bar}] {n}/{len(entries)} titles traversed; "
-                        "reusing saved results"
-                    )
+                scan_progress.update(n, f"Reused saved results · {display}")
                 if n % 25 == 0 or n == len(entries):
                     self._write_checkpoint(
                         state_path, progress_path, state, status="running",
@@ -2395,9 +2386,7 @@ class DiscoveryEngine:
                     )
                 continue
             entry_started = time.monotonic()
-            bar_width = 22
-            filled = int(bar_width * n / len(entries))
-            self._log(f"\n[{'#' * filled}{'-' * (bar_width - filled)}] {n}/{len(entries)} — {display} — metadata + cross-indexer discovery")
+            scan_progress.update(n - 1, f"Searching · {display}")
             self._write_checkpoint(state_path, progress_path, state, status="running",
                                    total=len(entries), completed=len(completed_map),
                                    current=display, stage="metadata_matching", detail="Resolving AniList/title metadata")
@@ -2602,7 +2591,11 @@ class DiscoveryEngine:
             completed_map[entry_key] = state["entries"][-1]
             state["entries"].sort(key=lambda entry: order.get(str(entry.get("record_id", "")), len(order)))
             elapsed = time.monotonic() - entry_started
-            self._log(f"    found {len(releases)} unique candidates; inspected {inspected}; planned {len(selected)} release(s); coverage={coverage.get('percent_label', 'unknown')} [{elapsed:.1f}s]")
+            scan_progress.update(
+                n,
+                f"{display} · {len(releases)} candidates · "
+                f"{coverage.get('percent_label', 'unknown')} coverage · {elapsed:.1f}s",
+            )
             self._write_checkpoint(state_path, progress_path, state, status="running",
                                    total=len(entries), completed=len(completed_map),
                                    current=display, stage="title_complete", detail=f"{len(releases)} candidates; {coverage.get('percent_label', 'unknown')} coverage")
@@ -2639,6 +2632,7 @@ class DiscoveryEngine:
         self._write_checkpoint(state_path, progress_path, state, status="finalizing",
                                total=len(entries), completed=len(completed_map),
                                stage="outputs", detail="Writing final reports and CSV files")
+        scan_progress.update(len(entries), "Writing reports and validating output files")
         self._write_outputs(out_dir, state, media, min_seeders=min_seeders, include_unknown_language=include_unknown_language)
         self._write_report(out_dir, state, media)
 
@@ -2705,6 +2699,7 @@ class DiscoveryEngine:
             stage="complete",
             detail="Published complete Discovery generation",
         )
+        scan_progress.update(len(entries) + 1, "Discovery plan published")
 
         if sync_identity_after_success:
             try:
