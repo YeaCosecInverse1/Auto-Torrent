@@ -996,8 +996,8 @@ def materialize_discovery_submit_plan(
             else "English-verified"
         )
         raise ValueError(
-            f"No {language_label} releases with a matching inspected .cbr/.cbz file tree in {plan_path}. "
-            "Nothing will be submitted. Refresh discovery and inspect the selected-plan output."
+            f"No {language_label} releases have matching inspected .cbr/.cbz evidence. "
+            "Nothing will be submitted; refresh Discovery and inspect selected_plan.csv."
         )
 
     out_dir = db_dir / "discovery_submit"
@@ -1015,8 +1015,8 @@ def materialize_discovery_submit_plan(
         writer.writeheader()
         writer.writerows(manifest_rows)
     tmp.replace(manifest_path)
-    print(f"[discovery-submit] Source plan: {plan_path}")
-    print(f"[discovery-submit] Plan fingerprint: {plan_hash}")
+    print(f"[discovery-submit] Source plan: {plan_path.name}")
+    print(f"[discovery-submit] Plan fingerprint: {plan_hash[:12]}")
     language_label = (
         "English-verified/likely/unknown"
         if allow_english_likely and allow_unknown_language
@@ -1027,8 +1027,10 @@ def materialize_discovery_submit_plan(
         else "English-verified"
     )
     print(f"[discovery-submit] {language_label} releases: {len(manifest_rows):,} | excluded/invalid: {rejected:,}")
-    print(f"[discovery-submit] Versioned manifest: {manifest_path}")
-    print(f"[discovery-submit] Separate resume journal: {progress_path}")
+    print(
+        f"[discovery-submit] Manifest + journal ready · "
+        f"{manifest_path.name} · {progress_path.name}"
+    )
     return manifest_path, progress_path, len(manifest_rows)
 
 
@@ -1140,9 +1142,9 @@ def run_submit_waves(
         if auto_tag_hashes is None:
             print("[tag-policy] Explicit legacy compatibility mode: manga tagging is unrestricted by a Discovery plan.")
         elif not auto_tag_plan_path.is_file():
-            print(f"[tag-policy] Active selection is missing at {auto_tag_plan_path}; automatic manga tagging is disabled (fail-closed).")
+            print(f"[tag-policy] Selection missing ({auto_tag_plan_path.name}); automatic manga tagging disabled (fail-closed).")
         else:
-            print(f"[tag-policy] Active submission selection: {auto_tag_plan_path} | eligible exact hashes: {len(auto_tag_hashes):,}")
+            print(f"[tag-policy] Active selection: {auto_tag_plan_path.name} · {len(auto_tag_hashes):,} eligible hashes")
             if not auto_tag_hashes:
                 print("[WARN tag-policy] Active submission selection has zero tag-eligible hashes; automatic manga tagging is disabled (fail-closed).")
     except Exception as tag_plan_exc:
@@ -1236,10 +1238,10 @@ def run_submit_waves(
                 logger.log(f"[queue-CRASH] {type(exc).__name__}: {exc}")
 
         logger.log(
-            f"[parallel] Starting Queue Supervisor worker alongside Wave Submitter "
-            f"(slots={qcfg.target_active_slots}, max_long_eta={qcfg.max_long_eta_slots}, "
-            f"long_eta>{qcfg.long_eta_minutes:g}m, stalled={qcfg.stalled_timeout_minutes:g}m, "
-            f"slow={qcfg.slow_timeout_minutes:g}m, drain={drain_queue}, phase3={qcfg.recover_slow_after_drain})"
+            f"[parallel] Queue Supervisor started · {qcfg.target_active_slots} slots · "
+            f"{qcfg.max_long_eta_slots} long-ETA · ETA>{qcfg.long_eta_minutes:g}m · "
+            f"stall={qcfg.stalled_timeout_minutes:g}m · slow={qcfg.slow_timeout_minutes:g}m · "
+            f"drain={'on' if drain_queue else 'off'} · phase3={'on' if qcfg.recover_slow_after_drain else 'off'}"
         )
         worker_thread = threading.Thread(target=_worker_entry, name="TorBoxQueueSupervisor", daemon=False)
         worker_thread.start()
@@ -1847,8 +1849,7 @@ def run_submit_waves(
             should_drain = bool(drain_queue and final_rc == 0 and submitter_completed_all)
             if should_drain and worker_thread.is_alive():
                 logger.log(
-                    "[parallel] All submit waves finished! Waiting for Queue Supervisor to finish "
-                    "draining queued downloads & Phase 3 Slow recovery (press Ctrl+C anytime to stop)..."
+                    "[parallel] Submit waves done · draining queue + slow recovery; Ctrl+C stops safely."
                 )
             _wait_worker_join(wait_for_drain=should_drain)
             if final_rc == 0 and worker_rc[0] != 0:
@@ -1873,8 +1874,8 @@ def run_submit_waves(
             runtime.request_stop()
             _wait_worker_join(wait_for_drain=False)
         logger.log(
-            f"\nInterrupted by user. Progress saved atomically to {prog_path} "
-            f"(totals so far: cached={total_cached}, uncached_queued={total_uncached})."
+            f"\nInterrupted · progress saved to {prog_path.name} "
+            f"(cached={total_cached}, uncached queued={total_uncached})."
         )
         return 130
     finally:
@@ -1892,7 +1893,7 @@ def run_submit_waves(
             try:
                 from .catalogue import export_json
                 export_json(catalogue_db)
-                logger.log(f"[catalogue] Refreshed JSON/Markdown snapshots: {catalogue_db.with_suffix('.json')} and {catalogue_db.with_suffix('.md')}")
+                logger.log("[catalogue] Refreshed snapshots · manga_catalogue.json + manga_catalogue.md")
             except Exception as catalogue_exc:
                 logger.log(f"[WARN catalogue] Snapshot export failed (SQLite data is still saved): {type(catalogue_exc).__name__}: {catalogue_exc}")
         if queue_lock is not None:
