@@ -39,8 +39,8 @@ class ProgressDisplayTests(unittest.TestCase):
         progress.update(872, "matched=8")
 
         rendered = stream.getvalue()
-        self.assertGreaterEqual(rendered.count("\\r"), 3)
-        self.assertEqual(rendered.count("\\n"), 1)
+        self.assertGreaterEqual(rendered.count("\r"), 3)
+        self.assertEqual(rendered.count("\n"), 1)
         self.assertIn("872/872", rendered)
 
     def test_max_lines_setting_can_reduce_captured_progress(self):
