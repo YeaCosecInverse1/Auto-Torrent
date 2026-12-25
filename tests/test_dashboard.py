@@ -139,7 +139,8 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("Welcome to Auto-Torrent v2.2.1", rendered)
             self.assertIn("Manga Workflow", rendered)
             self.assertIn("Library & Catalogue", rendered)
-            self.assertIn("TorBox Queue & Advanced", rendered)
+            self.assertIn("TorBox Queue & Recovery", rendered)
+            self.assertIn("Advanced Settings", rendered)
             self.assertIn("Acquisition DB : not initialized", rendered)
             self.assertIn("Manga Fetch State", rendered)
 
@@ -266,6 +267,53 @@ class DashboardTests(unittest.TestCase):
             assert backup is not None
             self.assertEqual(backup.read_text(encoding="utf-8"), state.read_text(encoding="utf-8"))
             self.assertTrue(state.is_file())
+
+
+    def test_advanced_settings_is_reachable_from_main_menu(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            responses = iter(["4", "1", "0", "0"])
+            with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
+                with redirect_stdout(io.StringIO()):
+                    run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
+            run_cli.assert_called_once_with(paths, "doctor", "--media", "manga")
+
+    def test_advanced_settings_exposes_offline_tests(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            responses = iter(["4", "3", "0", "0"])
+            with patch("modules.dashboard.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
+                with redirect_stdout(io.StringIO()):
+                    run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], [
+                __import__("sys").executable, "-m", "unittest", "discover", "-s", "tests", "-q"
+            ])
+
+    def test_syntax_check_is_read_only_and_parses_repository_python(self):
+        from modules.dashboard import _run_syntax_check
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            (paths.base_dir / "modules").mkdir(parents=True)
+            (paths.base_dir / "tests").mkdir(parents=True)
+            (paths.base_dir / "auto_torrent.py").write_text("print('ok')\\n", encoding="utf-8")
+            (paths.base_dir / "modules" / "sample.py").write_text("VALUE = 3\\n", encoding="utf-8")
+            output = io.StringIO()
+            with redirect_stdout(output):
+                rc = _run_syntax_check(paths)
+            self.assertEqual(rc, 0)
+            self.assertIn("PASS", output.getvalue())
+            self.assertFalse((paths.base_dir / "modules" / "__pycache__").exists())
+
+    def test_library_menu_exposes_explicit_catalogue_sync(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            responses = iter(["2", "2", "0"])
+            with patch("modules.dashboard._run_cli", return_value=0) as run_cli:
+                with redirect_stdout(io.StringIO()):
+                    run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
+            run_cli.assert_called_once_with(paths, "manga", "catalogue", "sync", "--media", "manga")
 
     def test_settings_menu_is_grouped_by_operational_area(self):
         from modules.dashboard import _settings_menu
