@@ -2386,7 +2386,7 @@ class DiscoveryEngine:
                     )
                 continue
             entry_started = time.monotonic()
-            scan_progress.update(n - 1, f"Searching · {display}")
+            scan_progress.update(n, f"Searching · {display}")
             self._write_checkpoint(state_path, progress_path, state, status="running",
                                    total=len(entries), completed=len(completed_map),
                                    current=display, stage="metadata_matching", detail="Resolving AniList/title metadata")
@@ -2409,9 +2409,9 @@ class DiscoveryEngine:
             all_releases: dict[str, Release] = {}
             query_terms = list(dict.fromkeys(search_aliases[:max(1, max_queries_per_entry)]))
             for qidx, query in enumerate(query_terms, 1):
-                self._log(f"    query {qidx}/{len(query_terms)}: {query}")
+                scan_progress.update(n, f"{display} · query {qidx}/{len(query_terms)}")
                 for source in source_list:
-                    self._log(f"      -> {source.name}: searching")
+                    scan_progress.update(n, f"{display} · {source.name}")
                     for rel in self._search_one(source, query, media, source_status):
                         existing = all_releases.get(rel.info_hash)
                         if existing:
@@ -2541,7 +2541,10 @@ class DiscoveryEngine:
                 if not rel.torrent_url and not (rel.source == "nekobt" and rel.source_record_id):
                     continue
                 inspected += 1
-                self._log(f"    inspect {inspected}/{min(inspect_count, len(inspect_pool))}: {rel.title[:72]}")
+                scan_progress.update(
+                    n,
+                    f"{display} · inspect {inspected}/{min(inspect_count, len(inspect_pool))}",
+                )
                 self._inspect_release_files(rel, media, search_aliases)
             # If the catalogue uses ep:N units, map file-list E##/S##E## units into the same scheme.
             if media == "anime" and neko_expected:
