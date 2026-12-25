@@ -7,9 +7,110 @@ captured or redirected, each task emits at most three checkpoint lines
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import sys
 from typing import TextIO
+
+
+_LOG_TAG_RE = re.compile(r"\[([A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*)*)\]")
+
+
+class ColorizedTextStream:
+    """Apply restrained semantic colour to log tags on an interactive TTY."""
+
+    _COLORS = {
+        "danger": "\033[1;31m",
+        "warning": "\033[1;33m",
+        "success": "\033[1;32m",
+        "accent": "\033[1;36m",
+        "muted": "\033[2;37m",
+    }
+    _RESET = "\033[0m"
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    @property
+    def encoding(self) -> str | None:
+        return getattr(self._stream, "encoding", None)
+
+    @property
+    def errors(self) -> str | None:
+        return getattr(self._stream, "errors", None)
+
+    @property
+    def name(self) -> str:
+        return str(getattr(self._stream, "name", "<stdout>"))
+
+    def isatty(self) -> bool:
+        try:
+            return bool(self._stream.isatty())
+        except (AttributeError, OSError):
+            return False
+
+    def fileno(self) -> int:
+        return self._stream.fileno()
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, value: str) -> int:
+        text = str(value)
+        # ProgressDisplay already emits carefully scoped ANSI sequences.
+        # Do not nest styles inside those updates.
+        if "\033[" not in text:
+            text = _LOG_TAG_RE.sub(self._style_tag, text)
+        self._stream.write(text)
+        return len(value)
+
+    def _style_tag(self, match: re.Match[str]) -> str:
+        tag = match.group(1)
+        head = tag.split(None, 1)[0].casefold()
+        if head in {"error", "fail", "blocked", "halt", "problem"}:
+            color = self._COLORS["danger"]
+        elif head in {"warn", "warning", "slow", "stalled"}:
+            color = self._COLORS["warning"]
+        elif head in {"pass", "done", "success", "queued", "cached-added"} or head.startswith("tag-"):
+            color = self._COLORS["success"]
+        elif head in {"skip", "skipped", "would-submit", "already-in-account"}:
+            color = self._COLORS["muted"]
+        elif head in {
+            "info", "catalogue", "discovery", "discovery-submit", "identity",
+            "fetching", "fetch", "resume", "queue", "cache", "session",
+        }:
+            color = self._COLORS["accent"]
+        else:
+            return match.group(0)
+        return f"{color}{match.group(0)}{self._RESET}"
+
+    def __getattr__(self, name: str):
+        return getattr(self._stream, name)
+
+
+def configure_terminal_output() -> bool:
+    """Enable semantic log colours only for an interactive, colour-capable TTY.
+
+    Redirected output, pipes, dumb terminals, and NO_COLOR remain untouched.
+    Returns True only when this call wrapped sys.stdout.
+    """
+    stream = sys.stdout
+    try:
+        is_tty = bool(stream.isatty())
+    except (AttributeError, OSError):
+        is_tty = False
+    if (
+        not is_tty
+        or os.environ.get("NO_COLOR")
+        or os.environ.get("TERM", "") == "dumb"
+        or isinstance(stream, ColorizedTextStream)
+    ):
+        return False
+    sys.stdout = ColorizedTextStream(stream)  # type: ignore[assignment]
+    return True
 
 
 class ProgressDisplay:
