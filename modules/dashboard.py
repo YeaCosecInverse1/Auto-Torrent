@@ -112,7 +112,8 @@ class _Ui:
                 print(f"       {self.paint(item, self.MUTED)}")
 
     def progress(self, label: str, current: int, total: int, detail: str = "") -> None:
-        total = max(1, total)
+        if total <= 0:
+            return
         ratio = min(1.0, max(0.0, current / total))
         slots = max(10, min(28, self.width - 46))
         filled = int(slots * ratio)
