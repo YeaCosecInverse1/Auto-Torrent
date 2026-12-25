@@ -345,7 +345,7 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
     unknown_submissions = st.get("unknown_submissions", [])
     if unknown_submissions:
         queue_value = (
-            f"BLOCKED · {len(unknown_submissions)} unknown submission outcome(s); reconcile before retrying"
+            f"BLOCKED: {len(unknown_submissions)} submission outcome(s) unknown · reconcile before retrying"
         )
         queue_tone = ui.DANGER
     else:
