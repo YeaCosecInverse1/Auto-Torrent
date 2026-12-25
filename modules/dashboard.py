@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -42,7 +43,7 @@ class _Ui:
 
     def __init__(self) -> None:
         detected = shutil.get_terminal_size((88, 24)).columns
-        self.width = max(64, min(detected, 112))
+        self.width = max(40, min(detected, 112))
         self.color = (
             sys.stdout.isatty()
             and not os.environ.get("NO_COLOR")
@@ -82,6 +83,61 @@ class _Ui:
 
     def title(self, text: str) -> None:
         print(self.paint(f"  {text}", "1;38;5;81"))
+
+    def panel(self, title: str, rows: list[str | tuple[str, str]]) -> None:
+        """Render a compact, width-aware panel with consistent visual hierarchy."""
+        outer = max(36, self.width - 2)
+        inner = outer - 4
+        left_top = "╭" if self.unicode else "+"
+        right_top = "╮" if self.unicode else "+"
+        left_bottom = "╰" if self.unicode else "+"
+        right_bottom = "╯" if self.unicode else "+"
+        horizontal = "─" if self.unicode else "-"
+        vertical = "│" if self.unicode else "|"
+        heading = f" {title.upper()} "
+        top_fill = max(0, outer - len(heading) - 3)
+        top = left_top + horizontal + heading + horizontal * top_fill + right_top
+        print("  " + self.paint(top, self.ACCENT))
+        for row in rows:
+            if isinstance(row, tuple):
+                raw, tone = row
+            else:
+                raw, tone = row, ""
+            wrapped = textwrap.wrap(
+                str(raw), width=inner, break_long_words=True,
+                break_on_hyphens=False,
+            ) or [""]
+            for item in wrapped:
+                styled = self.paint(item, tone) if tone else item
+                padding = " " * max(0, inner - len(item))
+                print(
+                    "  " + self.paint(vertical, self.MUTED) + " "
+                    + styled + padding + " "
+                    + self.paint(vertical, self.MUTED)
+                )
+        bottom = left_bottom + horizontal * (outer - 2) + right_bottom
+        print("  " + self.paint(bottom, self.ACCENT))
+
+    def menu_panel(
+        self, title: str, items: list[tuple[str, str, str]]
+    ) -> None:
+        """Render menu choices as grouped, scan-friendly rows."""
+        rows: list[str | tuple[str, str]] = []
+        for key, label, detail in items:
+            marker = self.glyph["arrow"]
+            rows.append((f"{marker} {key:>2}  {label}", "1;37"))
+            if detail:
+                rows.append((f"      {detail}", self.MUTED))
+        self.panel(title, rows)
+
+    def progress_text(self, current: int, total: int, slots: int = 16) -> str:
+        if total <= 0:
+            return "not available"
+        ratio = min(1.0, max(0.0, current / total))
+        filled = int(slots * ratio)
+        full = "━" if self.unicode else "#"
+        empty = "─" if self.unicode else "-"
+        return f"{full * filled}{empty * (slots - filled)}  {ratio * 100:4.1f}%"
 
     def section(self, text: str) -> None:
         label = f" {text.upper()} "
@@ -224,137 +280,126 @@ def _pick_list_file(paths: AutoTorrentPaths, media: str, default_rel: str, input
 
 
 def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: str, cfg: Settings) -> None:
+    """Render a compact workspace overview with status grouped by meaning."""
     plugin = reg.get(active_media)
     st = plugin.status(paths, cfg)
     qst = load_queue_state(paths.media_db_dir(active_media) / "queue_state.json")
     evicted = qst.get("evicted", {})
-    slow_pending = sum(1 for r in evicted.values() if isinstance(r, dict) and r.get("category") == "slow" and r.get("status") == "pending")
+    slow_pending = sum(
+        1 for r in evicted.values()
+        if isinstance(r, dict) and r.get("category") == "slow" and r.get("status") == "pending"
+    )
     stalled_history_cnt = sum(
         1 for r in evicted.values()
         if isinstance(r, dict) and r.get("category") == "stalled"
     )
 
-    tb_key_status = "MISSING (put key in auth/torbox.key)"
+    tb_key_status = "READY"
     try:
-        if resolve_secret("TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir):
-            tb_key_status = f"READY ({cfg.torbox_key_file})"
+        if not resolve_secret("TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir):
+            tb_key_status = "MISSING"
     except FileNotFoundError:
-        pass
+        tb_key_status = "MISSING"
 
     ui = _Ui()
     print()
-    ui.brand()
-    ui.title(f"Welcome to Auto-Torrent v2.2.1 · {_greeting()}")
-    ui.value("Workspace", str(paths.base_dir))
-    ui.value("Active module", f"{plugin.display_name}  |  Available: {', '.join(reg.names())}")
-    ui.value(
-        "TorBox auth",
-        tb_key_status,
-        tone="1;32" if "MISSING" not in tb_key_status else "1;31",
-    )
-    ui.section("Status")
-    ui.status(
-        "Manga Fetch State" if active_media == "manga" else f"Database ({active_media})",
-        f"{st['fetched_series']} series fetched | {st['submitted_done']} submitted/in-account | "
-        f"{st['review_waiting']} in review",
-    )
+    ui.panel("Auto-Torrent · Media Workspace", [
+        (f"Welcome to Auto-Torrent v2.2.1 · {_greeting()}", "1;37"),
+        ("SEARCH  ·  INSPECT  ·  ACQUIRE  ·  ORGANIZE", ui.MUTED),
+        (f"Workspace  {paths.base_dir}", ui.MUTED),
+        (f"Module  {plugin.display_name}  ·  Available: {', '.join(reg.names())}", ui.ACCENT),
+        (f"TorBox  {tb_key_status}" + (f" · {cfg.torbox_key_file}" if tb_key_status == "READY" else " · live account actions unavailable"),
+         ui.SUCCESS if tb_key_status == "READY" else ui.DANGER),
+    ])
+
+    fetch_label = "Manga Fetch State" if active_media == "manga" else f"Database ({active_media})"
+    status_rows: list[str | tuple[str, str]] = [
+        (f"{fetch_label}  {st['fetched_series']:,} fetched · {st['submitted_done']:,} submitted/in-account · {st['review_waiting']:,} in review", ""),
+    ]
     if active_media == "manga":
         selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
         try:
             from .catalogue import status_summary
             cat = status_summary(paths.media_db_dir("manga") / "manga_catalogue.sqlite3")
             if cat.get("exists"):
-                ui.status(
-                    "Acquisition DB",
-                    f"{cat.get('series', 0)} series | {cat.get('releases', 0)} releases | "
-                    f"{cat.get('manga_tagged', 0)} manga-tagged | "
-                    f"{cat.get('in_account', 0)} in TorBox",
-                )
-                ui.progress(
-                    "Discovery coverage",
-                    int(cat.get("found_series", 0)),
-                    int(cat.get("series", 0)),
-                    f"{cat.get('found_series', 0):,}/{cat.get('series', 0):,} series with results",
-                )
-            else:
-                print(ui.paint(
-                    "  Acquisition DB : not initialized (run Discovery Intelligence first)",
-                    "1;33",
+                status_rows.append((
+                    f"Acquisition DB  {cat.get('series', 0):,} series · {cat.get('releases', 0):,} releases · "
+                    f"{cat.get('manga_tagged', 0):,} tagged · {cat.get('in_account', 0):,} in TorBox",
+                    "",
                 ))
+                found = int(cat.get("found_series", 0))
+                total = int(cat.get("series", 0))
+                status_rows.append((
+                    f"Discovery coverage  {ui.progress_text(found, total)} · {found:,}/{total:,} series with results",
+                    ui.ACCENT,
+                ))
+            else:
+                status_rows.append(("Acquisition DB : not initialized (run Discovery Intelligence first)", ui.WARNING))
         except Exception as exc:
-            print(ui.paint(
-                f"  Acquisition DB : unavailable ({type(exc).__name__}: {exc})",
-                "1;31",
-            ))
-        plan_ready = selected_plan.is_file()
-        ui.status(
-            "Discovery plan",
-            "READY" if plan_ready else "NOT CREATED — use Discovery Intelligence",
-            tone="1;32" if plan_ready else "1;33",
-        )
+            status_rows.append((f"Acquisition DB : unavailable ({type(exc).__name__}: {exc})", ui.DANGER))
+        status_rows.append((
+            f"Discovery plan  {'READY' if selected_plan.is_file() else 'NOT CREATED · use Discovery Intelligence'}",
+            ui.SUCCESS if selected_plan.is_file() else ui.WARNING,
+        ))
+
     unknown_submissions = st.get("unknown_submissions", [])
     if unknown_submissions:
         queue_value = (
-            f"BLOCKED: {len(unknown_submissions)} submission outcome(s) unknown | "
-            f"{st['remaining_cached']} cached + {st['remaining_uncached']} uncached "
-            "awaiting reconciliation"
+            f"BLOCKED: {len(unknown_submissions)} submission outcome(s) unknown · reconcile before retrying"
         )
         queue_tone = ui.DANGER
     else:
+        ready = int(st.get("remaining_cached", 0)) + int(st.get("remaining_uncached", 0))
         queue_value = (
-            f"{st['remaining_cached']} cached (instant) + "
-            f"{st['remaining_uncached']} uncached (~{st['estimated_waves']} wave(s) @ "
-            f"{cfg.max_uncached}/wave, {cfg.cooldown_minutes}m cooldown)"
+            "IDLE · no approved items waiting"
+            if ready == 0 else
+            f"{ready:,} approved item(s) ready · {st['remaining_cached']:,} cached / "
+            f"{st['remaining_uncached']:,} uncached · about {st['estimated_waves']} wave(s)"
         )
-        queue_tone = ""
-    ui.status("Queue ready", queue_value, tone=queue_tone)
-    ui.status(
-        "ETA supervisor",
-        f"{'ON' if cfg.manage_queue_during_cooldown else 'OFF'} | "
-        f"slots={cfg.target_active_slots} (max_long={cfg.max_long_eta_slots}, >{cfg.long_eta_minutes:g}m) | "
-        f"stalled_timeout={cfg.stalled_timeout_minutes:g}m | slow_pending={slow_pending} | stalled_history={stalled_history_cnt}",
-    )
-    ui.status(
-        "Active rules",
-        f"rank={cfg.rank_mode} | buckets={cfg.bucket_mode} | "
-        f"addons={'ON' if cfg.include_addons else 'OFF'} | cache_files={st['torrent_cache_entries']}",
-    )
-    ui.section("Notices")
-    if "MISSING" in tb_key_status:
-        print(ui.paint("  ! PROBLEM  TorBox key is missing; live TorBox actions are unavailable.", "1;31"))
-    if unknown_submissions:
-        print(ui.paint(
-            f"  ! BLOCKED  {len(unknown_submissions)} submission outcome(s) are unknown. "
-            "Do not retry or reset the journal.",
-            "1;31",
-        ))
-        for item in unknown_submissions:
-            title = item.get("title") or "Unknown title"
-            info_hash = item.get("info_hash") or "hash unavailable"
-            print(ui.paint(f"             {title} | info-hash: {info_hash}", "1;31"))
-        print(ui.paint(
-            "             Check TorBox by exact info-hash, then reconcile the journal.",
-            "1;33",
-        ))
-    elif "MISSING" not in tb_key_status and (st["remaining_cached"] or st["remaining_uncached"]):
-        print(ui.paint(
-            f"  * INFO     {st['remaining_cached'] + st['remaining_uncached']} approved item(s) are ready for submission.",
-            "1;36",
-        ))
-    elif "MISSING" not in tb_key_status:
-        print(ui.paint("  * INFO     No approved items are currently waiting for submission.", "2;37"))
-    if st["review_waiting"]:
-        print(ui.paint(f"  ! WARNING  {st['review_waiting']} manifest item(s) still require review.", "1;33"))
-    if not st.get("lists"):
-        print(ui.paint("  ! PROBLEM  No manga input lists were found under lists/.", "1;31"))
-    if slow_pending or stalled_history_cnt:
-        print(ui.paint(
-            f"  ! WARNING  Queue recovery history: {slow_pending} slow pending, "
-            f"{stalled_history_cnt} stalled record(s) saved for review.",
-            "1;33",
-        ))
-    print(ui.rule('='))
+        queue_tone = ui.SUCCESS if ready == 0 else ui.ACCENT
+    status_rows.extend([
+        (f"Submission queue  {queue_value}", queue_tone),
+        (
+            f"ETA supervisor  {'ON' if cfg.manage_queue_during_cooldown else 'OFF'} · "
+            f"{cfg.target_active_slots} slots · max long jobs {cfg.max_long_eta_slots} · "
+            f"{stalled_history_cnt} stalled saved for review",
+            "",
+        ),
+        (
+            f"Active rules  {cfg.rank_mode} ranking · {cfg.bucket_mode} buckets · "
+            f"add-ons {'ON' if cfg.include_addons else 'OFF'} · {st['torrent_cache_entries']:,} cache files",
+            ui.MUTED,
+        ),
+    ])
+    ui.panel("Workspace Status", status_rows)
 
+    notices: list[str | tuple[str, str]] = []
+    if unknown_submissions:
+        notices.append((f"BLOCKED  {len(unknown_submissions)} submission outcome(s) are unknown. Do not retry or reset the journal.", ui.DANGER))
+        for item in unknown_submissions:
+            notices.append((
+                f"  {item.get('title') or 'Unknown title'} · {item.get('info_hash') or 'hash unavailable'}",
+                ui.DANGER,
+            ))
+        notices.append(("Check TorBox by exact info-hash, then reconcile the journal.", ui.WARNING))
+    else:
+        if tb_key_status == "MISSING":
+            notices.append(("PROBLEM  TorBox key missing; live TorBox actions are unavailable.", ui.DANGER))
+        elif not int(st.get("remaining_cached", 0)) and not int(st.get("remaining_uncached", 0)):
+            notices.append(("INFO  No approved items are currently waiting for submission.", ui.MUTED))
+        if st.get("review_waiting"):
+            notices.append((f"WARNING  {st['review_waiting']} manifest item(s) still require review.", ui.WARNING))
+        if not st.get("lists"):
+            notices.append(("PROBLEM  No manga input lists were found under lists/.", ui.DANGER))
+        if slow_pending or stalled_history_cnt:
+            notices.append((
+                f"WARNING  Queue recovery history: {slow_pending} slow pending · "
+                f"{stalled_history_cnt} stalled record(s) saved for review.",
+                ui.WARNING,
+            ))
+    if not notices:
+        notices.append(("No active notices. Workspace checks look clear.", ui.SUCCESS))
+    ui.panel("Notices", notices)
 
 def _show_workflow_guide(paths: AutoTorrentPaths, cfg: Settings) -> None:
     print(f"""
@@ -829,18 +874,58 @@ def _run_syntax_check(paths: AutoTorrentPaths) -> int:
 
 
 def _run_offline_test_suite(paths: AutoTorrentPaths) -> int:
-    """Run the repository's standard-library unittest suite from the dashboard."""
+    """Run tests quietly in the UI while preserving complete diagnostics in a log."""
     if not (paths.base_dir / "tests").is_dir():
         print("[TESTS] Test directory is missing; this checkout has no bundled test suite.")
         return 2
     command = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"]
     print("\n[TESTS] Running the offline regression suite. No TorBox actions are performed.")
     try:
-        result = subprocess.run(command, cwd=paths.base_dir, check=False)
+        result = subprocess.run(
+            command, cwd=paths.base_dir, check=False,
+            capture_output=True, text=True,
+        )
     except OSError as exc:
         print(f"[TESTS] Could not start test runner: {type(exc).__name__}: {exc}")
         return 2
-    print(f"[TESTS] {'PASS' if result.returncode == 0 else 'FAIL'} · exit code {result.returncode}")
+
+    stdout = str(getattr(result, "stdout", "") or "")
+    stderr = str(getattr(result, "stderr", "") or "")
+    combined = stdout + (("\n--- STDERR ---\n" + stderr) if stderr else "")
+    paths.logs_dir.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    log_path = paths.logs_dir / f"offline-tests-{stamp}-{os.getpid()}.log"
+    try:
+        log_path.write_text(
+            "$ " + " ".join(command) + "\n\n" + combined,
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        print(f"[TESTS] Could not save the diagnostic log: {exc}")
+        log_path = None
+
+    test_match = re.search(r"Ran (\d+) tests? in ([0-9.]+s)", combined)
+    test_summary = (
+        f"{test_match.group(1)} tests · {test_match.group(2)}"
+        if test_match else "test runner completed"
+    )
+    warning_count = len(re.findall(r"(?m)^ResourceWarning:", stderr))
+    if result.returncode == 0:
+        print(f"[TESTS] PASS · {test_summary}")
+        if warning_count:
+            print(
+                f"[TESTS] NOTE · {warning_count} ResourceWarning occurrence(s); "
+                "the full diagnostics were retained."
+            )
+        elif stderr.strip():
+            print("[TESTS] NOTE · stderr output was recorded for inspection.")
+    else:
+        print(f"[TESTS] FAIL · exit code {result.returncode}")
+        tail = (stdout + "\n" + stderr).splitlines()[-24:]
+        for line in tail:
+            print("  " + line)
+    if log_path is not None:
+        print(f"[TESTS] Diagnostic log: {log_path}")
     return int(result.returncode)
 
 
@@ -973,13 +1058,14 @@ def run_dashboard(
     while True:
         ui = _Ui()
         _print_banner(paths, reg, active_media, cfg)
-        ui.section("Main menu")
-        ui.menu_item("1", "Manga Workflow", "standard batch, discovery, review, submission and tags")
-        ui.menu_item("2", "Library & Catalogue", "acquisition records, snapshots and legacy import")
-        ui.menu_item("3", "TorBox Queue & Recovery", "queue supervision, wave controls and recovery history")
-        ui.menu_item("4", "Advanced Settings", "health checks, diagnostics, offline tests, cache tools and configuration")
-        ui.menu_item("5", "Reference & Help", "workflow guide, command map and title knowledge")
-        ui.menu_item("0", "Exit", "close the control center")
+        ui.menu_panel("Main Menu", [
+            ("1", "Manga Workflow", "Search, review, export and submit manga releases"),
+            ("2", "Library & Catalogue", "Acquisition records, Discovery sync and snapshots"),
+            ("3", "TorBox Queue & Recovery", "Queue status, wave controls and recovery history"),
+            ("4", "Advanced Settings", "Health, diagnostics, offline tests, cache and configuration"),
+            ("5", "Reference & Help", "Workflow guide, command map and title knowledge"),
+            ("0", "Exit", "Close the workspace and preserve local state"),
+        ])
 
         category = _prompt("\nOpen section", "0", input_fn=input_fn)
         if category == "0":
@@ -1045,10 +1131,7 @@ def run_dashboard(
             print("\n  Invalid section. Choose a number from 0 to 5.")
             continue
         section_title, items, actions = section
-        ui.section(section_title)
-        for key, label, detail in items:
-            ui.menu_item(key, label, detail)
-        ui.menu_item("0", "Back", "return to main menu")
+        ui.menu_panel(section_title, items + [("0", "Back", "Return to the main menu")])
         subchoice = _prompt("\nSelect action", "0", input_fn=input_fn)
         if subchoice == "0":
             continue

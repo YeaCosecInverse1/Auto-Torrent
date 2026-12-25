@@ -17,6 +17,7 @@ from modules.dashboard import (
     _submit_standard_batch,
     _submit_discovery_plan,
     _sync_manga_tags,
+    _run_offline_test_suite,
     run_dashboard,
 )
 from modules.paths import AutoTorrentPaths
@@ -48,6 +49,19 @@ class _Registry:
 
 
 class DashboardTests(unittest.TestCase):
+
+    def test_dashboard_panels_fit_terminal_width_and_use_box_borders(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            ui = _Ui()
+            ui.width = 64
+            ui.panel("Workspace Status", [("TorBox READY", ui.SUCCESS), ("Queue IDLE", ui.MUTED)])
+        lines = output.getvalue().splitlines()
+        self.assertEqual(len(lines), 4)
+        self.assertTrue(lines[0].startswith("  ╭─ WORKSPACE STATUS"))
+        self.assertTrue(lines[-1].startswith("  ╰"))
+        self.assertTrue(all(len(line) == 64 for line in lines))
+
     def test_discover_cli_accepts_isolated_output_directory(self):
         parser = build_parser(["manga"])
         args = parser.parse_args([
@@ -275,6 +289,29 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(backup.read_text(encoding="utf-8"), state.read_text(encoding="utf-8"))
             self.assertTrue(state.is_file())
 
+
+
+    def test_offline_test_suite_summarizes_warnings_and_saves_full_log(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            (paths.base_dir / "tests").mkdir(parents=True, exist_ok=True)
+            output = io.StringIO()
+            mocked = SimpleNamespace(
+                returncode=0,
+                stdout="",
+                stderr="Ran 229 tests in 12.4s\nOK\nResourceWarning: unclosed database\nResourceWarning: unclosed database\n",
+            )
+            with patch("modules.dashboard.subprocess.run", return_value=mocked):
+                with redirect_stdout(output):
+                    rc = _run_offline_test_suite(paths)
+            self.assertEqual(rc, 0)
+            rendered = output.getvalue()
+            self.assertIn("PASS · 229 tests · 12.4s", rendered)
+            self.assertIn("2 ResourceWarning occurrence(s)", rendered)
+            logs = list(paths.logs_dir.glob("offline-tests-*.log"))
+            self.assertEqual(len(logs), 1)
+            self.assertIn("unclosed database", logs[0].read_text(encoding="utf-8"))
 
     def test_advanced_settings_is_reachable_from_main_menu(self):
         with tempfile.TemporaryDirectory() as td:
