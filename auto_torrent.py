@@ -23,6 +23,7 @@ from modules.review import (
 )
 from modules.settings import Settings, load_settings, reset_settings, save_settings
 from modules.torbox import run_submit_waves
+from modules.terminal_ui import configure_terminal_output
 
 
 def build_queue_config(cfg: Settings, **overrides: object) -> QueueConfig:
@@ -263,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     reg = discover_plugins()
     ap = build_parser(reg.names() or ["manga"])
     args = ap.parse_args(argv)
+    configure_terminal_output()
 
     paths = AutoTorrentPaths.discover(args.base_dir)
     paths.ensure_layout()
