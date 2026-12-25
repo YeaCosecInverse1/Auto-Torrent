@@ -330,7 +330,7 @@ class DashboardTests(unittest.TestCase):
             _return_to_dashboard(lambda prompt: prompts.append(prompt) or "")
         self.assertEqual(len(prompts), 1)
         self.assertIn("Press Enter to return to the dashboard", prompts[0])
-        self.assertTrue(output.getvalue().endswith("\\033[2J\\033[H"))
+        self.assertTrue(output.getvalue().endswith("\033[2J\033[H"))
 
     def test_return_to_dashboard_does_not_pause_for_redirected_output(self):
         output = io.StringIO()
