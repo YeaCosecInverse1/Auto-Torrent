@@ -10,7 +10,29 @@ import os
 import re
 import shutil
 import sys
+from pathlib import Path
 from typing import TextIO
+
+
+def compact_path(
+    path: str | os.PathLike[str],
+    *,
+    root: str | os.PathLike[str] | None = None,
+    tail_parts: int = 3,
+) -> str:
+    """Render a useful short path, preferring a path relative to the workspace."""
+    raw = os.fspath(path)
+    if not raw:
+        return raw
+    candidate = Path(raw).expanduser()
+    if root is not None:
+        try:
+            return candidate.resolve().relative_to(Path(root).expanduser().resolve()).as_posix()
+        except (OSError, ValueError):
+            pass
+    if candidate.is_absolute() and len(candidate.parts) > max(1, tail_parts):
+        return "…/" + "/".join(candidate.parts[-max(1, tail_parts):])
+    return candidate.as_posix()
 
 
 _LOG_TAG_RE = re.compile(r"\[([A-Za-z][A-Za-z0-9_-]*(?:\s+[A-Za-z][A-Za-z0-9_-]*)*)\]")
