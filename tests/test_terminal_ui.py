@@ -54,7 +54,7 @@ class ProgressDisplayTests(unittest.TestCase):
         progress.update(1, "Title A · 3 candidates · 100% coverage")
 
         rendered = stream.getvalue()
-        self.assertEqual(rendered.count("\\r"), 2)
+        self.assertEqual(rendered.count("\r"), 2)
         self.assertIn("Title A", rendered)
         self.assertIn("3 candidates", rendered)
 
