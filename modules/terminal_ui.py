@@ -69,7 +69,7 @@ class ProgressDisplay:
         line = f"  {label}  [{bar}] {pct}  {count}"
         if detail:
             line += f"  {detail}"
-        return line[: max(20, self.width - 1)]
+        return line
 
     def update(self, current: int, detail: str = "") -> None:
         """Render a progress checkpoint without flooding captured output."""
