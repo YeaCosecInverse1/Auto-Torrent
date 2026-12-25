@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import io
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from modules.terminal_ui import ColorizedTextStream, ProgressDisplay, configure_terminal_output
+from modules.terminal_ui import ColorizedTextStream, ProgressDisplay, compact_path, configure_terminal_output
 
 
 class TerminalStream(io.StringIO):
@@ -17,6 +19,21 @@ class TerminalStream(io.StringIO):
 
 
 class ProgressDisplayTests(unittest.TestCase):
+    def test_compact_path_prefers_workspace_relative_paths(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            full = root / "database" / "manga" / "state" / "candidates.json"
+            self.assertEqual(
+                compact_path(full, root=root),
+                "database/manga/state/candidates.json",
+            )
+
+    def test_compact_path_shortens_external_absolute_paths(self):
+        self.assertEqual(
+            compact_path("/mnt/Storage/Server/Services/Auto-Torrent/cache/logs/session.log", tail_parts=3),
+            "…/cache/logs/session.log",
+        )
+
     def test_captured_output_is_limited_to_three_checkpoint_lines(self):
         stream = TerminalStream(tty=False)
         progress = ProgressDisplay("[catalogue] Cache status", 4891, stream=stream)
