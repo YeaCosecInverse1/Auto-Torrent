@@ -55,11 +55,11 @@ class ProgressDisplayTests(unittest.TestCase):
     def test_log_tags_get_semantic_colours_on_tty_stream(self):
         sink = TerminalStream(tty=True)
         styled = ColorizedTextStream(sink)
-        styled.write("[WARN] review this\\n[PASS] test passed\\n[skip-in-account] known item")
+        styled.write("[WARN] review this\n[PASS] test passed\n[skip-in-account] known item")
         rendered = sink.getvalue()
-        self.assertIn("\\033[1;33m[WARN]\\033[0m", rendered)
-        self.assertIn("\\033[1;32m[PASS]\\033[0m", rendered)
-        self.assertIn("\\033[2;37m[skip-in-account]\\033[0m", rendered)
+        self.assertIn("\033[1;33m[WARN]\033[0m", rendered)
+        self.assertIn("\033[1;32m[PASS]\033[0m", rendered)
+        self.assertIn("\033[2;37m[skip-in-account]\033[0m", rendered)
 
     def test_log_tag_colours_are_not_installed_for_redirected_output(self):
         stream = TerminalStream(tty=False)
