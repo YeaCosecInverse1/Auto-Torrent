@@ -58,6 +58,7 @@ from .bencode import (
     save_cached_torrent_files,
     summarize_file_list,
 )
+from .terminal_ui import compact_path
 from .release_parser import (
     parse_anime_release_name,
     parse_manga_release_name,
@@ -2723,9 +2724,9 @@ class DiscoveryEngine:
                 )
 
         self._log(
-            f"\n[DONE] {len(entries)} entries checked; {len(completed_map)} "
-            f"completed/reused in {state['elapsed_seconds']:.1f}s. "
-            f"Published generation: {published_out_dir}"
+            f"\n[DONE] {len(entries):,} titles · {len(completed_map):,} completed/reused · "
+            f"{state['elapsed_seconds']:.1f}s · published: "
+            f"{compact_path(published_out_dir, root=self.base_dir)}"
         )
         return published_out_dir
 
