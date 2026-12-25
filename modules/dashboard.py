@@ -505,7 +505,7 @@ def _settings_menu(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[s
                 active_group = group
             ui.menu_item(str(idx), label, f"{getattr(cfg, attr)!r}")
         ui.menu_item("r", "Reset to factory defaults", "restore validated defaults (55 / 65m)")
-        ui.menu_item("0", "Back", "return to System & Configuration")
+        ui.menu_item("0", "Back", "return to Advanced Settings")
 
         choice = _prompt("Select setting number to edit", "0", input_fn=input_fn).lower()
         if choice == "0":
@@ -846,7 +846,7 @@ def _run_offline_test_suite(paths: AutoTorrentPaths) -> int:
 def _show_cache_tools(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> None:
     """Inspect cache sizes; only the legacy file-tree cache is clearable here."""
     caches = [
-        ("Legacy torrent file-tree cache", paths.torrent_cache_dir),
+        ("Standard Batch file-tree evidence cache", paths.torrent_cache_dir),
         ("Discovery hash-attested file-tree cache", paths.base_dir / "cache" / "intelligence-torrent-files"),
     ]
     print("\n=== Cache Inspector ===")
@@ -865,21 +865,26 @@ def _show_cache_tools(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -
     if discovery_cache.is_dir():
         print("  Discovery cache contains hash-attested archive evidence and is retained.")
     legacy_files = list(paths.torrent_cache_dir.glob("*.json")) if paths.torrent_cache_dir.is_dir() else []
-    if legacy_files and _confirm(
-        "Clear only the legacy cache/torrents/*.json file trees? Discovery evidence is never touched.",
-        False,
-        input_fn=input_fn,
-    ):
-        removed = 0
-        for item in legacy_files:
-            try:
-                item.unlink()
-                removed += 1
-            except OSError as exc:
-                print(f"  [WARN] Could not remove {item.name}: {exc}")
-        print(f"[CACHE] Removed {removed:,}/{len(legacy_files):,} legacy file-tree cache file(s).")
+    if legacy_files:
+        required = f"CLEAR {len(legacy_files)}"
+        answer = _prompt(
+            f"To remove only the Standard Batch file-tree cache, type {required}",
+            "",
+            input_fn=input_fn,
+        )
+        if answer == required:
+            removed = 0
+            for item in legacy_files:
+                try:
+                    item.unlink()
+                    removed += 1
+                except OSError as exc:
+                    print(f"  [WARN] Could not remove {item.name}: {exc}")
+            print(f"[CACHE] Removed {removed:,}/{len(legacy_files):,} Standard Batch cache file(s).")
+        else:
+            print("[CACHE] No cache files were changed.")
     else:
-        print("[CACHE] No cache files were changed.")
+        print("[CACHE] Standard Batch file-tree cache is already empty.")
 
 
 def _run_archive_audit(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> None:
@@ -998,7 +1003,7 @@ def run_dashboard(
                 {"1": "11", "2": "18", "3": "6"},
             ),
             "3": (
-                "TorBox Queue & Advanced",
+                "TorBox Queue & Recovery",
                 [
                     ("1", "Advanced Wave / Queue Controls", "expert controls; each live action gets a preview and confirmation"),
                     ("2", "Queue State Report", "read saved slow/stalled recovery history"),
