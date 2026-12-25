@@ -1,3 +1,21 @@
+## Compact progress-output boundaries — 2026-12-25
+
+- PR #5 replaces the Standard Batch fetch loop's per-title permanent prints
+  with the shared bounded progress renderer. TTYs show one updating line;
+  redirected output emits at most three progress checkpoints for the batch.
+- The batch completion summary retains processed/resumed/searched/issue
+  totals. Per-title warnings and errors remain visible because they are
+  actionable diagnostics, not routine progress.
+- Long absolute paths and verbose status summaries were shortened in
+  Discovery submit, tag sync, catalogue refresh, submitter, and queue
+  supervisor output. Full report files and state locations remain unchanged.
+- PR #5 CI run #51745333999 passed shell syntax, compileall, and 238 tests on
+  Python 3.10–3.13. The PR is awaiting merge; no local Kubuntu appearance
+  check has been performed yet.
+- This is not a global log line-length filter. Distinct audit/error events can
+  still be long where needed; future concrete examples should be fixed at
+  their source rather than silently truncated.
+
 ## Terminal QoL rollout boundaries — 2026-12-25
 
 - Progress output is capped at three checkpoint lines **per ProgressDisplay
@@ -17,10 +35,10 @@
 - Cache maintenance only offers removal of the Standard Batch file-tree
   cache, requiring an exact `CLEAR <count>` confirmation. The Discovery
   hash-attested cache is explicitly retained.
-- PR CI passed 223 tests before the final post-merge styling refinements.
-  Latest main workflow run #163 (expected 229 tests across Python 3.10–3.13)
-  is pending behind a previous runner job. Do not mark the final refinement
-  fully verified until that matrix completes.
+- The PR #2 baseline passed 223 tests. Main workflow run #164 then passed
+  229 tests across Python 3.10–3.13, shell syntax, and compileall. PR #5 adds
+  the separate Standard Batch progress fix and has its own green 238-test
+  matrix; local terminal appearance remains unverified.
 
 ## Terminal UX and submission-review boundaries (2026-12-24)
 
