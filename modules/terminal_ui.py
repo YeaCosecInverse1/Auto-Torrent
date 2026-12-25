@@ -70,14 +70,16 @@ class ColorizedTextStream:
     def _style_tag(self, match: re.Match[str]) -> str:
         tag = match.group(1)
         head = tag.split(None, 1)[0].casefold()
-        if head in {"error", "fail", "blocked", "halt", "problem"}:
+        if head in {"error", "fail", "blocked", "halt", "problem"} or head.startswith("tag-error"):
             color = self._COLORS["danger"]
-        elif head in {"warn", "warning", "slow", "stalled"}:
+        elif head in {"warn", "warning", "slow", "stalled"} or head.startswith("tag-pending"):
             color = self._COLORS["warning"]
-        elif head in {"pass", "done", "success", "queued", "cached-added"} or head.startswith("tag-"):
-            color = self._COLORS["success"]
-        elif head in {"skip", "skipped", "would-submit", "already-in-account"}:
+        elif head in {"skip", "skipped", "would-submit", "already-in-account"} or head.startswith("tag-skipped"):
             color = self._COLORS["muted"]
+        elif head in {"pass", "done", "success", "queued", "cached-added", "tag-tagged", "tag-already-tagged"}:
+            color = self._COLORS["success"]
+        elif head.startswith("tag-"):
+            color = self._COLORS["accent"]
         elif head in {
             "info", "catalogue", "discovery", "discovery-submit", "identity",
             "fetching", "fetch", "resume", "queue", "cache", "session",
