@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import unittest
 
-from modules.terminal_ui import ProgressDisplay
+from modules.terminal_ui import ColorizedTextStream, ProgressDisplay, configure_terminal_output
 
 
 class TerminalStream(io.StringIO):
@@ -49,6 +49,30 @@ class ProgressDisplayTests(unittest.TestCase):
         for value in (1, 20, 50, 99, 100):
             progress.update(value)
         self.assertEqual(len(stream.getvalue().splitlines()), 1)
+
+
+    def test_log_tags_get_semantic_colours_on_tty_stream(self):
+        sink = TerminalStream(tty=True)
+        styled = ColorizedTextStream(sink)
+        styled.write("[WARN] review this\\n[PASS] test passed\\n[skip-in-account] known item")
+        rendered = sink.getvalue()
+        self.assertIn("\\033[1;33m[WARN]\\033[0m", rendered)
+        self.assertIn("\\033[1;32m[PASS]\\033[0m", rendered)
+        self.assertIn("\\033[2;37m[skip-in-account]\\033[0m", rendered)
+
+    def test_log_tag_colours_are_not_installed_for_redirected_output(self):
+        stream = TerminalStream(tty=False)
+        with unittest.mock.patch("modules.terminal_ui.sys.stdout", stream):
+            self.assertFalse(configure_terminal_output())
+        self.assertIsInstance(stream, TerminalStream)
+
+    def test_no_color_disables_log_tag_colours(self):
+        import os
+        from unittest.mock import patch
+        stream = TerminalStream(tty=True)
+        with patch("modules.terminal_ui.sys.stdout", stream), patch.dict(os.environ, {"NO_COLOR": "1"}):
+            self.assertFalse(configure_terminal_output())
+        self.assertIsInstance(stream, TerminalStream)
 
     def test_zero_total_is_silent(self):
         stream = TerminalStream(tty=False)
