@@ -241,8 +241,9 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
         pass
 
     ui = _Ui()
-    print(f"\n{ui.rule('=')}")
-    ui.title(f"{_greeting()} - Welcome to Auto-Torrent v2.2.1  /  CONTROL CENTER")
+    print()
+    ui.brand()
+    ui.title(f"{_greeting()} · Your media workspace")
     ui.value("Workspace", str(paths.base_dir))
     ui.value("Active module", f"{plugin.display_name}  |  Available: {', '.join(reg.names())}")
     ui.value(
@@ -267,6 +268,12 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
                     f"{cat.get('series', 0)} series | {cat.get('releases', 0)} releases | "
                     f"{cat.get('manga_tagged', 0)} manga-tagged | "
                     f"{cat.get('in_account', 0)} in TorBox",
+                )
+                ui.progress(
+                    "Discovery coverage",
+                    int(cat.get("found_series", 0)),
+                    int(cat.get("series", 0)),
+                    f"{cat.get('found_series', 0):,}/{cat.get('series', 0):,} series with results",
                 )
             else:
                 print(ui.paint(
@@ -823,11 +830,11 @@ def run_dashboard(
         ui = _Ui()
         _print_banner(paths, reg, active_media, cfg)
         ui.section("Main menu")
-        ui.menu_item("1", "Manga Workflow", "standard batch, expanded discovery, review, LIVE submit, tag sync")
-        ui.menu_item("2", "Library & Catalogue", "acquisition database and legacy import")
-        ui.menu_item("3", "TorBox Queue & Advanced", "queue supervision and expert wave controls")
-        ui.menu_item("4", "System & Configuration", "doctor, cache tools and settings")
-        ui.menu_item("5", "Reference & Help", "workflow guide and title knowledge")
+        ui.menu_item("1", "Manga Workflow", "standard batch, discovery, review, submission and tags")
+        ui.menu_item("2", "Library & Catalogue", "acquisition records, snapshots and legacy import")
+        ui.menu_item("3", "TorBox Queue & Recovery", "queue supervision, wave controls and recovery history")
+        ui.menu_item("4", "Advanced Settings", "health checks, diagnostics, offline tests, cache tools and configuration")
+        ui.menu_item("5", "Reference & Help", "workflow guide, command map and title knowledge")
         ui.menu_item("0", "Exit", "close the control center")
 
         category = _prompt("\nOpen section", "0", input_fn=input_fn)
