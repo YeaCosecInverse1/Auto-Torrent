@@ -910,11 +910,13 @@ def _show_cli_command_map(ui: _Ui | None = None) -> None:
     print("\nThe dashboard exposes the normal workflows. These direct CLI commands")
     print("remain available for focused or scripted operation.")
     groups = [
-        ("Application", [
+        ("Application & maintenance", [
             ("./start.sh", "open the dashboard"),
             ("./start.sh status", "runtime state snapshot"),
             ("./start.sh doctor", "connectivity diagnostics"),
-            ("./start.sh settings", "settings via CLI"),
+            ("./start.sh settings --set key=value", "update one validated setting"),
+            ("./start.sh settings --reset", "restore default settings"),
+            ("./start.sh migrate /path/to/OutPut", "non-destructive legacy import"),
         ]),
         ("Discovery & knowledge", [
             ("./start.sh discover manga", "cross-indexer Discovery"),
@@ -922,12 +924,15 @@ def _show_cli_command_map(ui: _Ui | None = None) -> None:
         ]),
         ("Manga operations", [
             ("./start.sh manga fetch", "fetch candidates"),
+            ("./start.sh manga run", "fetch then export in one command"),
             ("./start.sh manga export", "build manifest and reports"),
             ("./start.sh manga review", "review/approve manifest rows"),
-            ("./start.sh manga archive-audit", "inspect archive evidence"),
+            ("./start.sh manga archive-audit", "inspect archive evidence; --apply writes a backed-up update"),
             ("./start.sh manga submit", "dry-run by default; --execute is live"),
             ("./start.sh manga tag-sync", "dry-run by default; --execute applies tags"),
             ("./start.sh manga catalogue status", "view the acquisition catalogue"),
+            ("./start.sh manga catalogue sync", "import saved Discovery into SQLite"),
+            ("./start.sh manga catalogue export-json", "regenerate JSON and Markdown snapshots"),
         ]),
         ("TorBox queue", [
             ("./start.sh queue status", "saved recovery report"),
