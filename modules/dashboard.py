@@ -92,7 +92,7 @@ class _Ui:
         )
 
     def value(self, label: str, value: str, *, tone: str = "") -> None:
-        prefix = f"  {label:<20} {self.paint(self.glyph['v'], self.MUTED)} "
+        prefix = f"  {self.paint(f'{label:<20}', '1;38;5;75')} {self.paint(self.glyph['v'], self.MUTED)} "
         available = max(20, self.width - len(label) - 26)
         lines = textwrap.wrap(str(value), width=available) or [""]
         first = self.paint(lines[0], tone) if tone else lines[0]
