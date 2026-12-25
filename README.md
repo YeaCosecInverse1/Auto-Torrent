@@ -102,6 +102,10 @@ The dashboard is organized around the actions you actually perform:
 Every submenu has **0. Back**. Normal acquisition stays under **Manga Workflow**.
 Diagnostics and maintenance are all reachable from **Advanced Settings**. The
 CLI Command Map lists the direct commands for focused or scripted operation.
+On an interactive terminal, workflow output remains visible when an action
+finishes. Press Enter to return to the dashboard; the completed output is cleared
+and the workspace status is refreshed. Redirected and scripted runs are not
+paused and retain their full command output.
 
 The terminal dashboard is built from width-aware bordered panels for workspace
 identity, library/queue status, notices, and navigation. Status is grouped by
