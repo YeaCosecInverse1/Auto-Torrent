@@ -1034,9 +1034,10 @@ def run_dashboard(
                 "Library & Catalogue",
                 [
                     ("1", "Acquisition Catalogue", "counts, lineage and JSON/Markdown snapshots"),
-                    ("2", "Import Legacy Data", "non-destructive Manga Finder import"),
+                    ("2", "Sync Discovery into Catalogue", "refresh SQLite and readable snapshots from saved Discovery state"),
+                    ("3", "Import Legacy Data", "non-destructive Manga Finder import"),
                 ],
-                {"1": "11", "2": "6"},
+                {"1": "11", "2": "18", "3": "6"},
             ),
             "3": (
                 "TorBox Queue & Advanced",
@@ -1047,20 +1048,27 @@ def run_dashboard(
                 {"1": "5", "2": "17"},
             ),
             "4": (
-                "System & Configuration",
+                "Advanced Settings",
                 [
-                    ("1", "Doctor & Cache Tools", "connectivity, health and cache maintenance"),
-                    ("2", "Settings", "submission limits, queue policy, timers and paths"),
+                    ("1", "System Health Check", "test Nyaa, configured Prowlarr and TorBox connectivity"),
+                    ("2", "Runtime Status Snapshot", "current fetch, catalogue and queue state"),
+                    ("3", "Run Offline Test Suite", "execute the repository regression tests"),
+                    ("4", "Python Syntax Check", "parse code without writing bytecode"),
+                    ("5", "Manga Archive Audit", "preview local archive evidence; apply is separately confirmed"),
+                    ("6", "Cache Inspector & Maintenance", "inspect caches; preserve Discovery archive evidence"),
+                    ("7", "Runtime Settings", "submission limits, queue policy, timers and paths"),
+                    ("8", "CLI Command Map", "direct commands and their dashboard locations"),
                 ],
-                {"1": "7", "2": "8"},
+                {"1": "19", "2": "20", "3": "21", "4": "22", "5": "23", "6": "24", "7": "8", "8": "25"},
             ),
             "5": (
                 "Reference & Help",
                 [
                     ("1", "Workflow Guide", "when to use Standard Batch versus Expanded Discovery"),
                     ("2", "Title Knowledge Builder", "sourced Wikidata reference; no torrent or TorBox actions"),
+                    ("3", "CLI Command Map", "reference for advanced commands and options"),
                 ],
-                {"1": "9", "2": "15"},
+                {"1": "9", "2": "15", "3": "25"},
             ),
         }
         section = sections.get(category)
@@ -1260,15 +1268,6 @@ def run_dashboard(
             except Exception as exc:
                 print(f"Import failed: {exc}")
 
-        elif choice == "7":
-            plugin.doctor(paths, cfg)
-            cfiles = list(paths.torrent_cache_dir.glob("*.json"))
-            print(f"[INFO] Torrent file-tree cache: {len(cfiles)} file(s) in {paths.torrent_cache_dir}")
-            if cfiles and _confirm("Clear cached .torrent file-tree JSONs?", False, input_fn=input_fn):
-                for cf in cfiles:
-                    cf.unlink(missing_ok=True)
-                print("Cleared cache/torrents/.")
-
         elif choice == "8":
             cfg = _settings_menu(paths, cfg, input_fn)
 
@@ -1281,10 +1280,34 @@ def run_dashboard(
             if _confirm("Regenerate the JSON and Markdown snapshots from SQLite?", False, input_fn=input_fn):
                 _run_cli(paths, "manga", "catalogue", "export-json")
 
+        elif choice == "18":
+            _run_cli(paths, "manga", "catalogue", "sync", "--media", "manga")
+
         elif choice == "15":
             print("\n=== Title Knowledge Builder ===")
             print("Sourced Wikidata facts and reviewable claims. No torrent or TorBox calls.")
             _run_cli(paths, "title-knowledge")
+
+        elif choice == "19":
+            _run_cli(paths, "doctor", "--media", active_media)
+
+        elif choice == "20":
+            _run_cli(paths, "status", "--media", active_media)
+
+        elif choice == "21":
+            _run_offline_test_suite(paths)
+
+        elif choice == "22":
+            _run_syntax_check(paths)
+
+        elif choice == "23":
+            _run_archive_audit(paths, input_fn)
+
+        elif choice == "24":
+            _show_cache_tools(paths, input_fn)
+
+        elif choice == "25":
+            _show_cli_command_map()
 
         elif choice == "17":
             _run_cli(paths, "queue", "status", "--media", active_media)
