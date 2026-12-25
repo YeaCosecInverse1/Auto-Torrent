@@ -52,7 +52,7 @@ class ProgressDisplayTests(unittest.TestCase):
             progress = ProgressDisplay("TorBox inventory", 4891, stream=stream)
             progress.width = 64
             progress.update(2480, "matched=872 | tagged=871 | errors=0")
-        line = stream.getvalue().split("\\r")[-1].rstrip("\\n")
+        line = stream.getvalue().split("\r")[-1].rstrip("\n")
         self.assertLessEqual(len(line), 64)
         self.assertIn("2,480/4,891", line)
 
