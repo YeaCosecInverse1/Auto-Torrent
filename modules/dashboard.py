@@ -904,7 +904,7 @@ def _run_offline_test_suite(paths: AutoTorrentPaths) -> int:
         print(f"[TESTS] Could not save the diagnostic log: {exc}")
         log_path = None
 
-    test_match = re.search(r"Ran (\d+) tests? in ([0-9.]+s)", stdout)
+    test_match = re.search(r"Ran (\d+) tests? in ([0-9.]+s)", combined)
     test_summary = (
         f"{test_match.group(1)} tests · {test_match.group(2)}"
         if test_match else "test runner completed"
