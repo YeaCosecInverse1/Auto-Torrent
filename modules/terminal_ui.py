@@ -159,8 +159,13 @@ class ProgressDisplay:
         percent = int(ratio * 100)
         count_text = f"{current:,}/{self.total:,}"
         # Reserve space for the label, count, percentage and separators first.
-        budget = max(8, self.width - len(self.label) - len(count_text) - 15)
-        slots = min(24, max(8, int(budget * 0.65)))
+        label_text = self.label
+        max_label = max(6, self.width - len(count_text) - 18)
+        if len(label_text) > max_label:
+            marker = "…" if self.unicode else "..."
+            label_text = label_text[: max(0, max_label - len(marker))] + marker
+        budget = max(1, self.width - len(label_text) - len(count_text) - 15)
+        slots = min(24, max(1, int(budget * 0.65)))
         detail_budget = max(0, budget - slots)
         detail_text = str(detail or "")
         if len(detail_text) > detail_budget:
@@ -173,12 +178,12 @@ class ProgressDisplay:
         full, empty = ("━", "─") if self.unicode else ("#", "-")
         bar = full * filled + empty * (slots - filled)
         if self.color:
-            label = f"\033[38;5;81m{self.label}\033[0m"
+            label = f"\033[38;5;81m{label_text}\033[0m"
             bar = f"\033[38;5;75m{bar}\033[0m"
             pct = f"\033[1;37m{percent:3d}%\033[0m"
             count = f"\033[2;37m{count_text}\033[0m"
         else:
-            label, pct, count = self.label, f"{percent:3d}%", count_text
+            label, pct, count = label_text, f"{percent:3d}%", count_text
         line = f"  {label}  [{bar}] {pct}  {count}"
         if detail_text:
             line += f"  {detail_text}"
