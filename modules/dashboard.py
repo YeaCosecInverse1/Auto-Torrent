@@ -243,7 +243,7 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
     ui = _Ui()
     print()
     ui.brand()
-    ui.title(f"{_greeting()} · Your media workspace")
+    ui.title(f"Welcome to Auto-Torrent v2.2.1 · {_greeting()}")
     ui.value("Workspace", str(paths.base_dir))
     ui.value("Active module", f"{plugin.display_name}  |  Available: {', '.join(reg.names())}")
     ui.value(
@@ -933,48 +933,6 @@ def _show_cli_command_map(ui: _Ui | None = None) -> None:
         ui.section(heading)
         for command, description in rows:
             ui.menu_item("·", command, description)
-
-
-def _advanced_settings_menu(
-    paths: AutoTorrentPaths,
-    cfg: Settings,
-    active_media: str,
-    input_fn: Callable[[str], str],
-) -> Settings:
-    """Expose diagnostics, tests, cache maintenance and configuration in one place."""
-    while True:
-        ui = _Ui()
-        ui.section("Advanced Settings")
-        ui.menu_item("1", "System Health Check", "Nyaa, configured Prowlarr and TorBox connectivity")
-        ui.menu_item("2", "Runtime Status Snapshot", "current fetch, catalogue and queue state")
-        ui.menu_item("3", "Run Offline Test Suite", "execute repository regression tests; no TorBox actions")
-        ui.menu_item("4", "Python Syntax Check", "parse application and test files without writing bytecode")
-        ui.menu_item("5", "Manga Archive Audit", "preview archive evidence; optional backed-up manifest update")
-        ui.menu_item("6", "Cache Inspector & Maintenance", "inspect caches; Discovery evidence is protected")
-        ui.menu_item("7", "Runtime Settings", "submission, discovery, queue and path preferences")
-        ui.menu_item("8", "CLI Command Map", "direct commands for focused or scripted operation")
-        ui.menu_item("0", "Back", "return to the main menu")
-        choice = _prompt("Select advanced tool", "0", input_fn=input_fn)
-        if choice == "0":
-            return cfg
-        if choice == "1":
-            _run_cli(paths, "doctor", "--media", active_media)
-        elif choice == "2":
-            _run_cli(paths, "status", "--media", active_media)
-        elif choice == "3":
-            _run_offline_test_suite(paths)
-        elif choice == "4":
-            _run_syntax_check(paths)
-        elif choice == "5":
-            _run_archive_audit(paths, input_fn)
-        elif choice == "6":
-            _show_cache_tools(paths, input_fn)
-        elif choice == "7":
-            cfg = _settings_menu(paths, cfg, input_fn)
-        elif choice == "8":
-            _show_cli_command_map(ui)
-        else:
-            print("Invalid choice. No tool was started.")
 
 
 def _backup_candidates_checkpoint(paths: AutoTorrentPaths, media: str = "manga") -> Path | None:
