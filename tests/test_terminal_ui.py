@@ -56,6 +56,17 @@ class ProgressDisplayTests(unittest.TestCase):
         self.assertLessEqual(len(line), 64)
         self.assertIn("2,480/4,891", line)
 
+
+    def test_long_progress_label_is_clipped_to_narrow_terminal_width(self):
+        import os
+        with patch.dict(os.environ, {"NO_COLOR": "1"}):
+            stream = TerminalStream(tty=True)
+            progress = ProgressDisplay("x" * 60, 100, stream=stream)
+            progress.width = 64
+            progress.update(50, "details that should be clipped")
+        line = stream.getvalue().split("\r")[-1].rstrip("\n")
+        self.assertLessEqual(len(line), 64)
+
     def test_max_lines_setting_can_reduce_captured_progress(self):
         stream = TerminalStream(tty=False)
         progress = ProgressDisplay("Audit", 100, stream=stream, max_lines=1)
