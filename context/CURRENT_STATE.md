@@ -1,7 +1,8 @@
-## 2026-12-25 Compact workflow progress fix — PR CI PASS, awaiting merge
+## 2026-12-25 Compact workflow progress fix — merged
 
-- PR #5 is open: https://github.com/YeaCosecInverse1/Auto-Torrent/pull/5
-- Branch: `fix/compact-workflow-progress`; current head:
+- PR #5 merged: https://github.com/YeaCosecInverse1/Auto-Torrent/pull/5
+- Main merge commit: `000f67aec9d117c767bd80d6ac84d259b09ed30f`.
+- Source branch head tested by the green PR workflow:
   `95672019b945667534b8dd01c4dff98676122eb0`.
 - Standard Batch fetch now routes resumed/fetched title status through
   `ProgressDisplay`: in-place single-line TTY updates, no more than three
