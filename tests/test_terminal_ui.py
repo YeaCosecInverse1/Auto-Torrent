@@ -45,6 +45,19 @@ class ProgressDisplayTests(unittest.TestCase):
         self.assertIn("872/872", rendered)
 
 
+
+    def test_interactive_progress_refreshes_details_without_count_change(self):
+        stream = TerminalStream(tty=True)
+        progress = ProgressDisplay("Discovery", 4, stream=stream)
+
+        progress.update(1, "Searching · Title A")
+        progress.update(1, "Title A · 3 candidates · 100% coverage")
+
+        rendered = stream.getvalue()
+        self.assertEqual(rendered.count("\\r"), 2)
+        self.assertIn("Title A", rendered)
+        self.assertIn("3 candidates", rendered)
+
     def test_interactive_progress_respects_narrow_terminal_width(self):
         import os
         with patch.dict(os.environ, {"NO_COLOR": "1"}):
