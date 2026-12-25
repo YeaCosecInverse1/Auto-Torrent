@@ -1,7 +1,7 @@
 ## Latest compact workflow progress fix — 2026-12-25
 
-- PR #5, `fix/compact-workflow-progress`, head
-  `95672019b945667534b8dd01c4dff98676122eb0`, is open against `main`.
+- PR #5, `fix/compact-workflow-progress`, was squash-merged into `main`
+  as `000f67aec9d117c767bd80d6ac84d259b09ed30f`.
 - Fixed the missed Standard Batch path in `modules/manga.py`: resumed and
   searched titles now update the shared `ProgressDisplay` instead of writing
   one permanent progress line per title. TTY output stays on one line;
@@ -20,9 +20,10 @@
   https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745333999.
 - No local Kubuntu terminal inspection, production scan, TorBox request,
   submission, tag mutation, queue action, or runtime-data cleanup occurred.
-- Next exact action: merge PR #5 after the green matrix, then update the
-  local checkout with `./start.sh`. The progress UI is not yet present in
-  the user's local installation until the merged commit is pulled.
+- Next exact action: user exits the current workflow and runs `./start.sh`,
+  accepts the normal latest-version pull, and verifies one Standard Batch
+  resume visually. This is a UI-only check; do not start a fresh production
+  scan merely to test progress rendering.
 
 ## Latest terminal UX / Advanced Settings update — 2026-12-25
 
