@@ -43,7 +43,7 @@ class _Ui:
 
     def __init__(self) -> None:
         detected = shutil.get_terminal_size((88, 24)).columns
-        self.width = max(64, min(detected, 112))
+        self.width = max(40, min(detected, 112))
         self.color = (
             sys.stdout.isatty()
             and not os.environ.get("NO_COLOR")
@@ -86,7 +86,7 @@ class _Ui:
 
     def panel(self, title: str, rows: list[str | tuple[str, str]]) -> None:
         """Render a compact, width-aware panel with consistent visual hierarchy."""
-        outer = max(50, self.width - 2)
+        outer = max(36, self.width - 2)
         inner = outer - 4
         left_top = "╭" if self.unicode else "+"
         right_top = "╮" if self.unicode else "+"
@@ -312,8 +312,9 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
          ui.SUCCESS if tb_key_status == "READY" else ui.DANGER),
     ])
 
+    fetch_label = "Manga Fetch State" if active_media == "manga" else f"Database ({active_media})"
     status_rows: list[str | tuple[str, str]] = [
-        (f"Manga Fetch State  {st['fetched_series']:,} fetched · {st['submitted_done']:,} submitted/in-account · {st['review_waiting']:,} in review", ""),
+        (f"{fetch_label}  {st['fetched_series']:,} fetched · {st['submitted_done']:,} submitted/in-account · {st['review_waiting']:,} in review", ""),
     ]
     if active_media == "manga":
         selected_plan = paths.db_dir / "discovery" / "manga" / "selected_plan.csv"
