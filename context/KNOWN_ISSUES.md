@@ -10,8 +10,8 @@
   Discovery submit, tag sync, catalogue refresh, submitter, and queue
   supervisor output. Full report files and state locations remain unchanged.
 - PR #5 CI run #51745333999 passed shell syntax, compileall, and 238 tests on
-  Python 3.10–3.13. The PR is awaiting merge; no local Kubuntu appearance
-  check has been performed yet.
+  Python 3.10–3.13. PR #5 is merged as `000f67a`; no local Kubuntu
+  appearance check has been performed yet.
 - This is not a global log line-length filter. Distinct audit/error events can
   still be long where needed; future concrete examples should be fixed at
   their source rather than silently truncated.
