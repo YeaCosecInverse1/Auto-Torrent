@@ -186,7 +186,7 @@ class ProgressDisplay:
 
     @staticmethod
     def _visible_width(line: str) -> int:
-        return len(re.sub(r"\033\\[[0-9;]*m", "", line))
+        return len(re.sub(r"\033\[[0-9;]*m", "", line))
 
     def update(self, current: int, detail: str = "") -> None:
         """Render a progress checkpoint without flooding captured output."""
