@@ -832,7 +832,7 @@ def _run_offline_test_suite(paths: AutoTorrentPaths) -> int:
     if not (paths.base_dir / "tests").is_dir():
         print("[TESTS] Test directory is missing; this checkout has no bundled test suite.")
         return 2
-    command = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"]
+    command = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"]
     print("\n[TESTS] Running the offline regression suite. No TorBox actions are performed.")
     try:
         result = subprocess.run(command, cwd=paths.base_dir, check=False)
