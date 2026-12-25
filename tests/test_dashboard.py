@@ -282,6 +282,7 @@ class DashboardTests(unittest.TestCase):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
+            (paths.base_dir / "tests").mkdir(parents=True, exist_ok=True)
             responses = iter(["4", "3", "0", "0"])
             with patch("modules.dashboard.subprocess.run", return_value=SimpleNamespace(returncode=0)) as run:
                 with redirect_stdout(io.StringIO()):
