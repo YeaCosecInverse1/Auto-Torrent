@@ -11,7 +11,8 @@
   path formatting.
 - CI run #51745333999 passed shell syntax, compileall, and 238 offline tests
   on each Python version 3.10–3.13. No local/live TorBox actions performed.
-- PR is awaiting merge; local use requires pulling the merged main branch.
+- PR #5 was squash-merged to main as `000f67a`; local use requires pulling
+  the merged main branch with `./start.sh`.
 
 ## 2026-12-25 — Improve terminal UX and expose Advanced Settings
 
