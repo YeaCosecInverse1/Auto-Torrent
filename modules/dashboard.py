@@ -1,6 +1,7 @@
 """Interactive terminal dashboard, fresh-batch wizard, settings editor, and workflow guide."""
 from __future__ import annotations
 
+import ast
 import csv
 import hashlib
 import io
@@ -60,6 +61,7 @@ class _Ui:
             "arrow": "›" if self.unicode else ">",
             "bar": "━" if self.unicode else "=",
             "empty": "─" if self.unicode else "-",
+            "brand": "◈" if self.unicode else "*",
         }
 
     def paint(self, text: str, code: str) -> str:
@@ -70,6 +72,13 @@ class _Ui:
     def rule(self, char: str | None = None) -> str:
         char = char or self.glyph["h"]
         return self.paint(char * self.width, self.ACCENT)
+
+    def brand(self) -> None:
+        """Render a small, calm identity mark without turning the menu into a cockpit."""
+        mark = self.glyph["brand"]
+        tagline = "SEARCH  ·  INSPECT  ·  ACQUIRE  ·  ORGANIZE" if self.unicode else "SEARCH  |  INSPECT  |  ACQUIRE  |  ORGANIZE"
+        print(self.paint(f"  {mark}  AUTO-TORRENT", "1;38;5;81") + self.paint("  MEDIA WORKSPACE", self.MUTED))
+        print(self.paint(f"     {tagline}", self.MUTED))
 
     def title(self, text: str) -> None:
         print(self.paint(f"  {text}", "1;38;5;81"))
@@ -95,12 +104,12 @@ class _Ui:
         self.value(label, value, tone=tone)
 
     def menu_item(self, key: str, label: str, detail: str = "") -> None:
-        line = f"  {self.glyph['arrow']} {key:>2}  {label}"
+        marker = self.paint(f"  {self.glyph['arrow']} {key:>2}", "1;38;5;81")
+        print(f"{marker}  {self.paint(label, '1;37')}")
         if detail:
-            line += f"  {detail}"
-        wrapped = textwrap.wrap(line, width=self.width, subsequent_indent="      ")
-        for index, item in enumerate(wrapped):
-            print(self.paint(item, "1;37" if index == 0 else self.MUTED))
+            wrapped = textwrap.wrap(detail, width=max(24, self.width - 9))
+            for item in wrapped:
+                print(f"       {self.paint(item, self.MUTED)}")
 
     def progress(self, label: str, current: int, total: int, detail: str = "") -> None:
         total = max(1, total)
