@@ -44,6 +44,18 @@ class ProgressDisplayTests(unittest.TestCase):
         self.assertEqual(rendered.count("\n"), 1)
         self.assertIn("872/872", rendered)
 
+
+    def test_interactive_progress_respects_narrow_terminal_width(self):
+        import os
+        with patch.dict(os.environ, {"NO_COLOR": "1"}):
+            stream = TerminalStream(tty=True)
+            progress = ProgressDisplay("TorBox inventory", 4891, stream=stream)
+            progress.width = 64
+            progress.update(2480, "matched=872 | tagged=871 | errors=0")
+        line = stream.getvalue().split("\\r")[-1].rstrip("\\n")
+        self.assertLessEqual(len(line), 64)
+        self.assertIn("2,480/4,891", line)
+
     def test_max_lines_setting_can_reduce_captured_progress(self):
         stream = TerminalStream(tty=False)
         progress = ProgressDisplay("Audit", 100, stream=stream, max_lines=1)
