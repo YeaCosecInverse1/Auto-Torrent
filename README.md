@@ -103,12 +103,19 @@ Every submenu has **0. Back**. Normal acquisition stays under **Manga Workflow**
 Diagnostics and maintenance are all reachable from **Advanced Settings**. The
 CLI Command Map lists the direct commands for focused or scripted operation.
 
-The terminal uses a compact branded header, restrained cyan/teal accents,
-muted descriptions, readable status highlights, and Unicode/ASCII fallbacks.
-Long-running progress refreshes in place on interactive terminals; captured or
-redirected output emits at most three progress checkpoints per task. Operational
-log labels use semantic colours on interactive terminals. ANSI colour is disabled
-for redirected output, dumb terminals, or the NO_COLOR setting.
+The terminal dashboard is built from width-aware bordered panels for workspace
+identity, library/queue status, notices, and navigation. Status is grouped by
+meaning, with a compact Discovery coverage bar and distinct ready/warning/blocked
+states. Menus use the same visual hierarchy throughout and fall back to ASCII
+when Unicode output is unavailable.
+
+Long-running Discovery progress refreshes one line in an interactive terminal,
+including the current title and the latest result summary. Captured or redirected
+output emits at most three progress checkpoints per task. The offline test
+runner keeps the screen summary short and saves complete stdout/stderr diagnostics
+under `cache/logs/offline-tests-*.log`. Operational log labels use semantic
+colours on interactive terminals; ANSI colour is disabled for redirected output,
+dumb terminals, or the NO_COLOR setting.
 
 ---
 
