@@ -74,7 +74,7 @@ class ColorizedTextStream:
             color = self._COLORS["danger"]
         elif head in {"warn", "warning", "slow", "stalled"} or head.startswith("tag-pending"):
             color = self._COLORS["warning"]
-        elif head in {"skip", "skipped", "would-submit", "already-in-account"} or head.startswith("tag-skipped"):
+        elif head in {"skip", "skipped", "would-submit", "already-in-account"} or head.startswith(("skip-", "tag-skipped")):
             color = self._COLORS["muted"]
         elif head in {"pass", "done", "success", "queued", "cached-added", "tag-tagged", "tag-already-tagged"}:
             color = self._COLORS["success"]
