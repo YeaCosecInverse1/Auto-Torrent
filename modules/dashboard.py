@@ -1,6 +1,7 @@
 """Interactive terminal dashboard, fresh-batch wizard, settings editor, and workflow guide."""
 from __future__ import annotations
 
+import ast
 import csv
 import hashlib
 import io
@@ -60,6 +61,7 @@ class _Ui:
             "arrow": "›" if self.unicode else ">",
             "bar": "━" if self.unicode else "=",
             "empty": "─" if self.unicode else "-",
+            "brand": "◈" if self.unicode else "*",
         }
 
     def paint(self, text: str, code: str) -> str:
@@ -70,6 +72,13 @@ class _Ui:
     def rule(self, char: str | None = None) -> str:
         char = char or self.glyph["h"]
         return self.paint(char * self.width, self.ACCENT)
+
+    def brand(self) -> None:
+        """Render a small, calm identity mark without turning the menu into a cockpit."""
+        mark = self.glyph["brand"]
+        tagline = "SEARCH  ·  INSPECT  ·  ACQUIRE  ·  ORGANIZE" if self.unicode else "SEARCH  |  INSPECT  |  ACQUIRE  |  ORGANIZE"
+        print(self.paint(f"  {mark}  AUTO-TORRENT", "1;38;5;81") + self.paint("  MEDIA WORKSPACE", self.MUTED))
+        print(self.paint(f"     {tagline}", self.MUTED))
 
     def title(self, text: str) -> None:
         print(self.paint(f"  {text}", "1;38;5;81"))
@@ -83,7 +92,7 @@ class _Ui:
         )
 
     def value(self, label: str, value: str, *, tone: str = "") -> None:
-        prefix = f"  {label:<20} {self.paint(self.glyph['v'], self.MUTED)} "
+        prefix = f"  {self.paint(f'{label:<20}', '1;38;5;75')} {self.paint(self.glyph['v'], self.MUTED)} "
         available = max(20, self.width - len(label) - 26)
         lines = textwrap.wrap(str(value), width=available) or [""]
         first = self.paint(lines[0], tone) if tone else lines[0]
@@ -95,12 +104,12 @@ class _Ui:
         self.value(label, value, tone=tone)
 
     def menu_item(self, key: str, label: str, detail: str = "") -> None:
-        line = f"  {self.glyph['arrow']} {key:>2}  {label}"
+        marker = self.paint(f"  {self.glyph['arrow']} {key:>2}", "1;38;5;81")
+        print(f"{marker}  {self.paint(label, '1;37')}")
         if detail:
-            line += f"  {detail}"
-        wrapped = textwrap.wrap(line, width=self.width, subsequent_indent="      ")
-        for index, item in enumerate(wrapped):
-            print(self.paint(item, "1;37" if index == 0 else self.MUTED))
+            wrapped = textwrap.wrap(detail, width=max(24, self.width - 9))
+            for item in wrapped:
+                print(f"       {self.paint(item, self.MUTED)}")
 
     def progress(self, label: str, current: int, total: int, detail: str = "") -> None:
         total = max(1, total)
@@ -232,8 +241,9 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
         pass
 
     ui = _Ui()
-    print(f"\n{ui.rule('=')}")
-    ui.title(f"{_greeting()} - Welcome to Auto-Torrent v2.2.1  /  CONTROL CENTER")
+    print()
+    ui.brand()
+    ui.title(f"Welcome to Auto-Torrent v2.2.1 · {_greeting()}")
     ui.value("Workspace", str(paths.base_dir))
     ui.value("Active module", f"{plugin.display_name}  |  Available: {', '.join(reg.names())}")
     ui.value(
@@ -258,6 +268,12 @@ def _print_banner(paths: AutoTorrentPaths, reg: PluginRegistry, active_media: st
                     f"{cat.get('series', 0)} series | {cat.get('releases', 0)} releases | "
                     f"{cat.get('manga_tagged', 0)} manga-tagged | "
                     f"{cat.get('in_account', 0)} in TorBox",
+                )
+                ui.progress(
+                    "Discovery coverage",
+                    int(cat.get("found_series", 0)),
+                    int(cat.get("series", 0)),
+                    f"{cat.get('found_series', 0):,}/{cat.get('series', 0):,} series with results",
                 )
             else:
                 print(ui.paint(
@@ -489,7 +505,7 @@ def _settings_menu(paths: AutoTorrentPaths, cfg: Settings, input_fn: Callable[[s
                 active_group = group
             ui.menu_item(str(idx), label, f"{getattr(cfg, attr)!r}")
         ui.menu_item("r", "Reset to factory defaults", "restore validated defaults (55 / 65m)")
-        ui.menu_item("0", "Back", "return to System & Configuration")
+        ui.menu_item("0", "Back", "return to Advanced Settings")
 
         choice = _prompt("Select setting number to edit", "0", input_fn=input_fn).lower()
         if choice == "0":
@@ -786,6 +802,149 @@ def _sync_manga_tags(
     _run_cli(paths, "manga", "tag-sync", str(selection_file), "--execute")
 
 
+def _run_syntax_check(paths: AutoTorrentPaths) -> int:
+    """Parse tracked Python sources without creating bytecode or changing files."""
+    roots = [paths.base_dir / "auto_torrent.py"]
+    for folder in (paths.base_dir / "modules", paths.base_dir / "tests"):
+        if folder.is_dir():
+            roots.extend(sorted(folder.rglob("*.py")))
+    checked = 0
+    failures: list[tuple[Path, str]] = []
+    for source in roots:
+        if not source.is_file():
+            continue
+        checked += 1
+        try:
+            ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        except (OSError, UnicodeDecodeError, SyntaxError) as exc:
+            failures.append((source, str(exc)))
+    if failures:
+        print(f"[SYNTAX] {len(failures)} error(s) across {checked} Python file(s).")
+        for source, error in failures[:20]:
+            print(f"  [FAIL] {source.relative_to(paths.base_dir)}: {error}")
+        return 1
+    print(f"[SYNTAX] PASS · {checked} Python file(s) parsed. No files were changed.")
+    return 0
+
+
+def _run_offline_test_suite(paths: AutoTorrentPaths) -> int:
+    """Run the repository's standard-library unittest suite from the dashboard."""
+    if not (paths.base_dir / "tests").is_dir():
+        print("[TESTS] Test directory is missing; this checkout has no bundled test suite.")
+        return 2
+    command = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-q"]
+    print("\n[TESTS] Running the offline regression suite. No TorBox actions are performed.")
+    try:
+        result = subprocess.run(command, cwd=paths.base_dir, check=False)
+    except OSError as exc:
+        print(f"[TESTS] Could not start test runner: {type(exc).__name__}: {exc}")
+        return 2
+    print(f"[TESTS] {'PASS' if result.returncode == 0 else 'FAIL'} · exit code {result.returncode}")
+    return int(result.returncode)
+
+
+def _show_cache_tools(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> None:
+    """Inspect cache sizes; only the legacy file-tree cache is clearable here."""
+    caches = [
+        ("Standard Batch file-tree evidence cache", paths.torrent_cache_dir),
+        ("Discovery hash-attested file-tree cache", paths.base_dir / "cache" / "intelligence-torrent-files"),
+    ]
+    print("\n=== Cache Inspector ===")
+    for label, folder in caches:
+        files = list(folder.glob("*.json")) if folder.is_dir() else []
+        total_bytes = 0
+        for item in files:
+            try:
+                total_bytes += item.stat().st_size
+            except OSError:
+                pass
+        size_mib = total_bytes / (1024 * 1024)
+        print(f"  {label}: {len(files):,} JSON file(s) · {size_mib:.1f} MiB")
+        print(f"    {folder}")
+    discovery_cache = paths.base_dir / "cache" / "intelligence-torrent-files"
+    if discovery_cache.is_dir():
+        print("  Discovery cache contains hash-attested archive evidence and is retained.")
+    legacy_files = list(paths.torrent_cache_dir.glob("*.json")) if paths.torrent_cache_dir.is_dir() else []
+    if legacy_files:
+        required = f"CLEAR {len(legacy_files)}"
+        answer = _prompt(
+            f"To remove only the Standard Batch file-tree cache, type {required}",
+            "",
+            input_fn=input_fn,
+        )
+        if answer == required:
+            removed = 0
+            for item in legacy_files:
+                try:
+                    item.unlink()
+                    removed += 1
+                except OSError as exc:
+                    print(f"  [WARN] Could not remove {item.name}: {exc}")
+            print(f"[CACHE] Removed {removed:,}/{len(legacy_files):,} Standard Batch cache file(s).")
+        else:
+            print("[CACHE] No cache files were changed.")
+    else:
+        print("[CACHE] Standard Batch file-tree cache is already empty.")
+
+
+def _run_archive_audit(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> None:
+    print("\n=== Manga Archive Evidence Audit ===")
+    print("Preview checks cached, hash-attested torrent file trees. It does not contact TorBox.")
+    rc = _run_cli(paths, "manga", "archive-audit")
+    if rc != 0:
+        print(f"[ARCHIVE AUDIT] Preview stopped (exit={rc}); no manifest changes were made.")
+        return
+    if _confirm(
+        "Apply cache-backed archive fields to the standard manifest? Existing approvals are preserved and a backup is created.",
+        False,
+        input_fn=input_fn,
+    ):
+        _run_cli(paths, "manga", "archive-audit", "--apply")
+    else:
+        print("[ARCHIVE AUDIT] Preview only. The manifest was not changed.")
+
+
+def _show_cli_command_map(ui: _Ui | None = None) -> None:
+    """List every direct CLI command group and its corresponding dashboard area."""
+    ui = ui or _Ui()
+    print("\nThe dashboard exposes the normal workflows. These direct CLI commands")
+    print("remain available for focused or scripted operation.")
+    groups = [
+        ("Application & maintenance", [
+            ("./start.sh", "open the dashboard"),
+            ("./start.sh status", "runtime state snapshot"),
+            ("./start.sh doctor", "connectivity diagnostics"),
+            ("./start.sh settings --set key=value", "update one validated setting"),
+            ("./start.sh settings --reset", "restore default settings"),
+            ("./start.sh migrate /path/to/OutPut", "non-destructive legacy import"),
+        ]),
+        ("Discovery & knowledge", [
+            ("./start.sh discover manga", "cross-indexer Discovery"),
+            ("./start.sh title-knowledge", "sourced title knowledge"),
+        ]),
+        ("Manga operations", [
+            ("./start.sh manga fetch", "fetch candidates"),
+            ("./start.sh manga run", "fetch then export in one command"),
+            ("./start.sh manga export", "build manifest and reports"),
+            ("./start.sh manga review", "review/approve manifest rows"),
+            ("./start.sh manga archive-audit", "inspect archive evidence; --apply writes a backed-up update"),
+            ("./start.sh manga submit", "dry-run by default; --execute is live"),
+            ("./start.sh manga tag-sync", "dry-run by default; --execute applies tags"),
+            ("./start.sh manga catalogue status", "view the acquisition catalogue"),
+            ("./start.sh manga catalogue sync", "import saved Discovery into SQLite"),
+            ("./start.sh manga catalogue export-json", "regenerate JSON and Markdown snapshots"),
+        ]),
+        ("TorBox queue", [
+            ("./start.sh queue status", "saved recovery report"),
+            ("./start.sh queue run", "queue preview; --execute enables live controls"),
+        ]),
+    ]
+    for heading, rows in groups:
+        ui.section(heading)
+        for command, description in rows:
+            ui.menu_item("·", command, description)
+
+
 def _backup_candidates_checkpoint(paths: AutoTorrentPaths, media: str = "manga") -> Path | None:
     """Preserve the active per-title checkpoint before an explicit fresh scan."""
     state_path = paths.media_db_dir(media) / "state" / "candidates.json"
@@ -814,11 +973,11 @@ def run_dashboard(
         ui = _Ui()
         _print_banner(paths, reg, active_media, cfg)
         ui.section("Main menu")
-        ui.menu_item("1", "Manga Workflow", "standard batch, expanded discovery, review, LIVE submit, tag sync")
-        ui.menu_item("2", "Library & Catalogue", "acquisition database and legacy import")
-        ui.menu_item("3", "TorBox Queue & Advanced", "queue supervision and expert wave controls")
-        ui.menu_item("4", "System & Configuration", "doctor, cache tools and settings")
-        ui.menu_item("5", "Reference & Help", "workflow guide and title knowledge")
+        ui.menu_item("1", "Manga Workflow", "standard batch, discovery, review, submission and tags")
+        ui.menu_item("2", "Library & Catalogue", "acquisition records, snapshots and legacy import")
+        ui.menu_item("3", "TorBox Queue & Recovery", "queue supervision, wave controls and recovery history")
+        ui.menu_item("4", "Advanced Settings", "health checks, diagnostics, offline tests, cache tools and configuration")
+        ui.menu_item("5", "Reference & Help", "workflow guide, command map and title knowledge")
         ui.menu_item("0", "Exit", "close the control center")
 
         category = _prompt("\nOpen section", "0", input_fn=input_fn)
@@ -843,12 +1002,13 @@ def run_dashboard(
                 "Library & Catalogue",
                 [
                     ("1", "Acquisition Catalogue", "counts, lineage and JSON/Markdown snapshots"),
-                    ("2", "Import Legacy Data", "non-destructive Manga Finder import"),
+                    ("2", "Sync Discovery into Catalogue", "refresh SQLite and readable snapshots from saved Discovery state"),
+                    ("3", "Import Legacy Data", "non-destructive Manga Finder import"),
                 ],
-                {"1": "11", "2": "6"},
+                {"1": "11", "2": "18", "3": "6"},
             ),
             "3": (
-                "TorBox Queue & Advanced",
+                "TorBox Queue & Recovery",
                 [
                     ("1", "Advanced Wave / Queue Controls", "expert controls; each live action gets a preview and confirmation"),
                     ("2", "Queue State Report", "read saved slow/stalled recovery history"),
@@ -856,20 +1016,27 @@ def run_dashboard(
                 {"1": "5", "2": "17"},
             ),
             "4": (
-                "System & Configuration",
+                "Advanced Settings",
                 [
-                    ("1", "Doctor & Cache Tools", "connectivity, health and cache maintenance"),
-                    ("2", "Settings", "submission limits, queue policy, timers and paths"),
+                    ("1", "System Health Check", "test Nyaa, configured Prowlarr and TorBox connectivity"),
+                    ("2", "Runtime Status Snapshot", "current fetch, catalogue and queue state"),
+                    ("3", "Run Offline Test Suite", "execute the repository regression tests"),
+                    ("4", "Python Syntax Check", "parse code without writing bytecode"),
+                    ("5", "Manga Archive Audit", "preview local archive evidence; apply is separately confirmed"),
+                    ("6", "Cache Inspector & Maintenance", "inspect caches; preserve Discovery archive evidence"),
+                    ("7", "Runtime Settings", "submission limits, queue policy, timers and paths"),
+                    ("8", "CLI Command Map", "direct commands and their dashboard locations"),
                 ],
-                {"1": "7", "2": "8"},
+                {"1": "19", "2": "20", "3": "21", "4": "22", "5": "23", "6": "24", "7": "8", "8": "25"},
             ),
             "5": (
                 "Reference & Help",
                 [
                     ("1", "Workflow Guide", "when to use Standard Batch versus Expanded Discovery"),
                     ("2", "Title Knowledge Builder", "sourced Wikidata reference; no torrent or TorBox actions"),
+                    ("3", "CLI Command Map", "reference for advanced commands and options"),
                 ],
-                {"1": "9", "2": "15"},
+                {"1": "9", "2": "15", "3": "25"},
             ),
         }
         section = sections.get(category)
@@ -1069,15 +1236,6 @@ def run_dashboard(
             except Exception as exc:
                 print(f"Import failed: {exc}")
 
-        elif choice == "7":
-            plugin.doctor(paths, cfg)
-            cfiles = list(paths.torrent_cache_dir.glob("*.json"))
-            print(f"[INFO] Torrent file-tree cache: {len(cfiles)} file(s) in {paths.torrent_cache_dir}")
-            if cfiles and _confirm("Clear cached .torrent file-tree JSONs?", False, input_fn=input_fn):
-                for cf in cfiles:
-                    cf.unlink(missing_ok=True)
-                print("Cleared cache/torrents/.")
-
         elif choice == "8":
             cfg = _settings_menu(paths, cfg, input_fn)
 
@@ -1090,10 +1248,34 @@ def run_dashboard(
             if _confirm("Regenerate the JSON and Markdown snapshots from SQLite?", False, input_fn=input_fn):
                 _run_cli(paths, "manga", "catalogue", "export-json")
 
+        elif choice == "18":
+            _run_cli(paths, "manga", "catalogue", "sync", "--media", "manga")
+
         elif choice == "15":
             print("\n=== Title Knowledge Builder ===")
             print("Sourced Wikidata facts and reviewable claims. No torrent or TorBox calls.")
             _run_cli(paths, "title-knowledge")
+
+        elif choice == "19":
+            _run_cli(paths, "doctor", "--media", active_media)
+
+        elif choice == "20":
+            _run_cli(paths, "status", "--media", active_media)
+
+        elif choice == "21":
+            _run_offline_test_suite(paths)
+
+        elif choice == "22":
+            _run_syntax_check(paths)
+
+        elif choice == "23":
+            _run_archive_audit(paths, input_fn)
+
+        elif choice == "24":
+            _show_cache_tools(paths, input_fn)
+
+        elif choice == "25":
+            _show_cli_command_map()
 
         elif choice == "17":
             _run_cli(paths, "queue", "status", "--media", active_media)
