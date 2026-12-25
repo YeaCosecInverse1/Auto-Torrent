@@ -10,11 +10,16 @@
   searched, and issue totals.
 - Added compact path rendering and shortened long workflow, Discovery,
   tag-sync, catalogue, submitter, and queue-supervisor status text.
-- Workflow run #51745333999 passed on Python 3.10–3.13: 238 offline tests
-  per version, plus `bash -n start.sh` and compileall:
-  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745333999.
-- No local-terminal visual inspection or live TorBox/runtime operation.
-  Await merge, then user updates locally via `./start.sh`.
+- PR validation run #51745333999 passed 238 offline tests per version on
+  Python 3.10–3.13, plus `bash -n start.sh` and compileall.
+- Final merged-main verification: run #51745678193 on
+  `d023920d78eecea790fdd5055881293b30d52d51` passed all four Python jobs,
+  with 238 tests per version, shell syntax, and compileall:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745678193.
+- Repository delivery is complete. The remaining rollout step is local:
+  update the ProBook checkout by running `./start.sh` and accepting the
+  normal pull prompt, then inspect the TTY rendering. No production scan is
+  required for this UI-only check. No live TorBox/runtime operation was run.
 
 ## 2026-12-25 Terminal UX / Advanced Settings update — merged
 

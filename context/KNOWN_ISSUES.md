@@ -9,9 +9,13 @@
 - Long absolute paths and verbose status summaries were shortened in
   Discovery submit, tag sync, catalogue refresh, submitter, and queue
   supervisor output. Full report files and state locations remain unchanged.
-- PR #5 CI run #51745333999 passed shell syntax, compileall, and 238 tests on
-  Python 3.10–3.13. PR #5 is merged as `000f67a`; no local Kubuntu
-  appearance check has been performed yet.
+- PR #5 is merged as `000f67a`. Final main-head CI run #51745678193 for
+  `d023920d78eecea790fdd5055881293b30d52d51` passed all four Python jobs:
+  238 offline tests per version, `bash -n start.sh`, and compileall.
+  Run: https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745678193.
+- No local Kubuntu appearance check has been performed. This is the only
+  remaining validation item and requires the updated checkout on the ProBook;
+  it is not a repository CI or implementation blocker.
 - This is not a global log line-length filter. Distinct audit/error events can
   still be long where needed; future concrete examples should be fixed at
   their source rather than silently truncated.

@@ -18,12 +18,16 @@
   (3.10–3.13): shell syntax, compileall, and 238 offline tests per version
   (952 test executions total). Run:
   https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745333999.
+- Final post-merge verification: Actions run #51745678193 on current main
+  head `d023920d78eecea790fdd5055881293b30d52d51` passed all four Python jobs.
+  Each passed `bash -n start.sh`, compileall, and all 238 offline tests
+  (952 test executions total). Run: https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745678193.
 - No local Kubuntu terminal inspection, production scan, TorBox request,
   submission, tag mutation, queue action, or runtime-data cleanup occurred.
-- Next exact action: user exits the current workflow and runs `./start.sh`,
-  accepts the normal latest-version pull, and verifies one Standard Batch
-  resume visually. This is a UI-only check; do not start a fresh production
-  scan merely to test progress rendering.
+- Repository delivery is complete: PR #5 is merged and the exact main head is
+  green. Local rollout still requires updating the ProBook checkout via
+  `./start.sh` and accepting its normal update prompt. Verify the TTY display
+  on that machine; no fresh production scan is needed for this UI check.
 
 ## Latest terminal UX / Advanced Settings update — 2026-12-25
 
@@ -55,9 +59,10 @@
 - No local Kubuntu visual inspection, TorBox action, manga submission, tag
   edit, queue action, production scan, or cache deletion was performed.
 
-Next validation: inspect workflow run #163 before declaring the final
-post-merge UI refinement fully verified. On the user's machine, update via
-`./start.sh` and accept the normal latest-version pull prompt.
+Post-merge verification is complete. Main workflow run #164 passed the
+229-test refinement suite; the later compact-progress merge is verified on
+current main by run #51745678193 (238 tests on each Python version). The only
+remaining check is local TTY appearance after the ProBook pulls main.
 
 ## Latest terminal UX safety and diagnostics correction — 2026-12-24
 

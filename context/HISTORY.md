@@ -11,8 +11,13 @@
   path formatting.
 - CI run #51745333999 passed shell syntax, compileall, and 238 offline tests
   on each Python version 3.10–3.13. No local/live TorBox actions performed.
-- PR #5 was squash-merged to main as `000f67a`; local use requires pulling
-  the merged main branch with `./start.sh`.
+- PR #5 was squash-merged to main as `000f67a`.
+- Final main head `d023920d78eecea790fdd5055881293b30d52d51` passed GitHub
+  Actions run #51745678193: all four Python versions, 238 offline tests each,
+  `bash -n start.sh`, and compileall. Run: https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745678193.
+- Repository delivery is complete; the local checkout receives the change
+  on its next `./start.sh` update. Device-specific terminal appearance still
+  needs visual confirmation on the ProBook.
 
 ## 2026-12-25 — Improve terminal UX and expose Advanced Settings
 

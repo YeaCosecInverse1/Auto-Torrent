@@ -1,3 +1,18 @@
+## 2026-12-25 — Final merged-main verification — PASS
+
+Main head: `d023920d78eecea790fdd5055881293b30d52d51`
+GitHub Actions run #51745678193: https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745678193
+
+- Python 3.10, 3.11, 3.12, and 3.13 all completed successfully.
+- Each job passed `bash -n start.sh`.
+- Each job passed `python -m compileall -q auto_torrent.py modules tests`.
+- All 238 offline tests passed on each Python version (952 total test
+  executions).
+- This verifies the merged application code and current main commit, not
+  terminal appearance on the user's ProBook or live TorBox behaviour.
+- No production scan, TorBox submission, tag mutation, queue action, or
+  runtime-data cleanup was performed for this verification.
+
 ## 2026-12-25 Compact workflow progress fix — PASS
 
 PR #5, head `95672019b945667534b8dd01c4dff98676122eb0`, GitHub Actions
@@ -28,11 +43,10 @@ run #146:
 - All 223 offline tests passed independently on Python 3.10, 3.11, 3.12,
   and 3.13.
 
-### Post-merge refinements — pending final CI
+### Post-merge refinements — PASS
 
 Main contains additional semantic log-colour tests, narrow-terminal progress
-width checks, and empty-catalogue progress checks. The expected offline suite
-is now 229 tests. Main workflow run #164 for
+width checks, and empty-catalogue progress checks. Main workflow run #164 for
 `b0ccfc8ec23b63dacf9abbfc63c14db0dc0c0e3b` passed on Python 3.10–3.13:
 229 offline tests per version, shell syntax, and compileall.
 
