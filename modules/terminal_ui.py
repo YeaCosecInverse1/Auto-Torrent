@@ -157,8 +157,18 @@ class ProgressDisplay:
         total = max(1, self.total)
         ratio = min(1.0, max(0.0, current / total))
         percent = int(ratio * 100)
-        available = max(8, self.width - len(self.label) - len(detail) - 30)
-        slots = max(8, min(24, available))
+        count_text = f"{current:,}/{self.total:,}"
+        # Reserve space for the label, count, percentage and separators first.
+        budget = max(8, self.width - len(self.label) - len(count_text) - 15)
+        slots = min(24, max(8, int(budget * 0.65)))
+        detail_budget = max(0, budget - slots)
+        detail_text = str(detail or "")
+        if len(detail_text) > detail_budget:
+            marker = "…" if self.unicode else "..."
+            detail_text = (
+                detail_text[: max(0, detail_budget - len(marker))] + marker
+                if detail_budget >= len(marker) else detail_text[:detail_budget]
+            )
         filled = min(slots, int(slots * ratio))
         full, empty = ("━", "─") if self.unicode else ("#", "-")
         bar = full * filled + empty * (slots - filled)
@@ -166,13 +176,17 @@ class ProgressDisplay:
             label = f"\033[38;5;81m{self.label}\033[0m"
             bar = f"\033[38;5;75m{bar}\033[0m"
             pct = f"\033[1;37m{percent:3d}%\033[0m"
-            count = f"\033[2;37m{current:,}/{self.total:,}\033[0m"
+            count = f"\033[2;37m{count_text}\033[0m"
         else:
-            label, pct, count = self.label, f"{percent:3d}%", f"{current:,}/{self.total:,}"
+            label, pct, count = self.label, f"{percent:3d}%", count_text
         line = f"  {label}  [{bar}] {pct}  {count}"
-        if detail:
-            line += f"  {detail}"
+        if detail_text:
+            line += f"  {detail_text}"
         return line
+
+    @staticmethod
+    def _visible_width(line: str) -> int:
+        return len(re.sub(r"\033\\[[0-9;]*m", "", line))
 
     def update(self, current: int, detail: str = "") -> None:
         """Render a progress checkpoint without flooding captured output."""
@@ -185,10 +199,11 @@ class ProgressDisplay:
 
         if self.is_tty:
             line = self._terminal_line(value, detail)
-            padding = " " * max(0, self._last_width - len(line))
+            visible_width = self._visible_width(line)
+            padding = " " * max(0, self._last_width - visible_width)
             self.stream.write("\r" + line + padding)
             self.stream.flush()
-            self._last_width = len(line)
+            self._last_width = visible_width
             if value >= self.total:
                 self.stream.write("\n")
                 self.stream.flush()
