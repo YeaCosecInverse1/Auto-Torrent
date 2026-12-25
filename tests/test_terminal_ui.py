@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import unittest
+from unittest.mock import patch
 
 from modules.terminal_ui import ColorizedTextStream, ProgressDisplay, configure_terminal_output
 
@@ -62,7 +63,7 @@ class ProgressDisplayTests(unittest.TestCase):
 
     def test_log_tag_colours_are_not_installed_for_redirected_output(self):
         stream = TerminalStream(tty=False)
-        with unittest.mock.patch("modules.terminal_ui.sys.stdout", stream):
+        with patch("modules.terminal_ui.sys.stdout", stream):
             self.assertFalse(configure_terminal_output())
         self.assertIsInstance(stream, TerminalStream)
 
