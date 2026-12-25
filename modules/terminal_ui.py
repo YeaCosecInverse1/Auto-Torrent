@@ -131,6 +131,7 @@ class ProgressDisplay:
         self.stream = stream or sys.stdout
         self.max_lines = max(1, min(3, int(max_lines)))
         self._last_current = -1
+        self._last_detail = ""
         self._last_width = 0
         self._reported: set[int] = set()
         self._closed = False
@@ -198,9 +199,11 @@ class ProgressDisplay:
         if self._closed or self.total <= 0:
             return
         value = max(0, min(int(current), self.total))
-        if value == self._last_current:
+        clean_detail = str(detail or "")
+        if value == self._last_current and clean_detail == self._last_detail:
             return
         self._last_current = value
+        self._last_detail = clean_detail
 
         if self.is_tty:
             line = self._terminal_line(value, detail)
