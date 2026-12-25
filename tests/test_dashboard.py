@@ -129,6 +129,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(rendered.count("\n"), 1)
         self.assertIn("  › Open section [0]: ", rendered)
 
+
+    def test_zero_total_dashboard_progress_is_silent(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            _Ui().progress("Empty catalogue", 0, 0, "no series")
+        self.assertEqual(output.getvalue(), "")
+
     def test_dashboard_identifies_v221_and_exposes_new_workflows(self):
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
