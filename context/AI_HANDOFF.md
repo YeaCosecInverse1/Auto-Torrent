@@ -1,3 +1,29 @@
+## Latest compact workflow progress fix — 2026-12-25
+
+- PR #5, `fix/compact-workflow-progress`, head
+  `95672019b945667534b8dd01c4dff98676122eb0`, is open against `main`.
+- Fixed the missed Standard Batch path in `modules/manga.py`: resumed and
+  searched titles now update the shared `ProgressDisplay` instead of writing
+  one permanent progress line per title. TTY output stays on one line;
+  redirected/captured output emits at most three progress checkpoints for
+  this batch. Completion reports total, resumed, searched, and issue counts.
+- Added `compact_path()` for workspace-relative/short external paths. Also
+  shortened workflow command echoes, Discovery/tag-sync summaries, catalogue
+  snapshot messages, submit-plan refusal/status output, and queue-supervisor
+  lifecycle messages. Warnings/errors remain visible; report files and
+  underlying workflow behavior are unchanged.
+- Regression coverage checks Standard Batch uses the bounded reporter and
+  compact path formatting.
+- PR workflow run #51745333999 passed on all four Python versions
+  (3.10–3.13): shell syntax, compileall, and 238 offline tests per version
+  (952 test executions total). Run:
+  https://github.com/YeaCosecInverse1/Auto-Torrent/actions/runs/51745333999.
+- No local Kubuntu terminal inspection, production scan, TorBox request,
+  submission, tag mutation, queue action, or runtime-data cleanup occurred.
+- Next exact action: merge PR #5 after the green matrix, then update the
+  local checkout with `./start.sh`. The progress UI is not yet present in
+  the user's local installation until the merged commit is pulled.
+
 ## Latest terminal UX / Advanced Settings update — 2026-12-25
 
 - Merged PR #2, "Improve terminal UX and expose Advanced Settings".
@@ -22,10 +48,9 @@
 - PR CI run #146 on the pre-merge head passed `bash -n start.sh`,
   compileall, and 223 offline tests on Python 3.10–3.13. Subsequent post-merge
   refinements added semantic log-colour and narrow-terminal tests. Latest
-  main verification is workflow run #163 for commit
-  `3436ec6ed2944586f0e0c3f337a076fcf8b904f1`; it is queued/pending behind
-  an older runner job, so do not claim the final 229-test matrix has passed
-  until that run completes.
+  main verification is workflow run #164 for commit
+  `b0ccfc8ec23b63dacf9abbfc63c14db0dc0c0e3b`; it passed on all four Python
+  versions, with 229 offline tests per version, shell syntax, and compileall.
 - No local Kubuntu visual inspection, TorBox action, manga submission, tag
   edit, queue action, production scan, or cache deletion was performed.
 
