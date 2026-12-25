@@ -1045,6 +1045,19 @@ def _backup_candidates_checkpoint(paths: AutoTorrentPaths, media: str = "manga")
     shutil.copy2(state_path, backup_path)
     return backup_path
 
+def _return_to_dashboard(input_fn: Callable[[str], str]) -> None:
+    """Pause on a real terminal, then clear the completed action before redrawing."""
+    try:
+        interactive = bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except (AttributeError, OSError):
+        interactive = False
+    if not interactive or os.environ.get("TERM", "") == "dumb":
+        return
+    _prompt("\nPress Enter to return to the dashboard", "", input_fn=input_fn)
+    sys.stdout.write("\033[2J\033[H")
+    sys.stdout.flush()
+
+
 def run_dashboard(
     paths: AutoTorrentPaths,
     reg: PluginRegistry,
@@ -1141,228 +1154,231 @@ def run_dashboard(
             continue
         plugin = reg.get(active_media)
 
-        if choice == "14":
-            print("\n=== Standard Batch: Fresh Scan or Resume ===")
-            print("This is the recommended normal acquisition workflow.")
-            print("It uses the configured manga source. It does NOT run Expanded Discovery.")
-            lp = _pick_list_file(paths, active_media, cfg.default_manga_list, input_fn)
-            if not lp or not lp.is_file():
-                print(f"File not found: {lp}")
-                continue
-            operation = _prompt(
-                "1=Fresh full scan (re-query every title; back up old checkpoint), 2=Resume (skip unchanged completed titles)",
-                "2",
-                input_fn=input_fn,
-            )
-            if operation not in ("1", "2"):
-                print("Invalid choice. No batch was started.")
-                continue
-            tb_chk = _confirm("Check TorBox cache + inspected file trees during fetch?", True, input_fn=input_fn)
-            state_path = paths.media_db_dir(active_media) / "state" / "candidates.json"
-            if operation == "1":
-                try:
-                    backup_path = _backup_candidates_checkpoint(paths, active_media)
-                except OSError as exc:
-                    print(f"[BLOCKED] Could not preserve the previous checkpoint: {exc}")
-                    print("Fresh scan cancelled. Choose Resume instead.")
+        try:
+            if choice == "14":
+                print("\n=== Standard Batch: Fresh Scan or Resume ===")
+                print("This is the recommended normal acquisition workflow.")
+                print("It uses the configured manga source. It does NOT run Expanded Discovery.")
+                lp = _pick_list_file(paths, active_media, cfg.default_manga_list, input_fn)
+                if not lp or not lp.is_file():
+                    print(f"File not found: {lp}")
                     continue
-                if backup_path is not None:
-                    print(f"[Backup] Previous candidate checkpoint preserved at {backup_path}")
-                print(f"\n[Standard Batch] Fresh scan started for {lp.name}.")
-                rc = plugin.fetch(lp, paths, cfg, resume=False, torbox_check=tb_chk)
-            else:
-                print(f"\n[Standard Batch] Resuming {lp.name} from saved per-title checkpoints.")
-                rc = plugin.fetch(lp, paths, cfg, resume=True, torbox_check=tb_chk)
-            if rc != 0:
-                print(f"[Standard Batch] Fetch stopped (exit={rc}). Reopen this action and choose Resume.")
-                continue
-            rc_exp = plugin.export(paths, cfg)
-            if rc_exp != 0:
-                print(f"[Standard Batch] Export stopped (exit={rc_exp}). Use Export & Audit after resolving the issue.")
-                continue
-            print("\n[Standard Batch] Fetch and export completed.")
-            if _confirm("Open Review Standard Batch now?", False, input_fn=input_fn):
-                _review_menu(paths, active_media, input_fn)
-            print("Next: Submit Standard Batch. It previews first, then offers an explicit LIVE submission.")
-            if _confirm("Open the TorBox preview for the approved Standard Batch now?", False, input_fn=input_fn):
-                _submit_standard_batch(paths, cfg, input_fn, active_media)
-
-        elif choice == "10":
-            completed = _run_discovery(paths, cfg, input_fn)
-            if completed and _confirm(
-                "Discovery completed. Continue to preview its English-verified, archive-checked selection for TorBox?",
-                False,
-                input_fn=input_fn,
-            ):
-                _submit_discovery_plan(paths, cfg, input_fn, active_media)
-            elif completed:
-                print("Discovery results are saved. Submit later with Manga Workflow -> 6. Submit Discovery Plan.")
-
-        elif choice == "4":
-            _review_menu(paths, active_media, input_fn)
-
-        elif choice == "3":
-            plugin.export(paths, cfg)
-
-        elif choice == "16":
-            _submit_standard_batch(paths, cfg, input_fn, active_media)
-
-        elif choice == "13":
-            _submit_discovery_plan(paths, cfg, input_fn, active_media)
-
-        elif choice == "12":
-            _sync_manga_tags(paths, input_fn, active_media)
-
-        elif choice == "5":
-            print("\n=== Advanced TorBox Wave & Queue Controls ===")
-            print("Use Submit Standard Batch or Submit Discovery Plan for normal submissions.")
-            print("  a. Dry-run only (sends nothing)")
-            print(f"  b. Smart repeating waves + parallel queue supervisor ({cfg.max_uncached}/wave, {cfg.cooldown_minutes}m)")
-            print("  c. Cached-only sweep")
-            print("  d. Single-shot smart wave")
-            print(f"  e. Standalone Queue Supervisor ({cfg.target_active_slots}-slot pool)")
-            sub = _prompt("Choose [a/b/c/d/e]", "a", input_fn=input_fn).lower()
-            if sub not in ("a", "b", "c", "d", "e"):
-                continue
-
-            if sub == "e":
-                live = _confirm(
-                    f"Run LIVE Queue Supervisor? (No = dry-run inspect; scope={cfg.queue_scope}, slots={cfg.target_active_slots})",
-                    False,
+                operation = _prompt(
+                    "1=Fresh full scan (re-query every title; back up old checkpoint), 2=Resume (skip unchanged completed titles)",
+                    "2",
                     input_fn=input_fn,
                 )
-                if live:
+                if operation not in ("1", "2"):
+                    print("Invalid choice. No batch was started.")
+                    continue
+                tb_chk = _confirm("Check TorBox cache + inspected file trees during fetch?", True, input_fn=input_fn)
+                state_path = paths.media_db_dir(active_media) / "state" / "candidates.json"
+                if operation == "1":
                     try:
-                        tkey = resolve_secret("TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir)
-                    except FileNotFoundError as exc:
-                        print(f"Error: {exc}")
+                        backup_path = _backup_candidates_checkpoint(paths, active_media)
+                    except OSError as exc:
+                        print(f"[BLOCKED] Could not preserve the previous checkpoint: {exc}")
+                        print("Fresh scan cancelled. Choose Resume instead.")
                         continue
+                    if backup_path is not None:
+                        print(f"[Backup] Previous candidate checkpoint preserved at {backup_path}")
+                    print(f"\n[Standard Batch] Fresh scan started for {lp.name}.")
+                    rc = plugin.fetch(lp, paths, cfg, resume=False, torbox_check=tb_chk)
                 else:
-                    tkey = ""
-                run_standalone_queue_supervisor(
+                    print(f"\n[Standard Batch] Resuming {lp.name} from saved per-title checkpoints.")
+                    rc = plugin.fetch(lp, paths, cfg, resume=True, torbox_check=tb_chk)
+                if rc != 0:
+                    print(f"[Standard Batch] Fetch stopped (exit={rc}). Reopen this action and choose Resume.")
+                    continue
+                rc_exp = plugin.export(paths, cfg)
+                if rc_exp != 0:
+                    print(f"[Standard Batch] Export stopped (exit={rc_exp}). Use Export & Audit after resolving the issue.")
+                    continue
+                print("\n[Standard Batch] Fetch and export completed.")
+                if _confirm("Open Review Standard Batch now?", False, input_fn=input_fn):
+                    _review_menu(paths, active_media, input_fn)
+                print("Next: Submit Standard Batch. It previews first, then offers an explicit LIVE submission.")
+                if _confirm("Open the TorBox preview for the approved Standard Batch now?", False, input_fn=input_fn):
+                    _submit_standard_batch(paths, cfg, input_fn, active_media)
+    
+            elif choice == "10":
+                completed = _run_discovery(paths, cfg, input_fn)
+                if completed and _confirm(
+                    "Discovery completed. Continue to preview its English-verified, archive-checked selection for TorBox?",
+                    False,
+                    input_fn=input_fn,
+                ):
+                    _submit_discovery_plan(paths, cfg, input_fn, active_media)
+                elif completed:
+                    print("Discovery results are saved. Submit later with Manga Workflow -> 6. Submit Discovery Plan.")
+    
+            elif choice == "4":
+                _review_menu(paths, active_media, input_fn)
+    
+            elif choice == "3":
+                plugin.export(paths, cfg)
+    
+            elif choice == "16":
+                _submit_standard_batch(paths, cfg, input_fn, active_media)
+    
+            elif choice == "13":
+                _submit_discovery_plan(paths, cfg, input_fn, active_media)
+    
+            elif choice == "12":
+                _sync_manga_tags(paths, input_fn, active_media)
+    
+            elif choice == "5":
+                print("\n=== Advanced TorBox Wave & Queue Controls ===")
+                print("Use Submit Standard Batch or Submit Discovery Plan for normal submissions.")
+                print("  a. Dry-run only (sends nothing)")
+                print(f"  b. Smart repeating waves + parallel queue supervisor ({cfg.max_uncached}/wave, {cfg.cooldown_minutes}m)")
+                print("  c. Cached-only sweep")
+                print("  d. Single-shot smart wave")
+                print(f"  e. Standalone Queue Supervisor ({cfg.target_active_slots}-slot pool)")
+                sub = _prompt("Choose [a/b/c/d/e]", "a", input_fn=input_fn).lower()
+                if sub not in ("a", "b", "c", "d", "e"):
+                    continue
+    
+                if sub == "e":
+                    live = _confirm(
+                        f"Run LIVE Queue Supervisor? (No = dry-run inspect; scope={cfg.queue_scope}, slots={cfg.target_active_slots})",
+                        False,
+                        input_fn=input_fn,
+                    )
+                    if live:
+                        try:
+                            tkey = resolve_secret("TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir)
+                        except FileNotFoundError as exc:
+                            print(f"Error: {exc}")
+                            continue
+                    else:
+                        tkey = ""
+                    run_standalone_queue_supervisor(
+                        paths.media_db_dir(active_media),
+                        lock_path=paths.queue_lock_path(),
+                        log_dir=paths.logs_dir,
+                        trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
+                        torbox_key=tkey,
+                        cfg=_queue_cfg_from_settings(cfg),
+                        execute=live,
+                        include_addons=cfg.include_addons,
+                        include_backups=cfg.include_backups,
+                    )
+                    continue
+    
+                repeat = sub == "b"
+                mode = "cached-only" if sub == "c" else "smart"
+                manage_q = cfg.manage_queue_during_cooldown if sub == "b" else False
+                drain_q = cfg.drain_queue_after_waves if sub == "b" else False
+                submit_options = {
+                    "mode": mode,
+                    "repeat": repeat,
+                    "max_uncached": cfg.max_uncached,
+                    "cooldown_minutes": cfg.cooldown_minutes,
+                    "max_batches": cfg.max_batches,
+                    "include_addons": cfg.include_addons,
+                    "include_backups": cfg.include_backups,
+                    "check_mylist": cfg.check_mylist,
+                    "precheck_cache": cfg.precheck_cache,
+                    "submit_delay": cfg.submit_delay,
+                    "uncached_delay": cfg.uncached_delay,
+                    "torbox_seed_mode": cfg.torbox_seed_mode,
+                    "manage_queue": manage_q,
+                    "drain_queue": drain_q,
+                    "queue_config": _queue_cfg_from_settings(cfg),
+                    "queue_lock_path": paths.queue_lock_path(),
+                    "trackers_path": paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
+                }
+                preview_rc = run_submit_waves(
                     paths.media_db_dir(active_media),
-                    lock_path=paths.queue_lock_path(),
+                    lock_path=paths.media_lock_path(active_media),
                     log_dir=paths.logs_dir,
-                    trackers_path=paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
+                    execute=False,
+                    **submit_options,
+                )
+                if preview_rc != 0:
+                    print(f"[Advanced Submit] Preview failed (exit={preview_rc}); no live action started.")
+                    continue
+                if sub == "a":
+                    continue
+                if not _confirm(
+                    "LIVE ACTION: execute these advanced TorBox wave settings now?",
+                    False,
+                    input_fn=input_fn,
+                ):
+                    print("Cancelled. No live TorBox action was started.")
+                    continue
+                try:
+                    tkey = resolve_secret("TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir)
+                except FileNotFoundError as exc:
+                    print(f"Error: {exc}")
+                    continue
+                run_submit_waves(
+                    paths.media_db_dir(active_media),
+                    lock_path=paths.media_lock_path(active_media),
+                    log_dir=paths.logs_dir,
                     torbox_key=tkey,
-                    cfg=_queue_cfg_from_settings(cfg),
-                    execute=live,
-                    include_addons=cfg.include_addons,
-                    include_backups=cfg.include_backups,
+                    execute=True,
+                    **submit_options,
                 )
-                continue
-
-            repeat = sub == "b"
-            mode = "cached-only" if sub == "c" else "smart"
-            manage_q = cfg.manage_queue_during_cooldown if sub == "b" else False
-            drain_q = cfg.drain_queue_after_waves if sub == "b" else False
-            submit_options = {
-                "mode": mode,
-                "repeat": repeat,
-                "max_uncached": cfg.max_uncached,
-                "cooldown_minutes": cfg.cooldown_minutes,
-                "max_batches": cfg.max_batches,
-                "include_addons": cfg.include_addons,
-                "include_backups": cfg.include_backups,
-                "check_mylist": cfg.check_mylist,
-                "precheck_cache": cfg.precheck_cache,
-                "submit_delay": cfg.submit_delay,
-                "uncached_delay": cfg.uncached_delay,
-                "torbox_seed_mode": cfg.torbox_seed_mode,
-                "manage_queue": manage_q,
-                "drain_queue": drain_q,
-                "queue_config": _queue_cfg_from_settings(cfg),
-                "queue_lock_path": paths.queue_lock_path(),
-                "trackers_path": paths.resolve_rel(cfg.trackers_file) or paths.trackers_path,
-            }
-            preview_rc = run_submit_waves(
-                paths.media_db_dir(active_media),
-                lock_path=paths.media_lock_path(active_media),
-                log_dir=paths.logs_dir,
-                execute=False,
-                **submit_options,
-            )
-            if preview_rc != 0:
-                print(f"[Advanced Submit] Preview failed (exit={preview_rc}); no live action started.")
-                continue
-            if sub == "a":
-                continue
-            if not _confirm(
-                "LIVE ACTION: execute these advanced TorBox wave settings now?",
-                False,
-                input_fn=input_fn,
-            ):
-                print("Cancelled. No live TorBox action was started.")
-                continue
-            try:
-                tkey = resolve_secret("TORBOX_API_KEY", cfg.torbox_key_file, base_dir=paths.base_dir)
-            except FileNotFoundError as exc:
-                print(f"Error: {exc}")
-                continue
-            run_submit_waves(
-                paths.media_db_dir(active_media),
-                lock_path=paths.media_lock_path(active_media),
-                log_dir=paths.logs_dir,
-                torbox_key=tkey,
-                execute=True,
-                **submit_options,
-            )
-
-        elif choice == "6":
-            default_legacy = str(paths.base_dir.parent / "Manga Finder" / "OutPut")
-            src_str = _prompt("Path to old Manga Finder/OutPut folder", default_legacy, input_fn=input_fn)
-            try:
-                res = import_legacy_manga_output(Path(src_str), paths.media_db_dir(active_media))
-                print(
-                    f"Imported {len(res['copied'])} file(s) ({res['entries_count']} series, "
-                    f"{res['submitted_records']} progress records preserved) -> {res['target']}"
-                )
-            except Exception as exc:
-                print(f"Import failed: {exc}")
-
-        elif choice == "8":
-            cfg = _settings_menu(paths, cfg, input_fn)
-
-        elif choice == "9":
-            _show_workflow_guide(paths, cfg)
-
-        elif choice == "11":
-            print("\n=== Manga Acquisition Catalogue ===")
-            _run_cli(paths, "manga", "catalogue", "status")
-            if _confirm("Regenerate the JSON and Markdown snapshots from SQLite?", False, input_fn=input_fn):
-                _run_cli(paths, "manga", "catalogue", "export-json")
-
-        elif choice == "18":
-            _run_cli(paths, "manga", "catalogue", "sync", "--media", "manga")
-
-        elif choice == "15":
-            print("\n=== Title Knowledge Builder ===")
-            print("Sourced Wikidata facts and reviewable claims. No torrent or TorBox calls.")
-            _run_cli(paths, "title-knowledge")
-
-        elif choice == "19":
-            _run_cli(paths, "doctor", "--media", active_media)
-
-        elif choice == "20":
-            _run_cli(paths, "status", "--media", active_media)
-
-        elif choice == "21":
-            _run_offline_test_suite(paths)
-
-        elif choice == "22":
-            _run_syntax_check(paths)
-
-        elif choice == "23":
-            _run_archive_audit(paths, input_fn)
-
-        elif choice == "24":
-            _show_cache_tools(paths, input_fn)
-
-        elif choice == "25":
-            _show_cli_command_map()
-
-        elif choice == "17":
-            _run_cli(paths, "queue", "status", "--media", active_media)
-
-        else:
-            print("Unknown selection. No workflow was started.")
+    
+            elif choice == "6":
+                default_legacy = str(paths.base_dir.parent / "Manga Finder" / "OutPut")
+                src_str = _prompt("Path to old Manga Finder/OutPut folder", default_legacy, input_fn=input_fn)
+                try:
+                    res = import_legacy_manga_output(Path(src_str), paths.media_db_dir(active_media))
+                    print(
+                        f"Imported {len(res['copied'])} file(s) ({res['entries_count']} series, "
+                        f"{res['submitted_records']} progress records preserved) -> {res['target']}"
+                    )
+                except Exception as exc:
+                    print(f"Import failed: {exc}")
+    
+            elif choice == "8":
+                cfg = _settings_menu(paths, cfg, input_fn)
+    
+            elif choice == "9":
+                _show_workflow_guide(paths, cfg)
+    
+            elif choice == "11":
+                print("\n=== Manga Acquisition Catalogue ===")
+                _run_cli(paths, "manga", "catalogue", "status")
+                if _confirm("Regenerate the JSON and Markdown snapshots from SQLite?", False, input_fn=input_fn):
+                    _run_cli(paths, "manga", "catalogue", "export-json")
+    
+            elif choice == "18":
+                _run_cli(paths, "manga", "catalogue", "sync", "--media", "manga")
+    
+            elif choice == "15":
+                print("\n=== Title Knowledge Builder ===")
+                print("Sourced Wikidata facts and reviewable claims. No torrent or TorBox calls.")
+                _run_cli(paths, "title-knowledge")
+    
+            elif choice == "19":
+                _run_cli(paths, "doctor", "--media", active_media)
+    
+            elif choice == "20":
+                _run_cli(paths, "status", "--media", active_media)
+    
+            elif choice == "21":
+                _run_offline_test_suite(paths)
+    
+            elif choice == "22":
+                _run_syntax_check(paths)
+    
+            elif choice == "23":
+                _run_archive_audit(paths, input_fn)
+    
+            elif choice == "24":
+                _show_cache_tools(paths, input_fn)
+    
+            elif choice == "25":
+                _show_cli_command_map()
+    
+            elif choice == "17":
+                _run_cli(paths, "queue", "status", "--media", active_media)
+    
+            else:
+                print("Unknown selection. No workflow was started.")
+        finally:
+            _return_to_dashboard(input_fn)

@@ -18,6 +18,7 @@ from modules.dashboard import (
     _submit_discovery_plan,
     _sync_manga_tags,
     _run_offline_test_suite,
+    _return_to_dashboard,
     run_dashboard,
 )
 from modules.paths import AutoTorrentPaths
@@ -312,6 +313,41 @@ class DashboardTests(unittest.TestCase):
             logs = list(paths.logs_dir.glob("offline-tests-*.log"))
             self.assertEqual(len(logs), 1)
             self.assertIn("unclosed database", logs[0].read_text(encoding="utf-8"))
+
+
+    def test_return_to_dashboard_pauses_and_clears_only_on_interactive_tty(self):
+        class TtyStream(io.StringIO):
+            def isatty(self):
+                return True
+
+        class TtyInput:
+            def isatty(self):
+                return True
+
+        prompts = []
+        output = TtyStream()
+        with patch("modules.dashboard.sys.stdin", TtyInput()), patch("modules.dashboard.sys.stdout", output):
+            _return_to_dashboard(lambda prompt: prompts.append(prompt) or "")
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("Press Enter to return to the dashboard", prompts[0])
+        self.assertTrue(output.getvalue().endswith("\033[2J\033[H"))
+
+    def test_return_to_dashboard_does_not_pause_for_redirected_output(self):
+        output = io.StringIO()
+        with patch("modules.dashboard.sys.stdin", io.StringIO()), patch("modules.dashboard.sys.stdout", output):
+            _return_to_dashboard(lambda _prompt: self.fail("must not prompt when redirected"))
+        self.assertEqual(output.getvalue(), "")
+
+    def test_workflow_action_uses_the_return_to_dashboard_flow(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = AutoTorrentPaths.discover(td)
+            responses = iter(["4", "1", "0"])
+            with patch("modules.dashboard._run_cli", return_value=0), patch(
+                "modules.dashboard._return_to_dashboard"
+            ) as return_to_dashboard:
+                with redirect_stdout(io.StringIO()):
+                    run_dashboard(paths, _Registry(), input_fn=lambda _prompt: next(responses))
+            return_to_dashboard.assert_called_once()
 
     def test_advanced_settings_is_reachable_from_main_menu(self):
         with tempfile.TemporaryDirectory() as td:
