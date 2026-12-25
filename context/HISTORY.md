@@ -1,3 +1,23 @@
+## 2026-12-25 — Improve terminal UX and expose Advanced Settings
+
+- Merged PR #2 (`ec29cecd37a624e03d1f302134ef2034dfd21bec`) with a shared
+  progress renderer, a polished terminal dashboard, and a reachable
+  Advanced Settings section.
+- Long-running TorBox tag inventory and catalogue cache progress now redraw
+  one line on TTYs and emit no more than three checkpoints per reporter in
+  copied/redirected output.
+- Added terminal-only semantic colours for operational log labels while
+  preserving plain redirected output and `NO_COLOR` behaviour.
+- Redesigned the main menu with a small brand mark, restrained accents,
+  clearer hierarchy, and a catalogue coverage progress indicator.
+- Exposed health checks, runtime status, offline tests, syntax checks,
+  archive audit, cache inspection, settings, and a command map under main
+  menu option 4. Added a visible Discovery-to-catalogue sync action.
+- Kept cache maintenance fail-safe: exact confirmation is required to clear
+  only the Standard Batch cache; Discovery's hash-attested cache is retained.
+- PR baseline CI passed 223 tests on Python 3.10–3.13. Final post-merge
+  styling refinements are awaiting workflow run #163.
+
 ## 2026-12-24 — Harden terminal UX and approval prompts
 
 - Fixed prompt arrow placement and clarified the dashboard's fetch-state,

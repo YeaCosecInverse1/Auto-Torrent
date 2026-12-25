@@ -1,3 +1,24 @@
+## 2026-12-25 Terminal QoL / Advanced Settings
+
+### Merged PR baseline — PASS
+
+PR #2, head `4c92d97b55f86792f4c4f7caea5633c9883e694c`, GitHub Actions
+run #146:
+
+- `bash -n start.sh` passed.
+- `python -m compileall -q auto_torrent.py modules tests` passed.
+- All 223 offline tests passed independently on Python 3.10, 3.11, 3.12,
+  and 3.13.
+
+### Post-merge refinements — pending final CI
+
+Main contains additional semantic log-colour tests, narrow-terminal progress
+width checks, and empty-catalogue progress checks. The expected offline suite
+is now 229 tests. Latest main workflow run #163 targets
+`3436ec6ed2944586f0e0c3f337a076fcf8b904f1` and is pending because a previous
+workflow job has not released its runner slot. These additions must not be
+reported as CI-passing until run #163 completes.
+
 ## 2026-12-24 Terminal UX safety regression suite — PASS
 
 Validation: GitHub Actions run #110, commit

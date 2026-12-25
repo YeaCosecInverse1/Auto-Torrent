@@ -1,3 +1,26 @@
+## 2026-12-25 Terminal UX / Advanced Settings update — merged
+
+- PR #2 merged: `ec29cecd37a624e03d1f302134ef2034dfd21bec`.
+- Main now contains the bounded progress renderer, semantic interactive log
+  colours, terminal-width-aware progress bars, the branded dashboard refresh,
+  and a visible **4. Advanced Settings** menu.
+- Advanced Settings exposes health diagnostics, runtime status, offline
+  regression tests, syntax validation, archive audit, cache inspection,
+  runtime settings, and the CLI command map. Library & Catalogue now has an
+  explicit Discovery sync action.
+- Progress output is in-place on TTYs and at most three checkpoint lines per
+  progress reporter when redirected. Log colours are disabled for redirected
+  output, dumb terminals, or `NO_COLOR`.
+- Standard Batch cache cleanup requires an exact typed confirmation; the
+  Discovery hash-attested cache remains protected.
+- PR CI run #146 passed 223 offline tests on Python 3.10–3.13. Follow-up
+  main refinements bring the expected suite to 229 tests. Latest post-merge
+  workflow run #163 for `3436ec6ed2944586f0e0c3f337a076fcf8b904f1` is
+  pending due to runner scheduling; final post-merge verification remains
+  unconfirmed.
+- Local terminal appearance has not been visually checked on the HP ProBook.
+  No runtime data or TorBox state was changed by the implementation.
+
 ## 2026-12-24 Terminal safety/diagnostics follow-up — CI PASS
 
 - Latest code: `a79135f25b7a8bd9c8a0334478dffb92ad4f8c51`.

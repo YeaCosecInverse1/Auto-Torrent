@@ -1,3 +1,27 @@
+## Terminal QoL rollout boundaries — 2026-12-25
+
+- Progress output is capped at three checkpoint lines **per ProgressDisplay
+  instance** when captured or redirected. The tag inventory and catalogue
+  shared-cache progress loops use it. Detailed per-title, provider, and
+  submission event logs remain available; this change does not suppress
+  meaningful audit events.
+- On an interactive TTY, those progress reporters redraw one line with
+  carriage returns. ANSI colours apply only to interactive terminals; pipes,
+  redirected output, `TERM=dumb`, and `NO_COLOR` remain plain.
+- Unicode glyphs use ASCII fallbacks when the stream encoding does not
+  advertise UTF-8. The actual appearance still needs a quick visual check in
+  the user's Kubuntu terminal and chosen font.
+- Advanced Settings is visible as main-menu option 4. The command map lists
+  direct CLI workflows; it does not convert every CLI flag into an individual
+  dashboard form.
+- Cache maintenance only offers removal of the Standard Batch file-tree
+  cache, requiring an exact `CLEAR <count>` confirmation. The Discovery
+  hash-attested cache is explicitly retained.
+- PR CI passed 223 tests before the final post-merge styling refinements.
+  Latest main workflow run #163 (expected 229 tests across Python 3.10–3.13)
+  is pending behind a previous runner job. Do not mark the final refinement
+  fully verified until that matrix completes.
+
 ## Terminal UX and submission-review boundaries (2026-12-24)
 
 - Lazy Mode bulk approval is intentionally two-step: pressing `a` asks for

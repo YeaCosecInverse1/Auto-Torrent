@@ -1,3 +1,38 @@
+## Latest terminal UX / Advanced Settings update — 2026-12-25
+
+- Merged PR #2, "Improve terminal UX and expose Advanced Settings".
+- Main implementation includes a shared `ProgressDisplay` in
+  `modules/terminal_ui.py`: interactive TTY progress refreshes in place;
+  redirected/captured output emits at most three checkpoint lines per
+  progress display. The display adapts its width and falls back to ASCII.
+- The shared reporter is wired into TorBox account/tag inventory progress and
+  the Discovery catalogue shared-cache refresh. This cap applies to those
+  progress reporters, not every detailed event emitted by every workflow.
+- Interactive CLI sessions use semantic log-tag colours. Redirected output,
+  `TERM=dumb`, and `NO_COLOR` remain uncoloured.
+- The dashboard has a branded header, restrained cyan accents, separate
+  menu labels/descriptions, readable status hierarchy, and a Discovery
+  coverage indicator. Main menu option 4 is **Advanced Settings**, exposing
+  health checks, runtime status, offline tests, syntax checks, archive audit,
+  cache inspection/maintenance, runtime settings, and the CLI command map.
+- Library & Catalogue includes an explicit Discovery-to-catalogue sync.
+  Standard Batch cache cleanup requires typing an exact `CLEAR <count>`
+  phrase. The Discovery hash-attested archive cache is never cleared there.
+- README navigation and terminal behaviour documentation were updated.
+- PR CI run #146 on the pre-merge head passed `bash -n start.sh`,
+  compileall, and 223 offline tests on Python 3.10–3.13. Subsequent post-merge
+  refinements added semantic log-colour and narrow-terminal tests. Latest
+  main verification is workflow run #163 for commit
+  `3436ec6ed2944586f0e0c3f337a076fcf8b904f1`; it is queued/pending behind
+  an older runner job, so do not claim the final 229-test matrix has passed
+  until that run completes.
+- No local Kubuntu visual inspection, TorBox action, manga submission, tag
+  edit, queue action, production scan, or cache deletion was performed.
+
+Next validation: inspect workflow run #163 before declaring the final
+post-merge UI refinement fully verified. On the user's machine, update via
+`./start.sh` and accept the normal latest-version pull prompt.
+
 ## Latest terminal UX safety and diagnostics correction — 2026-12-24
 
 - Main code commit: `a79135f25b7a8bd9c8a0334478dffb92ad4f8c51`.
