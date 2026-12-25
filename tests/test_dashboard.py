@@ -299,7 +299,7 @@ class DashboardTests(unittest.TestCase):
             (paths.base_dir / "modules").mkdir(parents=True)
             (paths.base_dir / "tests").mkdir(parents=True)
             (paths.base_dir / "auto_torrent.py").write_text("print('ok')\n", encoding="utf-8")
-            (paths.base_dir / "modules" / "sample.py").write_text("VALUE = 3\\n", encoding="utf-8")
+            (paths.base_dir / "modules" / "sample.py").write_text("VALUE = 3\n", encoding="utf-8")
             output = io.StringIO()
             with redirect_stdout(output):
                 rc = _run_syntax_check(paths)
