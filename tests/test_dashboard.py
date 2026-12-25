@@ -295,6 +295,7 @@ class DashboardTests(unittest.TestCase):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as td:
             paths = AutoTorrentPaths.discover(td)
+            (paths.base_dir / "tests").mkdir(parents=True, exist_ok=True)
             output = io.StringIO()
             mocked = SimpleNamespace(
                 returncode=0,
