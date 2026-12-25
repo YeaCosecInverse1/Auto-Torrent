@@ -106,8 +106,9 @@ CLI Command Map lists the direct commands for focused or scripted operation.
 The terminal uses a compact branded header, restrained cyan/teal accents,
 muted descriptions, readable status highlights, and Unicode/ASCII fallbacks.
 Long-running progress refreshes in place on interactive terminals; captured or
-redirected output emits at most three progress checkpoints per task. ANSI
-colour is disabled for redirected output, dumb terminals, or the NO_COLOR setting.
+redirected output emits at most three progress checkpoints per task. Operational
+log labels use semantic colours on interactive terminals. ANSI colour is disabled
+for redirected output, dumb terminals, or the NO_COLOR setting.
 
 ---
 
