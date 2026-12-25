@@ -94,17 +94,20 @@ The dashboard is organized around the actions you actually perform:
 | Main section | Purpose |
 | --- | --- |
 | **1. Manga Workflow** | Standard Batch, Expanded Discovery, review, both submit paths, Tag Sync |
-| **2. Library & Catalogue** | Acquisition Catalogue and non-destructive legacy import |
-| **3. TorBox Queue & Advanced** | Queue history, queue supervisor and expert wave controls |
-| **4. System & Configuration** | Doctor/cache tools and grouped settings |
-| **5. Reference & Help** | Workflow guide and Title Knowledge Builder |
+| **2. Library & Catalogue** | Catalogue status, Discovery sync, snapshots and legacy import |
+| **3. TorBox Queue & Recovery** | Queue history, queue supervisor and expert wave controls |
+| **4. Advanced Settings** | Health diagnostics, runtime status, offline tests, syntax check, archive audit, cache tools and grouped settings |
+| **5. Reference & Help** | Workflow guide, CLI command map and Title Knowledge Builder |
 
-Every submenu has **0. Back**. The normal manga path is entirely under
-**Manga Workflow**. You do not need separate Discovery, TorBox, or Tag Sync
-menus just to understand where a batch goes.
+Every submenu has **0. Back**. Normal acquisition stays under **Manga Workflow**.
+Diagnostics and maintenance are all reachable from **Advanced Settings**. The
+CLI Command Map lists the direct commands for focused or scripted operation.
 
-The banner shows credential readiness, standard-fetch state, catalogue counts,
-Discovery-plan readiness, queue capacity, recovery history, and warnings.
+The terminal uses a compact branded header, restrained cyan/teal accents,
+muted descriptions, readable status highlights, and Unicode/ASCII fallbacks.
+Long-running progress refreshes in place on interactive terminals; captured or
+redirected output emits at most three progress checkpoints per task. ANSI
+colour is disabled for redirected output, dumb terminals, or the NO_COLOR setting.
 
 ---
 
@@ -535,7 +538,7 @@ carried into its response cache or generated plans.
 
 ## 10. Settings
 
-Open **5. System & Configuration → 2. Settings** in the dashboard.
+Open **4. Advanced Settings → 7. Runtime Settings** in the dashboard.
 Important settings include:
 
 - default manga list;
