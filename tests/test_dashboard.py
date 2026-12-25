@@ -285,8 +285,8 @@ class DashboardTests(unittest.TestCase):
             output = io.StringIO()
             mocked = SimpleNamespace(
                 returncode=0,
-                stdout="Ran 229 tests in 12.4s\\nOK\\n",
-                stderr="ResourceWarning: unclosed database\\nResourceWarning: unclosed database\\n",
+                stdout="Ran 229 tests in 12.4s\nOK\n",
+                stderr="ResourceWarning: unclosed database\nResourceWarning: unclosed database\n",
             )
             with patch("modules.dashboard.subprocess.run", return_value=mocked):
                 with redirect_stdout(output):
