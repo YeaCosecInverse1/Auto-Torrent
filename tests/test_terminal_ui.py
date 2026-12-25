@@ -10,7 +10,6 @@ class TerminalStream(io.StringIO):
     def __init__(self, *, tty: bool):
         super().__init__()
         self._tty = tty
-        self.encoding = "utf-8"
 
     def isatty(self) -> bool:
         return self._tty
