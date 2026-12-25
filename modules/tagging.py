@@ -10,6 +10,7 @@ from typing import Any
 from .bencode import manga_archive_row_is_verified
 from .core import normalize_info_hash
 from .torbox import TorBoxClient
+from .terminal_ui import ProgressDisplay
 
 
 ALLOWED_ROLES = {"primary", "addon_range", "addon_single", "backup_high_seeders"}
@@ -208,6 +209,7 @@ def run_manga_tag_sync(
     tag_overrides: dict[str, list[str]] = {}
     catalogue_tag_statuses: dict[str, str] = {}
 
+    inventory_progress = ProgressDisplay("Inventory/tag progress", len(account_items))
     for index, item in enumerate(account_items, 1):
         raw_hash = str(item.get("hash") or "")
         h = normalize_info_hash(raw_hash)
@@ -296,8 +298,10 @@ def run_manga_tag_sync(
             keep_rows.append(audit_row)
         else:
             nonselected_rows.append(audit_row)
-        if index == 1 or index % 25 == 0 or index == len(account_items):
-            print(f"Inventory/tag progress: {index:,}/{len(account_items):,} | matched={counts['matched']:,} | tagged={counts['tagged']:,} | errors={counts['errors']:,}", flush=True)
+        inventory_progress.update(
+            index,
+            f"matched={counts['matched']:,} | tagged={counts['tagged']:,} | errors={counts['errors']:,}",
+        )
 
     for h, row in selected.items():
         if h not in seen_account_hashes:
@@ -364,12 +368,13 @@ def run_manga_tag_sync(
                 missing_hashes = [h for h in all_hashes if h and h not in account_hashes]
                 if missing_hashes:
                     print(f"[catalogue] Refreshing shared TorBox cache for {len(missing_hashes):,} discovered hashes…", flush=True)
+                    cache_progress = ProgressDisplay("[catalogue] Cache status", len(missing_hashes))
                     for offset in range(0, len(missing_hashes), 80):
                         chunk = missing_hashes[offset:offset + 80]
                         part = client.check_cached(chunk)
                         cache_map.update(part)
                         done = min(offset + len(chunk), len(missing_hashes))
-                        print(f"[catalogue] Cache status: {done:,}/{len(missing_hashes):,}", flush=True)
+                        cache_progress.update(done)
             summary = refresh_torbox_snapshot(
                 catalogue_db_path, snapshot_items, cache_map=cache_map,
                 tag_statuses=catalogue_tag_statuses,
