@@ -802,6 +802,181 @@ def _sync_manga_tags(
     _run_cli(paths, "manga", "tag-sync", str(selection_file), "--execute")
 
 
+def _run_syntax_check(paths: AutoTorrentPaths) -> int:
+    """Parse tracked Python sources without creating bytecode or changing files."""
+    roots = [paths.base_dir / "auto_torrent.py"]
+    for folder in (paths.base_dir / "modules", paths.base_dir / "tests"):
+        if folder.is_dir():
+            roots.extend(sorted(folder.rglob("*.py")))
+    checked = 0
+    failures: list[tuple[Path, str]] = []
+    for source in roots:
+        if not source.is_file():
+            continue
+        checked += 1
+        try:
+            ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+        except (OSError, UnicodeDecodeError, SyntaxError) as exc:
+            failures.append((source, str(exc)))
+    if failures:
+        print(f"[SYNTAX] {len(failures)} error(s) across {checked} Python file(s).")
+        for source, error in failures[:20]:
+            print(f"  [FAIL] {source.relative_to(paths.base_dir)}: {error}")
+        return 1
+    print(f"[SYNTAX] PASS · {checked} Python file(s) parsed. No files were changed.")
+    return 0
+
+
+def _run_offline_test_suite(paths: AutoTorrentPaths) -> int:
+    """Run the repository's standard-library unittest suite from the dashboard."""
+    if not (paths.base_dir / "tests").is_dir():
+        print("[TESTS] Test directory is missing; this checkout has no bundled test suite.")
+        return 2
+    command = [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"]
+    print("\n[TESTS] Running the offline regression suite. No TorBox actions are performed.")
+    try:
+        result = subprocess.run(command, cwd=paths.base_dir, check=False)
+    except OSError as exc:
+        print(f"[TESTS] Could not start test runner: {type(exc).__name__}: {exc}")
+        return 2
+    print(f"[TESTS] {'PASS' if result.returncode == 0 else 'FAIL'} · exit code {result.returncode}")
+    return int(result.returncode)
+
+
+def _show_cache_tools(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> None:
+    """Inspect cache sizes; only the legacy file-tree cache is clearable here."""
+    caches = [
+        ("Legacy torrent file-tree cache", paths.torrent_cache_dir),
+        ("Discovery hash-attested file-tree cache", paths.base_dir / "cache" / "intelligence-torrent-files"),
+    ]
+    print("\n=== Cache Inspector ===")
+    for label, folder in caches:
+        files = list(folder.glob("*.json")) if folder.is_dir() else []
+        total_bytes = 0
+        for item in files:
+            try:
+                total_bytes += item.stat().st_size
+            except OSError:
+                pass
+        size_mib = total_bytes / (1024 * 1024)
+        print(f"  {label}: {len(files):,} JSON file(s) · {size_mib:.1f} MiB")
+        print(f"    {folder}")
+    discovery_cache = paths.base_dir / "cache" / "intelligence-torrent-files"
+    if discovery_cache.is_dir():
+        print("  Discovery cache contains hash-attested archive evidence and is retained.")
+    legacy_files = list(paths.torrent_cache_dir.glob("*.json")) if paths.torrent_cache_dir.is_dir() else []
+    if legacy_files and _confirm(
+        "Clear only the legacy cache/torrents/*.json file trees? Discovery evidence is never touched.",
+        False,
+        input_fn=input_fn,
+    ):
+        removed = 0
+        for item in legacy_files:
+            try:
+                item.unlink()
+                removed += 1
+            except OSError as exc:
+                print(f"  [WARN] Could not remove {item.name}: {exc}")
+        print(f"[CACHE] Removed {removed:,}/{len(legacy_files):,} legacy file-tree cache file(s).")
+    else:
+        print("[CACHE] No cache files were changed.")
+
+
+def _run_archive_audit(paths: AutoTorrentPaths, input_fn: Callable[[str], str]) -> None:
+    print("\n=== Manga Archive Evidence Audit ===")
+    print("Preview checks cached, hash-attested torrent file trees. It does not contact TorBox.")
+    rc = _run_cli(paths, "manga", "archive-audit")
+    if rc != 0:
+        print(f"[ARCHIVE AUDIT] Preview stopped (exit={rc}); no manifest changes were made.")
+        return
+    if _confirm(
+        "Apply cache-backed archive fields to the standard manifest? Existing approvals are preserved and a backup is created.",
+        False,
+        input_fn=input_fn,
+    ):
+        _run_cli(paths, "manga", "archive-audit", "--apply")
+    else:
+        print("[ARCHIVE AUDIT] Preview only. The manifest was not changed.")
+
+
+def _show_cli_command_map(ui: _Ui | None = None) -> None:
+    """List every direct CLI command group and its corresponding dashboard area."""
+    ui = ui or _Ui()
+    print("\nThe dashboard exposes the normal workflows. These direct CLI commands")
+    print("remain available for focused or scripted operation.")
+    groups = [
+        ("Application", [
+            ("./start.sh", "open the dashboard"),
+            ("./start.sh status", "runtime state snapshot"),
+            ("./start.sh doctor", "connectivity diagnostics"),
+            ("./start.sh settings", "settings via CLI"),
+        ]),
+        ("Discovery & knowledge", [
+            ("./start.sh discover manga", "cross-indexer Discovery"),
+            ("./start.sh title-knowledge", "sourced title knowledge"),
+        ]),
+        ("Manga operations", [
+            ("./start.sh manga fetch", "fetch candidates"),
+            ("./start.sh manga export", "build manifest and reports"),
+            ("./start.sh manga review", "review/approve manifest rows"),
+            ("./start.sh manga archive-audit", "inspect archive evidence"),
+            ("./start.sh manga submit", "dry-run by default; --execute is live"),
+            ("./start.sh manga tag-sync", "dry-run by default; --execute applies tags"),
+            ("./start.sh manga catalogue status", "view the acquisition catalogue"),
+        ]),
+        ("TorBox queue", [
+            ("./start.sh queue status", "saved recovery report"),
+            ("./start.sh queue run", "queue preview; --execute enables live controls"),
+        ]),
+    ]
+    for heading, rows in groups:
+        ui.section(heading)
+        for command, description in rows:
+            ui.menu_item("·", command, description)
+
+
+def _advanced_settings_menu(
+    paths: AutoTorrentPaths,
+    cfg: Settings,
+    active_media: str,
+    input_fn: Callable[[str], str],
+) -> Settings:
+    """Expose diagnostics, tests, cache maintenance and configuration in one place."""
+    while True:
+        ui = _Ui()
+        ui.section("Advanced Settings")
+        ui.menu_item("1", "System Health Check", "Nyaa, configured Prowlarr and TorBox connectivity")
+        ui.menu_item("2", "Runtime Status Snapshot", "current fetch, catalogue and queue state")
+        ui.menu_item("3", "Run Offline Test Suite", "execute repository regression tests; no TorBox actions")
+        ui.menu_item("4", "Python Syntax Check", "parse application and test files without writing bytecode")
+        ui.menu_item("5", "Manga Archive Audit", "preview archive evidence; optional backed-up manifest update")
+        ui.menu_item("6", "Cache Inspector & Maintenance", "inspect caches; Discovery evidence is protected")
+        ui.menu_item("7", "Runtime Settings", "submission, discovery, queue and path preferences")
+        ui.menu_item("8", "CLI Command Map", "direct commands for focused or scripted operation")
+        ui.menu_item("0", "Back", "return to the main menu")
+        choice = _prompt("Select advanced tool", "0", input_fn=input_fn)
+        if choice == "0":
+            return cfg
+        if choice == "1":
+            _run_cli(paths, "doctor", "--media", active_media)
+        elif choice == "2":
+            _run_cli(paths, "status", "--media", active_media)
+        elif choice == "3":
+            _run_offline_test_suite(paths)
+        elif choice == "4":
+            _run_syntax_check(paths)
+        elif choice == "5":
+            _run_archive_audit(paths, input_fn)
+        elif choice == "6":
+            _show_cache_tools(paths, input_fn)
+        elif choice == "7":
+            cfg = _settings_menu(paths, cfg, input_fn)
+        elif choice == "8":
+            _show_cli_command_map(ui)
+        else:
+            print("Invalid choice. No tool was started.")
+
+
 def _backup_candidates_checkpoint(paths: AutoTorrentPaths, media: str = "manga") -> Path | None:
     """Preserve the active per-title checkpoint before an explicit fresh scan."""
     state_path = paths.media_db_dir(media) / "state" / "candidates.json"
